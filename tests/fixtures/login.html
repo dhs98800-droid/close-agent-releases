@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sign in fixture</title>
+</head>
+<body>
+  <!-- M2 acceptance fixture. Deliberately dependency-free: it must render the
+       same in any Chromium, and its accessible names must come from real
+       <label for> associations (that is what the AX snapshot reads). -->
+  <h1>Welcome back</h1>
+
+  <form id="f" onsubmit="return false">
+    <label for="user">Username</label>
+    <input id="user" autocomplete="off">
+
+    <label for="pass">Password</label>
+    <input id="pass" type="password" autocomplete="off">
+
+    <button id="go" type="button">Sign in</button>
+  </form>
+
+  <p id="out"></p>
+
+  <script>
+    // Captured by browser(action=console, level=error).
+    console.error('probe: console capture works');
+
+    // Captured by browser(action=network): a real 404 from the fixture server.
+    fetch('/missing').catch(function () {});
+
+    document.getElementById('go').addEventListener('click', function () {
+      var u = document.getElementById('user').value;
+      var p = document.getElementById('pass').value;
+      document.getElementById('out').textContent = (u && p)
+        ? ('Welcome, ' + u)
+        : 'Missing credentials';
+    });
+  </script>
+</body>
+</html>

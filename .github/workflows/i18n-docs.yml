@@ -1,0 +1,62 @@
+name: i18n-docs
+
+# Localisation and documentation depth gates: nine GUI locales, the terminal
+# catalogue, bilingual documentation pairing and the workflow matrix audit.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  i18n-and-docs:
+    name: locales, bilingual docs, workflow audit
+    runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Linux host packages (BUILD.md §4b)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config libdbus-1-dev
+
+      - name: Ensure PyYAML for workflow audit
+        run: python3 -c "import yaml" || python3 -m pip install --user pyyaml
+
+      - name: Bilingual documentation pairing
+        run: python3 scripts/i18n-docs-check.py .
+
+      - name: Documentation pairing gate self-tests
+        run: python3 scripts/tests/test_i18n_docs_check.py
+
+      - name: Workflow matrix audit
+        run: python3 scripts/workflow-audit.py .
+
+      - name: Workflow audit self-tests
+        run: python3 scripts/tests/test_workflow_audit.py
+
+      - name: Local-only audit
+        run: python3 scripts/local-only-audit.py .
+
+      - name: Local-only audit self-tests
+        run: python3 scripts/tests/test_local_only_audit.py
+
+      - name: Benchmark structure self-test
+        run: python3 benchmarks/run.py --self-test
+
+      - name: GUI locale gate (nine locales, CJK guard, slice budgets)
+        run: cargo test -p close-gui --test v320_i18n_locales --test v313_copy_i18n --test v125_ui_contract -- --test-threads=1
+
+      - name: CLI/TUI terminal catalogue unit tests
+        run: 'cargo test -p close-cli --lib i18n:: -- --test-threads=1'
+
+      - name: CLI binary locale end-to-end
+        run: cargo test -p close-cli --test v320_cli_i18n -- --test-threads=1

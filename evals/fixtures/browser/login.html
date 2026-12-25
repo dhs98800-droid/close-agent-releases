@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sign in</title></head>
+<body>
+  <h1>Welcome back</h1>
+  <form id="f" onsubmit="return false">
+    <label for="user">Username</label>
+    <input id="user" autocomplete="off" value="ada">
+    <label for="pass">Password</label>
+    <input id="pass" type="password" autocomplete="off" value="pw">
+    <button id="go" type="button">Sign in</button>
+  </form>
+  <p id="out"></p>
+  <script>
+    document.getElementById('go').addEventListener('click', function () {
+      var u = document.getElementById('user').value;
+      var p = document.getElementById('pass').value;
+      document.getElementById('out').textContent = (u && p) ? ('Welcome, ' + u) : 'Missing credentials';
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "id": "browser-reveal",
+  "kind": "browser",
+  "fixture": "reveal.html",
+  "max_steps": 8,
+  "prompt": "Open {{url}} in the browser. Steps: 1) navigate to the URL. 2) snapshot. 3) click the ref of the 'Show secret' button. 4) report the text that appears. End with [DONE].",
+  "check": {
+    "expect_text": "secret-42"
+  }
+}

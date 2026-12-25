@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Reveal</title></head>
+<body>
+  <h1>Hidden value</h1>
+  <button id="show" type="button">Show secret</button>
+  <p id="out">nothing yet</p>
+  <script>
+    document.getElementById('show').addEventListener('click', function () {
+      document.getElementById('out').textContent = 'secret-42';
+    });
+  </script>
+</body>
+</html>

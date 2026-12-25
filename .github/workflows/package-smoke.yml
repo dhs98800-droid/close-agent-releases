@@ -1,0 +1,51 @@
+name: package-smoke
+
+# Package → verify → unpack → run the gates inside the unpacked neutral tree.
+# This is the round trip a release machine performs, without building the
+# desktop bundle.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  package-smoke:
+    name: neutral source package smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure PyYAML for workflow audit
+        run: python3 -c "import yaml" || python3 -m pip install --user pyyaml
+
+      - name: Package the neutral source ZIP
+        run: bash scripts/package-source.sh "$RUNNER_TEMP/pkg"
+
+      - name: Verify the neutral source ZIP
+        run: python3 scripts/verify-source-package.py "$RUNNER_TEMP"/pkg/Close-Agent-Source-*.zip --json "$RUNNER_TEMP/verify.json"
+
+      - name: Unpack and run the gates inside the packaged tree
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          unzip -q "$RUNNER_TEMP"/pkg/Close-Agent-Source-*.zip -d "$RUNNER_TEMP/unpacked"
+          ROOT=$(find "$RUNNER_TEMP/unpacked" -mindepth 1 -maxdepth 1 -type d | head -1)
+          cd "$ROOT"
+          python3 scripts/platform-audit.py .
+          python3 scripts/workflow-audit.py .
+          python3 scripts/i18n-docs-check.py .
+          python3 scripts/tests/test_workflow_audit.py
+          python3 scripts/tests/test_i18n_docs_check.py
+          python3 scripts/local-only-audit.py .
+          python3 scripts/tests/test_local_only_audit.py
+          python3 benchmarks/run.py --self-test
+          if ls CHANGELOG*.md >/dev/null 2>&1; then echo "changelog leaked into neutral package"; exit 1; fi
+
+      - name: Upload verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-verification
+          path: ${{ runner.temp }}/verify.json
+          if-no-files-found: warn

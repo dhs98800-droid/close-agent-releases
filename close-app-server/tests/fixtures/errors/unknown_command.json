@@ -1,0 +1,1 @@
+{"type":"error","seq":0,"code":"unknown_command","message":"this server does not know that command type","retryable":false,"hint":"check the type tag against docs/v3/PROTOCOL.md"}

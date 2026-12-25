@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Categories={{categories}}
+Comment={{comment}}
+Exec={{exec}}
+Icon={{icon}}
+Name={{name}}
+Terminal={{terminal}}
+MimeType={{mime_type}}
+StartupWMClass=close-app

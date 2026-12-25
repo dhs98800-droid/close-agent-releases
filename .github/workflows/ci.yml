@@ -1,0 +1,262 @@
+# T1.5 W5: continuous integration — run the full test suite on both platforms.
+#
+# v3.0.6 (CI-003, CI-004, CI-005): three gaps closed here.
+#   * CI-003: the repository declares linux-x86_64 / linux-aarch64 and documents
+#     Linux, but no workflow ever compiled on Linux. The "linux-compiles" job does
+#     that now, as a compile gate (not a release claim: targets.toml still says
+#     verified = false for it).
+#   * CI-004: scripts/map-check.py - the map gate for AGENT_ATLAS.md - and the
+#     scripts/tests/ unit tests were not in any workflow.
+#   * CI-005: the clippy step never failed, but was called a gate. It is now named
+#     for what it is.
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      # Two link jobs at once: rust-lld was killed by a bus error when cargo
+      # linked every test binary on the 7 GB ubuntu runner in parallel. Debug
+      # info is off so each link needs far less memory (tests do not read it).
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # close-app's build script references bundled resources; create empty
+      # placeholders so "cargo test --workspace" can compile without the heavy
+      # real Python payload (it is only needed for "tauri build").
+      #
+      # v3.0.6: the "ollama" placeholder is gone. Nothing has read it since
+      # 1.0.120 removed the bundled engine — tauri.conf.json does not list it as
+      # a bundle resource and build/runtime-manifest.toml has no entry with
+      # dest = "ollama". Keeping the line made CI look like the app shipped an
+      # engine, which is exactly the claim scripts/doc-claims.py now rejects.
+      - name: Linux host packages (BUILD.md §4b)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config
+
+      - name: Prepare resource dirs (placeholder)
+        shell: bash
+        run: |
+          mkdir -p close-app/resources/python
+          [ -f close-app/resources/python/python.exe ] || touch close-app/resources/python/python.exe
+          [ -f target/release/close.exe ] || { mkdir -p target/release; touch target/release/close.exe; }
+          # tauri-build refuses a bundle.resources path that does not exist, and
+          # the source package ships build-info.json excluded. A zero-byte file is
+          # a hard error in close-app/build.rs, so stage a non-empty placeholder.
+          BI=close-app/resources/build-info.json
+          if [ ! -s "$BI" ]; then
+            printf '{"version":"0.0.0-ci","git_hash":"ci","git_dirty":"clean","built_at":"1970-01-01T00:00:00Z","built_by":"ci-placeholder","target":"ci"}\n' > "$BI"
+          fi
+
+      # bwrap (the Linux sandbox runner) mounts an EMPTY tmpfs over /tmp, so a
+      # tool that writes its scratch file there cannot read it back inside the
+      # sandbox. The runner temp is read-only-bound into the sandbox, so point
+      # TMPDIR at it instead of the default.
+      - name: Keep scratch files out of the sandbox's empty /tmp
+        if: runner.os == 'Linux'
+        shell: bash
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      # The workspace links ~100 test binaries. On the 14 GB ubuntu runner /
+      # filled up 20 minutes in ("No space left on device" from rustc, then the
+      # linker died on a bus error). The debug settings above already shrink the
+      # artifacts; the preinstalled SDKs this workspace never touches free the
+      # rest.
+      - name: Free disk space (the workspace build needs it)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Add swap (the Linux linker needs the headroom)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo fallocate -l 4G /mnt/swapfile || sudo dd if=/dev/zero of=/mnt/swapfile bs=1M count=4096
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+
+      - name: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast -- --test-threads=1
+
+      - name: "Clippy (advisory: warnings, never blocks)"
+        run: cargo clippy --workspace --all-targets -- -W clippy::unwrap_used -W clippy::expect_used
+
+  # v3.0.6 (CI-003): "one source ZIP builds every supported target" is a claim
+  # about Linux too. It has never been compiled here. This job is the compile
+  # gate for the declared Linux targets; it is deliberately NOT a release job.
+  linux-compiles:
+    name: linux compiles (declared target, not a release claim)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # The host packages BUILD.md §4b names for a Linux build. Build-time only:
+      # this job never bundles, so it does not need them to be the shipped ones.
+      - name: Linux host packages (BUILD.md §4b)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf pkg-config
+
+      # close-app is part of the workspace and its build script asks tauri-build
+      # to validate bundle.resources; the source package ships build-info.json
+      # excluded, so stage the same placeholder the test job uses.
+      - name: Prepare resource dirs (placeholder)
+        shell: bash
+        run: |
+          mkdir -p close-app/resources/python
+          [ -f close-app/resources/python/python.exe ] || touch close-app/resources/python/python.exe
+          BI=close-app/resources/build-info.json
+          if [ ! -s "$BI" ]; then
+            printf '{"version":"0.0.0-ci","git_hash":"ci","git_dirty":"clean","built_at":"1970-01-01T00:00:00Z","built_by":"ci-placeholder","target":"ci"}\n' > "$BI"
+          fi
+
+      - name: cargo check --workspace
+        run: cargo check --workspace --all-targets
+
+  # v3.0.6: the JSON-free, network-free gates. They are text checks, so one OS is
+  # enough (ubuntu also has python3 and rsync on PATH by default, unlike the
+  # Windows runner where python3 is not resolvable from bash). Total wall clock is
+  # a few seconds: no compiler, no downloads.
+  #
+  # Order matters for one reason: doc-claims.py runs BEFORE the placeholder steps
+  # of any job could create empty resource files. It ignores zero-byte files
+  # anyway, but a gate that runs first cannot be fooled at all.
+  static-gates:
+    name: static gates (docs, map, pin rule, platform cfg, neutral source package)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Platform-only APIs are all cfg-guarded
+        run: python3 scripts/platform-audit.py .
+
+      - name: Documented claims match the code
+        run: python3 scripts/doc-claims.py .
+
+      # v3.0.6 (CI-004): the map gate for AGENT_ATLAS.md was in no workflow, so
+      # a stale map could merge.
+      - name: AI entry map matches the tree
+        run: python3 scripts/map-check.py .
+
+      # v3.0.6 (CI-004): the gate scripts' own unit tests. Each one proves its
+      # gate REFUSES something, so a gate that silently stopped working is red.
+      - name: Gate unit tests (doc claims, staging dest, pin rule)
+        run: |
+          python3 scripts/tests/test_doc_claims.py
+          python3 scripts/tests/test_runtime_dest.py
+          python3 scripts/check-pin.py --self-test
+
+      # v3.0.6 (BLD-004): the lock files are generated, and a stale lock is how
+      # seven targets came to advertise one macOS digest. --verify compares every
+      # lock with the manifest and exits 1 on drift.
+      - name: Runtime locks match the manifest
+        run: python3 scripts/generate-runtime-lock.py --verify
+
+      # The neutrality verifier needs a real archive, and the packager is the only
+      # supported way to make one (it also enforces the "no changelog in a neutral
+      # package" rule). Both steps are offline: rsync copies the tree, python
+      # writes the zip.
+      - name: Ensure PyYAML for workflow audit
+        run: python3 -c "import yaml" || python3 -m pip install --user pyyaml
+
+      - name: Workflow matrix audit
+        run: python3 scripts/workflow-audit.py .
+
+      - name: Workflow audit self-tests
+        run: python3 scripts/tests/test_workflow_audit.py
+
+      - name: Bilingual documentation pairing (en / zh / i18n.yaml)
+        run: python3 scripts/i18n-docs-check.py .
+
+      - name: Documentation pairing gate self-tests
+        run: python3 scripts/tests/test_i18n_docs_check.py
+
+      - name: Local-only audit (no cloud accounts/sync/exclusive providers)
+        run: python3 scripts/local-only-audit.py .
+
+      - name: Local-only audit self-tests
+        run: python3 scripts/tests/test_local_only_audit.py
+
+      - name: Benchmark structure self-test
+        run: python3 benchmarks/run.py --self-test
+
+      - name: Package the neutral source ZIP
+        run: bash scripts/package-source.sh /tmp/pkg
+
+      - name: Verify the neutral source ZIP
+        run: python3 scripts/verify-source-package.py /tmp/pkg/Close-Agent-Source-*.zip --json /tmp/pkg/verify.json
+
+  # v3.0.6 (I-78): the REAL-BROWSER lifecycle acceptance.
+  #
+  # `cargo test --workspace` above already runs the two node suites
+  # (close-gui/tests/v306_web_node_suites.rs executes them in-process, so no node
+  # install is needed and every platform runs them). This job covers the one test
+  # that genuinely needs a WebView: `lifecycle_browser.js`. It used to be
+  # referenced only by documentation, so nothing ever executed it.
+  #
+  # macOS because the harness is WebKit via swiftc (`tests/ui/wkcheck.swift`),
+  # the same engine the desktop shell uses. `gen_steps_lifecycle.py` wraps the
+  # file body as one acceptance step and fails the run when any of its cases
+  # fails.
+  ui-acceptance:
+    name: ui acceptance (real WebKit)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build close-gui
+        run: cargo build -p close-gui
+
+      - name: Drive the lifecycle acceptance in WebKit
+        run: bash tests/ui/run_acceptance.sh tests/ui/gen_steps_lifecycle.py "$RUNNER_TEMP/ui-lifecycle"
+
+      - name: Keep the snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-acceptance
+          path: ${{ runner.temp }}/ui-lifecycle
+          if-no-files-found: ignore
+

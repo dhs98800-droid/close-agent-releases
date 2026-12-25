@@ -1,0 +1,23 @@
+[package]
+name = "close-app"
+version = "4.4.0"
+edition = "2021"
+description = "Close Agent desktop shell (Tauri window loading the local Web GUI)"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+close-gui = { path = "../close-gui" }
+close-core = { path = "../close-core" }
+close-plugins = { path = "../close-plugins" }
+tauri = { workspace = true, features = ["custom-protocol", "macos-private-api"] }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+rfd = "0.15"
+# v3.0 R13-C-3: the exit prompt asks the local server whether a turn is running.
+serde_json = { workspace = true }
+
+[lib]
+name = "close_app_lib"
+crate-type = ["rlib"]

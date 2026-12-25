@@ -1,0 +1,1493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <title>Close Agent</title>
+  <style>
+    /* Critical inline fallback: guarantees a light surface even if the
+       external stylesheet fails to load in the shell. */
+    html, body { background: #ffffff; color: #111111; }
+  </style>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="hljs.github.min.css">
+  <link rel="stylesheet" href="katex.min.css">
+  <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="tool-parity.css">
+  <script src="boot-guard.js"></script>
+  <script src="ime_guard.js"></script>
+<script src="marked.min.js"></script>
+  <script src="hljs.common.min.js"></script>
+  <script src="katex.min.js"></script>
+</head>
+<body>
+  <!-- Cold-start splash: plays a short, calm boot animation and fades out once
+       the shell is ready. Purely cosmetic; never blocks input after fade. -->
+  <div id="boot-splash" aria-hidden="true">
+    <div class="boot-inner">
+      <div class="boot-mark">
+        <span class="boot-halo"></span>
+        <svg class="boot-glyph" viewBox="0 0 48 48" aria-hidden="true">
+          <circle class="boot-track" cx="24" cy="24" r="20" fill="none" stroke-width="2"/>
+          <circle class="boot-arc" cx="24" cy="24" r="20" fill="none" stroke-width="2"/>
+        </svg>
+        <span class="boot-core">C</span>
+      </div>
+      <div class="boot-word">Close Agent</div>
+      <div class="boot-bar"><span class="boot-bar-fill"></span></div>
+      <div class="boot-hint" data-i18n="boot.starting">Starting…</div>
+    </div>
+  </div>
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+    <symbol id="i-send" viewBox="0 0 24 24">
+      <path d="M22 2 11 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M22 2 15 22 11 13 2 9Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24">
+      <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24">
+      <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-image" viewBox="0 0 24 24">
+      <rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="8.5" cy="8.5" r="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="m21 15-5-5L5 21" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24">
+      <rect x="4" y="8" width="16" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M12 8V4M9 4h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="9" cy="14" r="1" fill="currentColor"/>
+      <circle cx="15" cy="14" r="1" fill="currentColor"/>
+      <path d="M9 17h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24">
+      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-file" viewBox="0 0 24 24">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M14 2v6h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24">
+      <rect x="9" y="9" width="13" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" fill="none" stroke="currentColor" stroke-width="1.5"/>
+    </symbol>
+    <symbol id="i-wrench" viewBox="0 0 24 24">
+      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <rect x="2" y="4" width="20" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="m7 9 3 3-3 3M13 15h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24">
+      <path d="M3 7v6h6M3 13a9 9 0 1 0 3-7.7L3 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24">
+      <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24">
+      <path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-x" viewBox="0 0 24 24">
+      <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24">
+      <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-list" viewBox="0 0 24 24">
+      <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24">
+      <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24">
+      <path d="M12 14a2 2 0 0 0 2-2c0-.7-.4-1.4-1-1.7L20 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M20 12a8 8 0 1 1-8-8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 12h18M3 6h18M3 18h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="6" height="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M14.5 4v16" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-eject" viewBox="0 0 24 24"><path d="M12 4 4.5 13.5h15L12 4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 19h14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 12h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12 3c2.6 2.5 4 5.6 4 9s-1.4 6.5-4 9c-2.6-2.5-4-5.6-4-9s1.4-6.5 4-9Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m16.5 16.5 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9.2 9a2.8 2.8 0 1 1 4.4 2.3c-.9.6-1.6 1.1-1.6 2.2M12 17h.01" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <!-- Top bar (48px) -->
+  <!-- data-tauri-drag-region="deep" lets the empty bar drag the window; the
+       clickable chips below opt out with ="false" (span chips are not
+       auto-detected as interactive by Tauri's drag script). -->
+  <header id="topbar" data-tauri-drag-region="deep">
+    <!-- v1.0.115: three explicit zones. The title owns the leftover width and
+         truncates there; transient chips drop out before anything can collide. -->
+    <div class="tb-left">
+      <button id="menu-btn" class="icon-btn" data-i18n-title="title.sessions" title="Sessions"><svg class="ic"><use href="#i-menu"/></svg></button>
+      <span class="tb-title-wrap"><span id="chat-title" class="topbar-title" data-i18n="chat.title">New chat</span><span id="close-title-chip" class="close-title-chip hidden" data-i18n="close.beta">Beta</span></span>
+      <button id="close-rail-toggle" class="ghost-chip close-rail-toggle hidden" data-tauri-drag-region="false" type="button" data-i18n-title="close.rail.toggleTitle" title="Open or close the Close task table" aria-controls="close-rail"><svg class="ic sm"><use href="#i-menu"/></svg><span data-i18n="close.rail.toggle">Tasks</span></button>
+      <button id="palette-btn" class="ghost-chip palette-trigger" data-tauri-drag-region="false" type="button" data-i18n-title="title.palette" title="Command palette (Ctrl+K)"><svg class="ic sm"><use href="#i-search"/></svg><span class="palette-trigger-label" data-i18n="palette.trigger">Commands</span><kbd class="palette-trigger-kbd">Ctrl+K</kbd></button>
+      <span id="status-text" class="status-text"></span>
+    </div>
+    <div class="tb-transient">
+      <span id="link-chip" class="ghost-chip link-chip hidden" data-tauri-drag-region="false" data-i18n-title="top.reconnecting.title" title="Some requests to the local backend are failing. Close Agent keeps retrying."><span id="link-text" data-i18n="top.reconnecting">Reconnecting</span></span>
+      <span id="subagent-chip" data-tauri-drag-region="false" class="top-chip subagent-chip clickable hidden" data-i18n-title="title.subagent" title="Running sub-agents / cap">
+        <svg class="ic sm"><use href="#i-bot"/></svg>
+        <span id="subagent-text">Sub-agents 0/0</span>
+      </span>
+      <!-- v1.0.123: background jobs (read-only chip; stop with the bg_stop tool). -->
+      <span id="jobs-chip" data-tauri-drag-region="false" class="ghost-chip jobs-chip clickable hidden" data-i18n-title="title.jobs" title="Background jobs">
+        <span id="jobs-text">Jobs (0)</span>
+      </span>
+      <!-- v1.3.5: self-update. Appears only when a newer release exists (or an
+           install rolled back) — a failed CHECK never shows anything. -->
+      <span id="update-chip" data-tauri-drag-region="false" class="ghost-chip link-chip update-chip clickable hidden" data-i18n-title="update.chip.title" title="A newer version is available">
+        <span id="update-text">Update</span>
+      </span>
+      <span id="hanging-chip" data-tauri-drag-region="false" class="ghost-chip hidden" data-i18n-title="title.hanging" title="A process timed out but was not killed (hanging)">
+        <span id="hanging-text">hanging</span>
+        <button id="hanging-kill" class="btn-ghost sm" data-i18n-title="title.killHanging" title="Kill all hanging processes"><span data-i18n="top.kill">Kill</span></button>
+      </span>
+    </div>
+    <div id="subagent-popover" class="popover glass hidden">
+      <div id="subagent-list" class="popover-list"></div>
+    </div>
+    <!-- v1.0.123: background jobs panel. Polls /api/jobs every 2s; metadata
+         only (id/status/tool/elapsed), never job output. -->
+    <div id="jobs-popover" class="popover glass hidden">
+      <div id="jobs-list" class="popover-list"></div>
+    </div>
+    <!-- v1.3.5: update panel. Every row is metadata about the release; nothing
+         here talks to the network — the Rust side does that. -->
+    <div id="update-popover" class="popover glass update-popover hidden">
+      <div class="update-head">
+        <div class="update-title" id="update-title" data-i18n="app.title">Close Agent</div>
+        <div class="update-sub" id="update-sub"></div>
+      </div>
+      <div id="update-list" class="update-list"></div>
+      <div id="update-progress" class="update-progress hidden">
+        <div class="update-bar"><span id="update-bar-fill"></span></div>
+        <div class="update-progress-row">
+          <span class="update-progress-text" id="update-progress-text"></span>
+          <button id="update-cancel" class="btn-ghost sm" data-i18n="update.cancel">Cancel</button>
+        </div>
+      </div>
+      <div class="update-actions">
+        <button id="update-notes" class="btn-ghost sm" data-i18n="update.notes">Release notes</button>
+        <button id="update-go" class="btn-primary sm" data-i18n="update.install">Download &amp; restart</button>
+      </div>
+    </div>
+    <div class="tb-right">
+      <span id="memory-chip" data-tauri-drag-region="false" class="ghost-chip memory-chip hidden" data-i18n-title="title.memory" title="Context usage">
+        <span id="memory-text">0%</span>
+      </span>
+      <span id="profile-chip" data-tauri-drag-region="false" class="ghost-chip" data-i18n-title="title.switchModel" title="Switch model">
+        <span id="profile-text" data-i18n="profile.default">Default Model</span>
+        <!-- v1.1.21: the working ring used to live in the composer's model chip.
+             It follows the name to the one place the name now appears. -->
+        <span id="model-status" class="model-status" aria-hidden="true"></span>
+      </span>
+      <span id="reasoning-chip" data-tauri-drag-region="false" class="ghost-chip reasoning-chip" role="button" tabindex="0" data-i18n-title="title.reasoning" title="Reasoning (click to toggle; dropdown for intensity)">
+        <span id="reasoning-text" data-i18n="top.reasoningNone">Reasoning: --</span>
+        <select id="reasoning-effort-select" class="reasoning-effort-select hidden" data-i18n-title="title.reasoningIntensity" title="Reasoning intensity (writes to current model config)">
+          <option value="low" data-i18n="effort.low">Low</option>
+          <option value="medium" data-i18n="effort.medium">Medium</option>
+          <option value="high" selected data-i18n="effort.high">High</option>
+          <option value="max" data-i18n="effort.max">Max</option>
+        </select>
+      </span>
+      <span id="task-estimation-chip" data-tauri-drag-region="false" class="task-estimation-chip hidden" data-i18n-title="top.estimate.title" title="Task difficulty estimate">
+        <svg class="ic sm"><use href="#i-gauge"/></svg>
+        <span id="task-estimation-text" class="task-estimation-label">…</span>
+        <span id="task-countdown" class="task-countdown" style="font-variant-numeric: tabular-nums;"></span>
+      </span>
+      <span id="changes-chip" data-tauri-drag-region="false" class="ghost-chip hidden" data-i18n-title="title.changes" title="View changes">0</span>
+      <!-- v3.0: the top bar is an entry bar, not a title bar. These two open the
+           workbench straight to the thing the user wanted to look at. -->
+      <button id="tb-terminal" class="icon-btn" data-tauri-drag-region="false" data-i18n-title="title.terminal" title="Terminal"><svg class="ic"><use href="#i-terminal"/></svg></button>
+      <button id="tb-deliverables" class="icon-btn" data-tauri-drag-region="false" data-i18n-title="title.deliverables" title="Deliverables (files produced by this conversation)"><svg class="ic"><use href="#i-folder"/></svg></button>
+      <button id="workspace-btn" class="icon-btn" data-tauri-drag-region="false" data-i18n-title="title.workspace" title="Workspace (browser / files / terminal)"><svg class="ic"><use href="#i-panel"/></svg></button>
+      <button id="automation-btn" class="icon-btn" data-tauri-drag-region="false" data-i18n-title="title.automation" title="Automation (schedules / goals / team / workflows / webhooks)"><svg class="ic"><use href="#i-list"/></svg></button>
+      <button id="help-btn" class="icon-btn" data-tauri-drag-region="false" data-i18n-title="title.help" title="Help &amp; shortcuts"><svg class="ic"><use href="#i-help"/></svg></button>
+      <button id="settings-btn" class="icon-btn" data-i18n-title="title.settings" title="Settings"><svg class="ic"><use href="#i-gear"/></svg></button>
+    </div>
+    <div id="profile-popover" class="popover glass hidden">
+      <div class="popover-list" id="profile-list"></div>
+    </div>
+  </header>
+
+  <!-- Session drawer (left, Glass) -->
+  <div id="session-drawer" class="drawer drawer-left hidden">
+    <div class="sidebar-brand">
+      <span class="sidebar-logo">C</span>
+      <span class="sidebar-brand-text">Close Agent</span>
+    </div>
+    <div class="session-search-row"><input id="session-search" type="text" data-i18n-placeholder="session.search" placeholder="Search titles and messages…"></div>
+    <!-- v3.1.2 (G08): full-text results panel. Titles and message snippets are
+         rendered with textContent/<mark> nodes, never innerHTML. -->
+    <div id="session-search-panel" class="search-panel hidden" role="region" data-i18n-aria-label="search.panel.aria" aria-label="Search results">
+      <div class="search-panel-head">
+        <span id="search-summary" class="search-summary"></span>
+        <label class="search-archived-toggle"><input type="checkbox" id="search-include-archived"> <span data-i18n="search.archived">Include archived</span></label>
+      </div>
+      <div id="search-status" class="search-status hidden"></div>
+      <div id="search-results" class="search-results"></div>
+      <button id="search-more" type="button" class="btn-ghost sm search-more hidden" data-i18n="search.more">Load more results</button>
+    </div>
+    <!-- v1.4.0 sidebar IA. Entries are rendered by sidebar-ia.js from a table
+         whose availability predicates are real: cron / websites / mini apps /
+         remote are ABSENT because this build has no backend for them. -->
+    <nav id="sidebar-nav" class="sidebar-nav" data-i18n-aria-label="side.nav.aria" aria-label="Main navigation">
+      <div id="new-task-wrap" class="new-task-wrap">
+        <button id="new-session-btn" class="side-item" aria-haspopup="menu" aria-expanded="false" data-i18n-title="session.new.title" title="New Session"><svg class="ic sm"><use href="#i-plus"/></svg><span class="side-label" data-i18n="side.new">New task</span></button>
+        <div id="new-task-menu" class="new-task-menu hidden" role="menu">
+          <button id="new-chat-option" class="new-task-option" role="menuitem">
+            <svg class="ic sm"><use href="#i-bot"/></svg>
+            <span class="new-task-option-text"><span data-i18n="side.new.chat">Close Agent</span><small data-i18n="side.new.chat.sub">Normal chat</small></span>
+          </button>
+          <button id="new-close-option" class="new-task-option" role="menuitem">
+            <svg class="ic sm"><use href="#i-list"/></svg>
+            <span class="new-task-option-text"><span><span data-i18n="side.new.close">Close</span> <span class="side-beta" data-i18n="close.beta">Beta</span></span><small data-i18n="side.new.close.sub">Split · dispatch · review</small></span>
+          </button>
+        </div>
+      </div>
+      <!-- v1.7.0: chat folders. Same row geometry as "New task"; the name is
+           asked for in a small in-app popover, never window.prompt. -->
+      <button id="new-folder-btn" class="side-item" data-i18n-title="folder.new.title" title="New folder"><svg class="ic sm"><use href="#i-plus"/></svg><span class="side-label" data-i18n="folder.new">New folder</span></button>
+      <!-- sidebar-ia.js appends the capability-gated entries here -->
+    </nav>
+
+    <div id="sidebar-projects" class="side-section">
+      <div class="side-section-head static"><span data-i18n="side.projects">Projects</span></div>
+      <div id="session-category-bar" class="session-category-bar">
+        <button class="cat-chip active" data-cat="all" data-i18n="cat.all">All</button>
+        <button class="cat-chip" data-cat="code" data-i18n="cat.code">Code</button>
+        <button class="cat-chip" data-cat="doc" data-i18n="cat.doc">Doc</button>
+        <button class="cat-chip" data-cat="debug" data-i18n="cat.debug">Debug</button>
+        <button class="cat-chip" data-cat="design" data-i18n="cat.design">Design</button>
+        <button class="cat-chip" data-cat="data" data-i18n="cat.data">Data</button>
+        <button class="cat-chip" data-cat="other" data-i18n="cat.other">Other</button>
+      </div>
+    </div>
+    <div id="sidebar-recent" class="side-section side-recent">
+      <div class="side-section-head static kind-head">
+        <div id="session-kind-tabs" class="kind-tabs" role="tablist" aria-label="Conversation type">
+          <button class="kind-tab active" data-kind="chat" role="tab" aria-selected="true"><span data-i18n="side.kind.chat">Close Agent</span></button>
+          <button class="kind-tab" data-kind="close" role="tab" aria-selected="false"><span data-i18n="side.kind.close">Close</span><span class="kind-beta" data-i18n="close.beta">Beta</span></button>
+        </div>
+        <span class="side-head-actions">
+          <button id="session-multi-btn" class="side-mini" data-i18n="session.batch" data-i18n-title="session.batch.title" title="Batch Manage">Batch</button>
+          <button id="session-del-selected-btn" class="side-mini danger hidden" data-i18n="session.deleteSelected" data-i18n-title="session.deleteSelected" title="Delete Selected">Delete Selected</button>
+        </span>
+      </div>
+    <div id="session-multi-bar" class="drawer-multi-bar hidden">
+      <label class="multi-toggle"><input type="checkbox" id="session-select-all"> <span data-i18n="session.selectAll">Select All</span></label>
+      <span id="session-selected-count" class="multi-count" data-i18n="session.selectedCount">{n} selected</span>
+      <button id="session-multi-cancel" class="btn-ghost sm" data-i18n="modal.cancel">Cancel</button>
+    </div>
+    <div id="session-list" class="drawer-list">
+      <div class="empty-state" id="session-empty">
+        <svg class="ic empty-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.9 9.9 0 0 1-4-.9L3 21l1.9-4.9A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4Z"/></svg>
+        <span class="empty-text" data-i18n="session.empty">No sessions</span>
+      </div>
+    </div>
+    </div>
+    <div class="sidebar-foot">
+      <div class="sidebar-foot-actions">
+        <button id="sidebar-usage" class="sidebar-foot-btn"><svg class="ic sm"><use href="#i-gauge"/></svg><span data-i18n="usage.short">Usage</span></button>
+        <button id="sidebar-settings" class="sidebar-foot-btn"><svg class="ic sm"><use href="#i-gear"/></svg><span data-i18n="settings.title">Settings</span></button>
+      </div>
+      <!-- v4.0.1: build version + local backend state live IN the sidebar
+           footer (flow, tokens, ellipsis) instead of a fixed dark pill over the
+           transcript. web-standalone.js fills the label. -->
+      <div id="close-web-badge" class="app-meta" data-close-web-meta>
+        <span class="dot" aria-hidden="true"></span>
+        <span class="label"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Workbench: the message flow and the workspace share the window width.
+       The panel is a flex sibling (never an overlay), so opening it narrows
+       the transcript instead of covering it. -->
+  <div id="workbench">
+  <!-- Main single-dialog layout. `is-empty` is the whole-screen state: with no
+       messages the composer is part of the greeting block and sits under it;
+       the first sent message flips the class and the composer slides to the
+       bottom (a transform-only FLIP in app.js, so nothing reflows mid-flight). -->
+  <main id="stage" class="is-empty">
+    <!-- State A: greeting only. The suggestions live BELOW the composer
+         (`#welcome-tail`) so the input lands in the middle of the window. -->
+    <div id="empty-state-a" class="empty-stage">
+      <div id="default-welcome" class="welcome-mark"><span data-i18n="welcome.greeting">Hi, I'm</span> <span class="welcome-accent">Close Agent</span></div>
+      <div id="close-welcome" class="welcome-mark hidden"><span data-i18n="close.hero.prefix">I'm</span> <span class="welcome-accent">Close</span></div>
+      <div id="default-helper" class="helper-line" data-i18n="welcome.helper">Your own local or self-hosted endpoints · chat history stays on this machine</div>
+      <div id="close-helper" class="helper-line hidden" data-i18n="close.hero.helper">State a goal. I split it, dispatch parallel tasks, and review each one.</div>
+    </div>
+
+    <!-- State B: message flow -->
+    <div id="dialogue" class="dialogue">
+      <div id="plan-card" class="plan-card hidden"></div>
+      <div id="message-list" class="message-list"></div>
+      <!-- v1.0.59: appears when the user has scrolled away from the latest message. -->
+      <button id="scroll-bottom" class="scroll-bottom-btn hidden" data-i18n-title="title.scrollBottom" title="Jump to latest"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
+    </div>
+
+    <!-- Composer (fixed bottom, sinks on first message) -->
+    <div id="composer" class="composer">
+      <div class="brand-mark">Close Agent</div>
+      <!-- One quiet line about the app-server event stream. Degradation must be
+           visible, and it must never interrupt the conversation: no dialog. -->
+      <div id="evt-notice" class="evt-notice hidden" role="status" aria-live="polite"></div>
+      <div class="edit-bar hidden" id="edit-bar">
+        <span class="edit-label" data-i18n="edit.label">Editing</span>
+        <button id="edit-cancel" class="btn-ghost sm" data-i18n="edit.cancel">Cancel edit</button>
+      </div>
+      <div class="attach-row hidden" id="attach-row"></div>
+      <!-- v1.0.129: floating approval prompt, pinned ABOVE the composer.
+           Single instance: a new request replaces the content and a decision
+           dismisses it, so prompts can never stack. -->
+      <div id="approval-float" class="approval-float hidden" role="group" aria-live="polite" data-approval="">
+        <div class="approval-float-head">
+          <span class="approval-float-icon"><svg class="ic sm"><use href="#i-wrench"/></svg></span>
+          <div class="approval-float-copy">
+            <div class="approval-float-title" id="approval-float-title"></div>
+            <div class="approval-float-sub" id="approval-float-sub"></div>
+          </div>
+          <span class="approval-float-remaining" id="approval-float-remaining"></span>
+        </div>
+        <div class="approval-float-preview hidden" id="approval-float-preview"></div>
+        <div class="approval-float-actions">
+          <span class="approval-float-note" id="approval-float-note"></span>
+          <button type="button" id="approval-float-deny" class="btn-ghost approval-btn deny" data-decision="deny"></button>
+          <button type="button" id="approval-float-approve" class="btn-primary approval-btn approve" data-decision="approve"></button>
+        </div>
+        <div class="approval-float-state hidden" id="approval-float-state"></div>
+      </div>
+      <div class="composer-inner">
+        <div class="composer-left">
+          <button id="attach-btn" class="icon-btn" data-i18n-title="title.attach" title="Attach file or image"><svg class="ic"><use href="#i-plus"/></svg></button>
+          <!-- v1.1.21: the model name lives in the top-right chip only. A second
+               copy beside the Plan/Do toggle said the same thing twice and cost
+               the row its space. `#model-status` (the working ring) moved to
+               `#profile-chip` so the indicator survives. -->
+          <div class="mode-seg" data-i18n-title="title.execMode" title="Execution mode">
+            <button class="mode-seg-btn" data-mode="plan" data-i18n-title="mode.plan.title" title="Plan: read-only analysis and planning"><span data-i18n="mode.plan">Plan</span></button>
+            <button class="mode-seg-btn active" data-mode="do" data-i18n-title="mode.do.title" title="Do: execute directly"><span data-i18n="mode.do">Do</span></button>
+          </div>
+        </div>
+        <textarea id="task-input" rows="1" data-i18n-placeholder="input.placeholder" placeholder="Type a task, e.g. organize the test folder (Ctrl+Enter to send)"></textarea>
+        <input id="attach-input" type="file" multiple class="hidden">
+        <button id="send-btn" data-i18n-title="btn.send" title="Send"><svg class="ic"><use href="#i-send"/></svg><span data-i18n="btn.send">Send</span></button>
+      </div>
+    </div>
+
+    <!-- v1.1.22: the turn metrics strip (reference product parity). One row, four
+         numbers: TTFT, generation speed, session tokens, prompt-cache hit rate.
+         Fed by the turn_stats event; hidden until the first turn reports. -->
+    <div id="turn-metrics" class="turn-metrics hidden" aria-live="polite">
+      <span class="tm-group"><span id="tm-ttft"></span><span id="tm-rate"></span></span>
+      <span class="tm-sep" aria-hidden="true"></span>
+      <span class="tm-group"><span id="tm-total"></span><span id="tm-cache"></span></span>
+      <span class="spacer"></span>
+      <span class="tm-note" data-i18n="metrics.note">AI-generated — verify anything important</span>
+    </div>
+
+    <!-- Suggestions sit BELOW the composer, not above it: with the greeting
+         above and the input in the middle of the window, the chips read as the
+         third line of one block. Hidden as soon as the conversation starts. -->
+    <div id="welcome-tail" class="welcome-tail">
+      <div id="default-suggest" class="welcome-suggest">
+        <button class="welcome-chip" data-suggest="Organize the current folder, grouping files by type" data-i18n="welcome.chip1">Organize this folder</button>
+        <button class="welcome-chip" data-suggest="Scan this project's code structure and summarize each module's role and entry point" data-i18n="welcome.chip2">Understand the project</button>
+        <button class="welcome-chip" data-suggest="Write a Python script that prefixes every file name with a date" data-i18n="welcome.chip3">Write a small script</button>
+        <button class="welcome-chip" data-suggest="List every file in the current folder with its size and save it as inventory.md" data-i18n="welcome.chip4">List files</button>
+      </div>
+      <div id="close-suggest" class="welcome-suggest hidden">
+        <button class="welcome-chip" data-i18n="close.chip.split" data-suggest-key="close.chip.split.suggest">Split into parallel tasks</button>
+        <button class="welcome-chip" data-i18n="close.chip.plan" data-suggest-key="close.chip.plan.suggest">Plan first, don't act</button>
+        <button class="welcome-chip" data-i18n="close.chip.needs" data-suggest-key="close.chip.needs.suggest">What needs me</button>
+      </div>
+      <div id="default-hint" class="welcome-hint helper-line" data-i18n="welcome.planHint">Tip: click the Plan button left of the input to have the AI analyze before acting</div>
+      <div id="close-hint" class="welcome-hint helper-line hidden" data-i18n="close.hero.hint">Just state the goal; Close splits, dispatches, reviews.</div>
+    </div>
+  </main>
+
+  <!-- v1.0.107: embedded workspace -->
+  <aside id="workspace" class="hidden" aria-hidden="true" data-i18n-aria-label="ws.panel.aria" aria-label="Workspace">
+    <div class="ws-grip" id="ws-grip" role="separator" aria-orientation="vertical" data-i18n-title="ws.grip.title" title="Drag to resize"></div>
+    <div class="ws-inner">
+      <header class="ws-head">
+        <!-- v3.0 R7-B: the strip is drawn by ws-tabs.js from the tab model —
+             empty state, + menu, close buttons and per-tab state all live
+             there. Nothing is hard-coded here any more. -->
+        <div class="ws-tabs" id="ws-tabs" role="tablist"></div>
+        <!-- v3.0 R12-A: the + menu gets a layer of its own. It used to be
+             painted into #ws-body, and #ws-body holds #ws-empty AND every
+             panel view — so clearing it to remove a stale menu deleted the
+             panel body itself. Nothing else lives in this layer, so clearing
+             it is always safe. -->
+        <div class="ws-menu" id="ws-menu"></div>
+        <span class="spacer"></span>
+        <span id="ws-badge" class="ws-badge"></span>
+        <button id="ws-close" class="icon-btn sm" data-i18n-title="title.close" title="Close"><svg class="ic sm"><use href="#i-x"/></svg></button>
+      </header>
+
+      <div class="ws-toolbar" id="ws-toolbar">
+        <button id="ws-back" class="ws-nav-btn" data-i18n-title="ws.nav.back" title="Back"><svg class="ic sm"><use href="#i-arrow-left"/></svg></button>
+        <button id="ws-fwd" class="ws-nav-btn" data-i18n-title="ws.nav.forward" title="Forward"><svg class="ic sm"><use href="#i-arrow-right"/></svg></button>
+        <button id="ws-reload" class="ws-nav-btn" data-i18n-title="ws.nav.reload" title="Reload"><svg class="ic sm"><use href="#i-reload"/></svg></button>
+        <input id="ws-addr" class="ws-addr" type="text" spellcheck="false" placeholder="File path or https://…" data-i18n-placeholder="ws.addr" />
+        <button id="ws-zoom-out" class="ws-zoom-btn" data-i18n-title="ws.zoom.out" title="Zoom out">−</button>
+        <button id="ws-zoom-in" class="ws-zoom-btn" data-i18n-title="ws.zoom.in" title="Zoom in">+</button>
+        <span id="ws-zoom-label" class="ws-zoom-btn">100%</span>
+      </div>
+
+      <div class="ws-body" id="ws-body">
+        <!-- The empty state has its OWN box: clearing it must never take the
+             five panels' views with it (measured: it did). -->
+        <div class="ws-empty-host" id="ws-empty"></div>
+        <section class="ws-view" data-ws-view="browser" data-active="1">
+          <div class="ws-frame-wrap" id="ws-frame-wrap">
+            <iframe id="ws-frame" data-i18n-title="ws.frame.title" title="Workspace browser"
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock"></iframe>
+          </div>
+          <div class="ws-pointer-layer" id="ws-pointer-layer">
+            <div id="ws-ptr" aria-hidden="true">
+              <span class="ws-ptr-halo"></span>
+              <span class="ws-ptr-ripple"></span>
+              <span class="ws-ptr-dot"></span>
+              <span class="ws-ptr-label"></span>
+            </div>
+          </div>
+          <div class="ws-overlay" id="ws-overlay" data-show="0"></div>
+        </section>
+
+        <section class="ws-view" data-ws-view="preview" data-active="0">
+          <div class="ws-preview" id="ws-preview"></div>
+        </section>
+
+        <section class="ws-view" data-ws-view="files" data-active="0">
+          <div class="ws-files-head"><span class="ws-crumb" id="ws-crumb"></span></div>
+          <div class="ws-files" id="ws-files-list"></div>
+        </section>
+
+        <section class="ws-view" data-ws-view="agents" data-active="0">
+          <div class="ws-agents" id="ws-agents"></div>
+        </section>
+
+        <section class="ws-view" data-ws-view="terminal" data-active="0">
+          <!-- v3.0 R7-C: 终端 and 审查 share one tab, because both answer
+               "what did this run do to the machine". -->
+          <div class="ws-seg" role="tablist">
+            <button type="button" class="ws-seg-btn" data-subview="term" aria-selected="true" data-i18n="ws.seg.term">Terminal</button>
+            <button type="button" class="ws-seg-btn" data-subview="review" aria-selected="false" data-i18n="ws.seg.review">Review</button>
+          </div>
+          <div class="ws-subview" data-subview="term" data-active="1">
+            <div class="ws-term" id="ws-term"></div>
+            <form class="ws-term-form" id="ws-term-form" autocomplete="off">
+              <span>$</span>
+              <input id="ws-term-cmd" type="text" spellcheck="false" placeholder="Run a command in the workspace folder…" data-i18n-placeholder="ws.term.placeholder" />
+              <button type="button" id="ws-term-stop" class="btn-ghost sm hidden" data-i18n="ws.term.stop">Stop</button>
+              <button type="button" id="ws-term-clear" class="btn-ghost sm" data-i18n="ws.term.clear">Clear</button>
+            </form>
+          </div>
+          <div class="ws-subview ws-review" id="ws-review" data-subview="review" data-active="0"></div>
+        </section>
+
+        <!-- v3.0 R7-D: the canvas. Its own file owns every pixel of it. -->
+        <section class="ws-view" data-ws-view="canvas" data-active="0">
+          <div class="ws-canvas" id="ws-canvas"></div>
+        </section>
+
+        <!-- v3.0 R7-E: a second conversation, same workspace. -->
+        <section class="ws-view" data-ws-view="sidechat" data-active="0">
+          <div class="ws-sidechat" id="ws-sidechat"></div>
+        </section>
+      </div>
+
+      <footer class="ws-status">
+        <span class="ws-target" id="ws-target"></span>
+        <span class="ws-badge" id="ws-title"></span>
+      </footer>
+    </div>
+  </aside>
+  </div>
+
+  <!-- Changes drawer (right, Glass) -->
+  <div id="changes-drawer" class="drawer drawer-right hidden">
+    <div class="drawer-head">
+      <span class="drawer-title" data-i18n="changes.title">Changes</span>
+      <button id="changes-close" class="icon-btn sm" data-i18n-title="title.close" title="Close"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <div id="changes-list" class="drawer-list"></div>
+  </div>
+
+  <!-- Sub-agent report drawer (right, Glass) -->
+  <div id="report-drawer" class="drawer drawer-right hidden">
+    <div class="drawer-head">
+      <span class="drawer-title" id="report-title" data-i18n="report.title">Report</span>
+      <button id="report-close" class="icon-btn sm" data-i18n-title="title.close" title="Close"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <div id="report-body" class="drawer-scroll report-body"></div>
+  </div>
+
+  <!-- P17 task 3: confirm-delete modal (Glass) -->
+  <div id="confirm-modal" class="modal hidden">
+    <div class="modal-card glass">
+      <div class="modal-title" id="modal-title" data-i18n="modal.deleteChat">Delete Chat</div>
+      <div class="modal-body" id="modal-body" data-i18n="modal.deleteBody">This action cannot be undone.</div>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn-ghost" data-i18n="modal.cancel">Cancel</button>
+        <button id="modal-confirm" class="btn-secondary destructive" data-i18n="modal.delete">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- v1.0.61: custom rename-session dialog (replaces window.prompt) -->
+  <!-- v1.3.5: automatic update failed. Two ways out, both real: download it
+       yourself, or keep the version that works. -->
+  <div id="update-fail" class="modal hidden">
+    <div class="modal-card glass update-fail-card">
+      <div class="modal-title" data-i18n="update.failedTitle">Automatic update failed</div>
+      <div class="modal-body" id="update-fail-body" data-i18n="update.failedBody">Close Agent restored the previous version. Nothing was lost.</div>
+      <div class="modal-actions update-fail-actions">
+        <button id="update-fail-manual" class="btn-secondary" data-i18n="update.manual">Download manually</button>
+        <button id="update-fail-keep" class="btn-ghost" data-i18n="update.keep">Keep using the old version</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="rename-modal" class="modal hidden">
+    <div class="modal-card glass">
+      <div class="modal-title" data-i18n="rename.title">Rename drawing</div>
+      <div class="modal-body">
+        <input id="rename-input" class="rename-input" type="text" maxlength="200"
+               data-i18n-placeholder="rename.placeholder" placeholder="Enter a name">
+      </div>
+      <div class="modal-actions">
+        <button id="rename-cancel" class="btn-ghost" data-i18n="modal.cancel">Cancel</button>
+        <button id="rename-save" class="btn-primary" data-i18n="rename.save">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Local-model runtime modal (CPU/GPU + memory mapping) -->
+  <div id="model-modal" class="modal hidden">
+    <div class="modal-card glass model-modal-card">
+      <div class="model-modal-head">
+        <div class="model-modal-badge"><svg class="ic"><use href="#i-cpu"/></svg></div>
+        <div class="model-modal-headtext">
+          <div class="modal-title" id="model-modal-title" data-i18n="models.addTitle">Add model</div>
+          <div class="model-modal-sub" data-i18n="models.addSub">Connect a provider. The key stays on this machine.</div>
+        </div>
+        <button id="model-modal-close" class="icon-btn sm" data-i18n-title="title.close" title="Close"><svg class="ic sm"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="model-preset-row" id="model-preset-row">
+        <button type="button" class="model-preset" data-wire="anthropic" data-base="https://api.anthropic.com">Anthropic</button>
+        <button type="button" class="model-preset" data-wire="openai" data-base="https://api.deepseek.com/v1">DeepSeek</button>
+        <button type="button" class="model-preset" data-wire="gemini" data-base="https://generativelanguage.googleapis.com/v1beta">Gemini</button>
+        <button type="button" class="model-preset" data-wire="openai" data-base="https://open.bigmodel.cn/api/paas/v4">GLM</button>
+        <button type="button" class="model-preset" data-wire="openai" data-base="https://api.minimaxi.com/v1">MiniMax</button>
+        <button type="button" class="model-preset" data-wire="openai" data-base="http://127.0.0.1:11434/v1">Ollama</button>
+        <button type="button" class="model-preset" data-wire="openai" data-base="https://api.openai.com/v1">OpenAI</button>
+        <button type="button" class="model-preset" data-wire="openai" data-base="https://dashscope.aliyuncs.com/compatible-mode/v1">Qwen</button>
+      </div>
+      <div class="model-modal-body">
+
+        <div class="settings-card">
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.modelName">Model name (e.g. DeepSeek-Chat)</div>
+          <input id="set-model-name" type="text" data-i18n-placeholder="set.modelName.placeholder" placeholder="e.g. DeepSeek-Chat, MiniMax-M3">
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.wireApi">API format</div>
+          <select id="set-wire-api">
+            <option value="openai" data-i18n="wire.openai">OpenAI compatible (/chat/completions)</option>
+            <option value="anthropic" data-i18n="wire.anthropic">Anthropic Messages (/v1/messages)</option>
+            <option value="gemini" data-i18n="wire.gemini">Google Gemini (generateContent)</option>
+          </select>
+          <div class="set-desc" data-i18n="set.wireApi.desc">Choose the native wire the endpoint really speaks. Auto-detected for api.anthropic.com and generativelanguage.googleapis.com.</div>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.base_url">Base URL</div>
+          <input id="set-base-url" type="text" list="base-url-options" placeholder="https://your-endpoint.example/v1">
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.api_key">API Key</div>
+          <input id="set-api-key" type="password" data-i18n-placeholder="set.apiKey.placeholder" placeholder="Leave blank to keep current">
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.model">Model</div>
+          <input id="set-model" type="text" list="model-id-options" placeholder="model-name">
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.vendor">Vendor</div>
+          <select id="set-vendor"><option value="" data-i18n="set.vendor.auto">Auto (detect from Base URL)</option></select>
+          <div class="set-desc" data-i18n="set.vendor.desc">Choose a vendor preset to apply its thinking dialect, context, vision and default effort. Manage custom presets below.</div>
+        </div>
+        <datalist id="base-url-options">
+          <option value="https://api.deepseek.com/v1"></option>
+          <option value="https://dashscope.aliyuncs.com/compatible-mode/v1"></option>
+          <option value="https://open.bigmodel.cn/api/paas/v4"></option>
+          <option value="https://api.moonshot.cn/v1"></option>
+          <option value="https://ark.cn-beijing.volces.com/api/v3"></option>
+          <option value="https://qianfan.baidubce.com/v2"></option>
+          <option value="https://spark-api-open.xf-yun.com/v1"></option>
+          <option value="https://api.minimaxi.com/v1"></option>
+          <option value="https://api.openai.com/v1"></option>
+          <option value="https://api.anthropic.com/v1"></option>
+          <option value="https://generativelanguage.googleapis.com/v1beta/openai"></option>
+          <option value="https://api.x.ai/v1"></option>
+          <option value="https://api.mistral.ai/v1"></option>
+          <option value="https://api.groq.com/openai/v1"></option>
+          <option value="https://api.siliconflow.cn/v1"></option>
+          <option value="https://openrouter.ai/api/v1"></option>
+          <option value="https://api.cerebras.ai/v1"></option>
+          <option value="https://api.sambanova.ai/v1"></option>
+          <option value="https://api.deepinfra.com/v1/openai"></option>
+          <option value="https://api.fireworks.ai/inference/v1"></option>
+          <option value="https://api.studio.nebius.ai/v1"></option>
+          <option value="https://api.novita.ai/v3/openai"></option>
+          <option value="https://api.lambdalabs.com/v1"></option>
+          <option value="https://inference.baseten.co/v1"></option>
+          <option value="https://api.hyperbolic.xyz/v1"></option>
+          <option value="https://api.inference.net/v1"></option>
+          <option value="https://integrate.api.nvidia.com/v1"></option>
+          <option value="https://api.ai21.com/studio/v1"></option>
+          <option value="https://api.cohere.ai/compatibility/v1"></option>
+          <option value="https://api.upstage.ai/v1"></option>
+          <option value="https://api.reka.ai/v1"></option>
+          <option value="https://api.modelbest.cn/v1"></option>
+          <option value="https://api.sakana.ai/v1"></option>
+          <option value="https://api.liquid.ai/v1"></option>
+          <option value="https://api.reflection.ai/v1"></option>
+          <option value="https://api.tii.ae/v1"></option>
+          <option value="https://api.allenai.org/v1"></option>
+          <option value="https://<account>.snowflakecomputing.com/api/v2/cortex/v1"></option>
+          <option value="https://api.writer.com/v1"></option>
+          <option value="https://api.inflection.ai/v1"></option>
+          <option value="https://api.xiaomi.com/v1"></option>
+          <option value="https://api.antgroup.com/v1"></option>
+          <option value="http://127.0.0.1:11434/v1"></option>
+          <option value="http://127.0.0.1:1234/v1"></option>
+        </datalist>
+        <datalist id="model-id-options">
+          <option value="deepseek-chat"></option>
+          <option value="deepseek-reasoner"></option>
+          <option value="deepseek-v4-flash"></option>
+          <option value="qwen-max"></option>
+          <option value="qwen-plus"></option>
+          <option value="qwen-turbo"></option>
+          <option value="glm-4-plus"></option>
+          <option value="glm-4-flash"></option>
+          <option value="glm-4.7-flash"></option>
+          <option value="glm-4.6"></option>
+          <option value="glm-4.5-flash"></option>
+          <option value="moonshot-v1-128k"></option>
+          <option value="kimi-k2-0905-preview"></option>
+          <option value="doubao-pro-32k"></option>
+          <option value="hunyuan-turbo"></option>
+          <option value="ernie-4.0-8k"></option>
+          <option value="gpt-4o"></option>
+          <option value="gpt-4o-mini"></option>
+          <option value="o4-mini"></option>
+          <option value="claude-3-5-sonnet-latest"></option>
+          <option value="gemini-2.0-flash"></option>
+          <option value="grok-2-latest"></option>
+          <option value="mistral-large-latest"></option>
+          <option value="llama-3.3-70b-versatile"></option>
+          <option value="llama-3.1-405b"></option>
+          <option value="qwen-3-235b-a22b-instruct"></option>
+          <option value="deepseek-v3"></option>
+          <option value="command-r-plus"></option>
+          <option value="c4ai-aya-expanse-32b"></option>
+          <option value="jamba-1.5-large"></option>
+          <option value="grok-4"></option>
+          <option value="gemini-2.5-pro"></option>
+          <option value="nvidia/llama-3.1-nemotron-70b-instruct"></option>
+          <option value="amazon.nova-pro-v1:0"></option>
+          <option value="sakana-ai"></option>
+          <option value="lfm-40b"></option>
+          <option value="reflection-70b"></option>
+          <option value="ibm/granite-3.1-8b-instruct"></option>
+          <option value="phi-4"></option>
+          <option value="tiiuae/falcon-180b"></option>
+          <option value="allenai/OLMo-2-32B-Instruct"></option>
+          <option value="databricks-dbrx-instruct"></option>
+          <option value="snowflake-arctic-instruct"></option>
+          <option value="palmyra-x-004"></option>
+          <option value="inflection-3-pi"></option>
+          <option value="seed-1.6"></option>
+          <option value="mimo-7b"></option>
+          <option value="ling-1t"></option>
+          <option value="minicpm-4b"></option>
+          <option value="MiniMax-M3"></option>
+        </datalist>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.contextWindow">Context window (tokens)</div>
+          <input id="set-context" type="number" min="4000" step="1000" placeholder="128000">
+          <div class="set-desc" id="set-context-effective" data-i18n="set.contextWindow.effective">Effective: — (source: —)</div>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.reasoning">Reasoning</div>
+          <select id="set-reasoning" data-i18n-title="title.reasoning" title="Reasoning (click to toggle; dropdown for intensity)">
+            <option value="auto" data-i18n="set.reasoning.auto">Auto (enable if supported)</option>
+            <option value="off" data-i18n="set.reasoning.off">Off</option>
+            <option value="low" data-i18n="set.reasoning.low">On · Low</option>
+            <option value="medium" data-i18n="set.reasoning.medium">On · Medium</option>
+            <option value="high" data-i18n="set.reasoning.high">On · High</option>
+            <option value="max" data-i18n="set.reasoning.max">On · Max</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.wire">Thinking format</div>
+          <div class="set-desc" data-i18n="set.wire.desc">Which parameter the endpoint understands. Leave on Auto for official vendor APIs; pick one explicitly when the endpoint is a relay that hides the vendor, so the intensity list above matches what the upstream really accepts.</div>
+          <select id="set-thinking-wire" data-i18n-title="title.wire" title="Thinking wire format">
+            <option value="" data-i18n="set.wire.auto">Auto (detect from URL and model)</option>
+          </select>
+          <div class="set-desc" id="set-thinking-detected" data-i18n="set.wire.detected">Detected: —</div>
+        </div>
+        <div class="set-row compact-row">
+          <label class="checkbox-label"><input id="set-vision" type="checkbox"> <span data-i18n="set.vision">Enable vision (vision_enabled)</span></label>
+          <div class="set-desc" id="set-vision-effective" data-i18n="set.vision.effective">Effective: — (source: —)</div>
+        </div>
+        <div class="set-row compact-row">
+          <label class="checkbox-label"><input id="set-video" type="checkbox"> <span data-i18n="set.video">Enable video input (video_enabled)</span></label>
+          <div class="set-desc" id="set-video-effective" data-i18n="set.video.effective">Effective: — (source: —)</div>
+          <div class="set-desc" data-i18n="set.video.desc">Local video files read by read_media attach to the model as multimodal content (frames or inline video)</div>
+        </div>
+        <div class="set-row compact-row">
+          <label class="checkbox-label"><input id="set-audio" type="checkbox"> <span data-i18n="set.audio">Enable audio input (audio_enabled)</span></label>
+          <div class="set-desc" id="set-audio-effective" data-i18n="set.audio.effective">Effective: — (source: —)</div>
+          <div class="set-desc" data-i18n="set.audio.desc">Local audio files read by read_media attach to the model as multimodal content (input_audio or inlineData)</div>
+        </div>
+        <div class="settings-hint">
+          <div><span data-i18n="set.hint.endpoint">Paste any OpenAI, Anthropic or Gemini compatible base URL.</span> · <span data-i18n="set.hint.keyBlank">API Key blank = keep current / no auth</span></div>
+        </div>
+        <div class="model-discover">
+          <div class="model-discover-head">
+            <div>
+              <div class="set-name" data-i18n="discover.title">Discover models</div>
+              <div class="set-desc" data-i18n="discover.desc">Uses the API key above to ask the endpoint what this account can call. Select one or many.</div>
+            </div>
+            <button type="button" id="model-discover-btn" class="btn-secondary sm" data-i18n="discover.run">Fetch models</button>
+          </div>
+          <div id="model-discover-status" class="model-discover-status"></div>
+          <input id="model-discover-filter" type="text" class="model-discover-filter hidden" data-i18n-placeholder="discover.filter" placeholder="Filter models…">
+          <div id="model-discovered-list" class="model-discovered-list"></div>
+        </div>
+        <div class="set-row model-save-row">
+          <button type="button" id="model-modal-cancel" class="btn-ghost" data-i18n="modal.cancel">Cancel</button>
+          <button id="profile-add" class="btn-primary" data-i18n="models.save">Save model</button>
+          <span class="model-save-hint" data-i18n="set.saveModelHint">Saved and activated; switch anytime via the model chip next to the input bar.</span>
+        </div>
+        </div><!-- /.settings-card -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings drawer (right, Glass) -->
+  <div id="settings-drawer" class="drawer drawer-right hidden">
+    <div class="drawer-head">
+      <span class="drawer-title" data-i18n="settings.title">Settings</span>
+      <button id="settings-close" class="icon-btn sm" data-i18n-title="title.close" title="Close"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <!-- v3.0 R13-B: a keychain that cannot hand the key back is shown here, with
+         the entry named. The alternative (an empty key field) is
+         indistinguishable from "never configured", which is the bug. -->
+    <!-- v3.0 R20: the keychain problems are a LIST, not a wall of red text:
+         one summary line, the details behind 「查看」, and a height cap so the
+         settings page can always be used.
+         These two blocks live on the DRAWER, not inside `.drawer-scroll`: that
+         scroller is `flex-direction: row` (tabs + pane), so a block inside it
+         was stretched to the full height of the sheet and shoved the tab strip
+         aside — the 763px wall the user reported. -->
+    <div class="drawer-scroll">
+    <!-- v3.0.7: ONE cell, THREE banners, stacked in it. The cell is a flex
+         column, so no two notices can ever be drawn on top of each other.
+         Before this, each banner was placed in the same grid row itself
+         (`#settings-drawer .drawer-scroll > .errlist { grid-row: 2 }`), so a
+         visible config.toml banner and a visible keychain banner occupied the
+         same box: the Chinese conclusion and the English reason were printed
+         over each other (the user’s screenshot). A container is the fix that
+         cannot come back: adding a fourth notice does not need new CSS. -->
+    <div id="settings-alerts" class="settings-alerts">
+    <div id="keyring-error" class="errlist hidden" role="alert"></div>
+    <!-- v3.0.6 (I-20): config.toml exists but did not parse. The app keeps
+         running on DEFAULTS, so every field below is not what the user wrote;
+         saying nothing is how "my settings reset themselves" happened. -->
+    <div id="config-error" class="errlist hidden" role="alert"></div>
+    <!-- v3.0 R20-B: a key the user CHOSE to keep in config.toml. It says so
+         HERE, on every visit — a secret on the disk must never be something
+         only a log knows about. -->
+    <div id="keyring-plaintext" class="keyring-plaintext hidden"></div>
+    </div>
+      <div class="settings-tabs">
+        <button class="settings-tab active" data-tab="model"><svg class="ic sm"><use href="#i-cpu"/></svg><span data-i18n="settings.model">Models</span></button>
+        <button class="settings-tab" data-tab="usage"><svg class="ic sm"><use href="#i-gauge"/></svg><span data-i18n="settings.usage">Usage</span></button>
+        <button class="settings-tab" data-tab="general"><svg class="ic sm"><use href="#i-gear"/></svg><span data-i18n="settings.general">General</span></button>
+        <button class="settings-tab" data-tab="safety"><svg class="ic sm"><use href="#i-wrench"/></svg><span data-i18n="settings.safety">Safety</span></button>
+        <button class="settings-tab" data-tab="advisor"><svg class="ic sm"><use href="#i-cpu"/></svg><span data-i18n="settings.advisor">Advisor</span></button>
+        <button class="settings-tab" data-tab="tools"><svg class="ic sm"><use href="#i-list"/></svg><span data-i18n="settings.tools">Tools</span></button>
+        <button class="settings-tab" data-tab="image"><svg class="ic sm"><use href="#i-image"/></svg><span data-i18n="settings.image">Image generation</span></button>
+        <button class="settings-tab" data-tab="services"><svg class="ic sm"><use href="#i-list"/></svg><span data-i18n="settings.services">Services</span></button>
+        <button class="settings-tab" data-tab="memory"><svg class="ic sm"><use href="#i-list"/></svg><span data-i18n="settings.memory">Memory</span></button>
+      </div>
+
+      <div class="settings-pane" data-pane="model">
+        <div class="models-hero">
+          <div class="models-hero-text">
+            <div class="models-hero-title" data-i18n="models.title">Models</div>
+            <div class="models-hero-sub" data-i18n="models.subtitle">Add a provider, discover the models your key can call, switch in one click.</div>
+          </div>
+          <button id="model-add-btn" class="btn-primary model-add-btn"><svg class="ic sm"><use href="#i-plus"/></svg><span data-i18n="models.add">Add model</span></button>
+        </div>
+        <div id="model-active-card" class="model-active-card"></div>
+        <div class="models-list-head">
+          <span class="settings-sec-label" data-i18n="models.all">All models</span>
+        </div>
+        <div id="profile-manage-list" class="model-manager-list"></div>
+        <div class="settings-sec-label" data-i18n="vendor.presetsSec">Custom vendors</div>
+        <div class="settings-card" id="vendor-preset-card">
+          <div class="set-row">
+            <div class="set-name" data-i18n="vendor.preset.form">Add / edit vendor preset</div>
+            <div class="set-desc" data-i18n="vendor.preset.desc">Extend the catalog without code changes. A preset reuses an existing thinking dialect; its tier list can only narrow what that dialect really accepts.</div>
+          </div>
+          <div class="set-row"><div class="set-name" data-i18n="vendor.id">Stable ID</div><input id="vendor-id" type="text" placeholder="acme"></div>
+          <div class="set-row"><div class="set-name" data-i18n="vendor.label">Display name</div><input id="vendor-label" type="text" placeholder="Acme AI"></div>
+          <div class="set-row"><div class="set-name" data-i18n="vendor.hosts">Host needles</div><input id="vendor-hosts" type="text" data-i18n-placeholder="vendor.hosts.placeholder" placeholder="api.acme.example/v1, acme.internal"><div class="set-desc" data-i18n="vendor.hosts.desc">Comma-separated, case-insensitive URL fragments. The longest match wins.</div></div>
+          <div class="set-row"><div class="set-name" data-i18n="vendor.kind">Endpoint kind</div><select id="vendor-kind"><option value="remote" data-i18n="vendor.kind.remote">Remote endpoint</option><option value="relay" data-i18n="vendor.kind.relay">Relay / gateway</option><option value="local" data-i18n="vendor.kind.local">Local runtime</option></select></div>
+          <div class="set-row"><div class="set-name" data-i18n="vendor.wire">Thinking dialect</div><select id="vendor-wire"></select></div>
+          <div class="set-row"><div class="set-name" data-i18n="vendor.wireApi">API format</div><select id="vendor-wire-api"><option value="" data-i18n="vendor.wireApi.auto">Auto</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Gemini</option></select><div class="set-desc" data-i18n="vendor.wireApi.desc">Native HTTP wire this preset speaks. Auto lets detection decide; pin it for a relay that hides the upstream.</div></div>
+          <div class="set-row"><div class="set-name" data-i18n="vendor.pathPrefix">Endpoint path prefix</div><input id="vendor-path-prefix" type="text" data-i18n-placeholder="vendor.pathPrefix.placeholder" placeholder="/api/v1"><div class="set-desc" data-i18n="vendor.pathPrefix.desc">For relays not mounted on /v1 (e.g. /api/v1, /openai/v1). Applied only when the base URL has no path of its own.</div></div>
+          <div class="set-row compact-row"><label class="checkbox-label"><input id="vendor-self-managed" type="checkbox"> <span data-i18n="vendor.selfManaged">I run this endpoint myself</span></label></div>
+          <div class="set-row"><div class="set-name" data-i18n="vendor.defaultEffort">Default reasoning effort</div><select id="vendor-default-effort"><option value="low" data-i18n="effort.low">Low</option><option value="medium" data-i18n="effort.medium">Medium</option><option value="high" selected data-i18n="effort.high">High</option><option value="max" data-i18n="effort.max">Max</option></select></div>
+          <div class="set-row"><div class="set-name" data-i18n="vendor.efforts">Allowed effort subset</div><input id="vendor-efforts" type="text" data-i18n-placeholder="vendor.efforts.placeholder" placeholder="Blank = dialect default; e.g. low, high"></div>
+          <div class="set-row"><div class="set-name" data-i18n="set.contextWindow">Context window (tokens)</div><input id="vendor-context" type="number" min="2048" step="1000" value="128000"></div>
+          <div class="set-row compact-row"><label class="checkbox-label"><input id="vendor-vision" type="checkbox"> <span data-i18n="vendor.vision">Vision capable by default</span></label></div>
+          <div class="set-row model-save-row"><button id="vendor-save" class="btn-primary" data-i18n="vendor.save">Save vendor</button><button id="vendor-reset" class="btn-ghost" data-i18n="vendor.reset">Reset form</button></div>
+          <div id="vendor-preset-list" class="profile-manage-list"></div>
+        </div>
+      </div>
+
+      <div class="settings-pane hidden" data-pane="usage">
+        <div class="usage-hero">
+          <div>
+            <div class="models-hero-title" data-i18n="usage.title">Usage</div>
+            <div class="models-hero-sub" data-i18n="usage.subtitle">Every turn is metered locally. Nothing leaves this machine.</div>
+          </div>
+          <button id="usage-refresh" class="btn-ghost sm" data-i18n="usage.refresh">Refresh</button>
+        </div>
+        <div class="usage-cards">
+          <div class="usage-card"><div class="usage-card-label" data-i18n="usage.today">Today</div><div class="usage-card-value" id="usage-today">—</div><div class="usage-card-sub" id="usage-today-sub"></div></div>
+          <div class="usage-card"><div class="usage-card-label" data-i18n="usage.week">Last 7 days</div><div class="usage-card-value" id="usage-week">—</div><div class="usage-card-sub" id="usage-week-sub"></div></div>
+          <div class="usage-card"><div class="usage-card-label" data-i18n="usage.all">All time</div><div class="usage-card-value" id="usage-all">—</div><div class="usage-card-sub" id="usage-all-sub"></div></div>
+        </div>
+        <div class="settings-sec-label" data-i18n="usage.series">Daily tokens</div>
+        <div id="usage-chart" class="usage-chart"></div>
+        <div class="settings-sec-label" data-i18n="usage.byModel">By model</div>
+        <div id="usage-models" class="usage-models"></div>
+        <div class="usage-foot" data-i18n="usage.foot">Prompt + completion tokens reported by the provider, or estimated locally when it reports none.</div>
+      </div>
+
+      <div class="settings-pane hidden" data-pane="general">
+        <div class="set-row" id="ui-lang-row">
+          <div class="set-name" data-i18n="set.uiLang">Interface language</div>
+          <div class="set-desc" data-i18n="set.uiLang.desc">Follows your system language by default. The choice is saved on this device. Strings without a translation in the selected language fall back to English.</div>
+          <select id="set-ui-lang">
+            <option value="en" data-i18n="lang.en">English</option>
+            <option value="zh" data-i18n="lang.zh">Chinese</option>
+            <option value="ja" data-i18n="lang.ja">Japanese</option>
+            <option value="ko" data-i18n="lang.ko">Korean</option>
+            <option value="de" data-i18n="lang.de">German</option>
+            <option value="fr" data-i18n="lang.fr">French</option>
+            <option value="es" data-i18n="lang.es">Spanish</option>
+            <option value="pt" data-i18n="lang.pt">Portuguese</option>
+            <option value="ru" data-i18n="lang.ru">Russian</option>
+          </select>
+        </div>
+        <!-- v4.0.0 QA (F3): real appearance control. "auto" follows the OS via
+             prefers-color-scheme; the choice is persisted in /api/settings as
+             theme=light|dark|auto and read back at startup. -->
+        <div class="set-row" id="ui-theme-row">
+          <div class="set-name" data-i18n="set.theme">Theme</div>
+          <div class="set-desc" data-i18n="set.theme.desc">Light, dark, or follow the system appearance. The choice is saved to your settings and read at startup.</div>
+          <select id="set-theme">
+            <option value="light" data-i18n="theme.light">Light</option>
+            <option value="dark" data-i18n="theme.dark">Dark</option>
+            <option value="auto" data-i18n="theme.system">System</option>
+          </select>
+        </div>
+          <div class="set-row">
+           <div class="set-name" data-i18n="set.maxTokens">Max output tokens</div>
+           <input id="set-max-tokens" type="number" min="1024" max="131072" step="1024" placeholder="16384">
+           <div class="set-desc" data-i18n="set.maxTokens.desc">Global output budget. Reasoning tokens count against it; 1024–131072. Per-provider models use this value on every request.</div>
+         </div>
+           <div class="set-row">
+           <div class="set-name" data-i18n="set.workspace">Workspace directory</div>
+           <div class="set-desc" data-i18n="set.workspace.desc">Scope of the agent's file operations</div>
+           <div class="workspace-row">
+             <input id="set-workspace" type="text" data-i18n-placeholder="set.ph.cwd" placeholder="Current working directory">
+             <button id="choose-workspace" data-i18n="set.workspace.choose">Choose…</button>
+           </div>
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.cap">Sub-agent concurrency cap</div>
+           <div class="set-desc" data-i18n="set.cap.desc">Max sub-agents running concurrently (default 100); local auto-computed. Leave blank or 0 = unlimited (∞).</div>
+           <div class="cap-row">
+             <span data-i18n="set.cap.remote">Remote endpoint model:</span><input id="set-cap-remote" type="number" min="0" max="100000" data-i18n-placeholder="set.cap.remote.ph" placeholder="100 · blank = ∞">
+             <span data-i18n="set.cap.local">Local model:</span><input id="set-cap-local" type="number" min="0" max="100000" data-i18n-placeholder="set.cap.local.ph" placeholder="Auto · blank = ∞">
+           </div>
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.python">Python interpreter</div>
+           <div class="set-desc" data-i18n="set.python.desc">Leave blank to auto-detect (prefers a bundled Python; on macOS without one it falls back to system python3); or set a Python path</div>
+           <input id="set-python-path" type="text" data-i18n-placeholder="set.ph.autoDetect" placeholder="Leave empty = auto-detect">
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.maxsteps">Max steps</div>
+           <div class="set-desc" data-i18n="set.maxsteps.desc">Max tool-call steps per task (default unlimited)</div>
+           <input id="set-max-steps" type="number" min="4" data-i18n-placeholder="set.ph.maxSteps" placeholder="Leave empty = unlimited (recommended)">
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.search">Search endpoint</div>
+           <div class="set-desc" data-i18n="set.search.desc">Leave blank for default candidates; use {query} placeholder</div>
+           <input id="set-search-endpoint" type="text" data-i18n-placeholder="set.ph.searchDefault" placeholder="Leave empty = default candidates">
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.search.provider">Search channel</div>
+           <div class="set-desc" data-i18n="set.search.provider.desc">Rotation by default; stable API channel with key/url</div>
+           <select id="set-search-provider">
+             <option value="" data-i18n="set.search.rotation">Rotation (default)</option>
+             <option value="brave">Brave</option>
+             <option value="tavily">Tavily</option>
+             <option value="searxng">SearXNG</option>
+           </select>
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.search.key">Search API key</div>
+           <input id="set-search-key" type="password" data-i18n-placeholder="set.ph.searchKey" placeholder="Leave empty to keep current">
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.search.url">Search API URL</div>
+           <input id="set-search-url" type="text" data-i18n-placeholder="set.ph.searchUrl" placeholder="SearXNG self-hosted URL">
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.search.endpoints">Fallback endpoints</div>
+           <div class="set-desc" data-i18n="set.search.endpoints.desc">One per line, rotated in order</div>
+           <textarea id="set-search-endpoints" rows="3" placeholder="https://searx.example.com/search?q={query}"></textarea>
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.sounds">Sounds</div>
+           <div class="set-desc" data-i18n="set.sounds.desc">Play synthesized sounds on ask/done/error</div>
+           <label class="checkbox-label"><input id="set-sounds" type="checkbox"></label>
+         </div>
+         <!-- v3.0.5 (B-14): the task-list floating button. It is RESIDENT by
+              default and a finished turn never hides it; this switch is the
+              one thing that can take it away. -->
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.todoFab">Task list button</div>
+           <div class="set-desc" data-i18n="set.todoFab.desc">The floating task-list button stays on screen: a finished turn keeps it, and the badge keeps the number of open items. Switch it off here and it never appears again.</div>
+           <label class="checkbox-label"><input id="set-todo-fab" type="checkbox"></label>
+         </div>
+         <!-- v3.0.6: automatic updates. ON by default — the switch exists so the
+              user can turn it OFF, never so it starts off. The two fields below
+              are the only things an install cannot supply itself: where the
+              release manifest lives, and the public key that signs it. -->
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.autoUpdate">Automatic updates</div>
+           <div class="set-desc" data-i18n="set.autoUpdate.desc">On by default: shortly after launch, and then every few hours, the app asks the release source whether a newer version exists and offers it. Installing is always your click. Switch it off here and nothing is checked again.</div>
+           <label class="checkbox-label"><input id="set-auto-update" type="checkbox"></label>
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.updateHours">Check every (hours)</div>
+           <div class="set-desc" data-i18n="set.updateHours.desc">1–168 hours. Leave blank for the default of 6.</div>
+           <input id="set-update-hours" type="number" min="1" max="168" step="1" data-i18n-placeholder="set.updateHours.ph" placeholder="6">
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.updateSource">Update source</div>
+           <div class="set-desc" data-i18n="set.updateSource.desc">The https:// address of latest.json, or a GitHub owner/name. Empty means no source is configured and nothing is checked.</div>
+           <input id="set-update-source" type="text" spellcheck="false" data-i18n-placeholder="set.updateSource.ph" placeholder="https://github.com/dhs98800-droid/close-agent-releases/releases/latest/download/latest.json">
+         </div>
+         <div class="set-row">
+           <div class="set-name" data-i18n="set.updateKey">Signing public key</div>
+           <div class="set-desc" data-i18n="set.updateKey.desc">An update installs only when latest.json carries a signature from this key. Paste 64 hex characters to trust a key; leave blank to keep the current one. The private key never comes here.</div>
+           <div class="set-desc" id="set-update-key-hint"></div>
+           <input id="set-update-pubkey" type="password" autocomplete="off" spellcheck="false" placeholder="64 hex characters">
+         </div>
+         <div class="set-row hidden" id="rust-hint-row">
+           <div class="set-name" data-i18n="set.rust.hint">Rust toolchain</div>
+           <div class="set-desc" data-i18n="set.rust.hint.desc">cargo/rustc not found; cargo_exec unavailable (other features unaffected)</div>
+         </div>
+       </div>
+
+      <div class="settings-pane hidden" data-pane="safety">
+        <!-- v3.0 R14-K: the keychain as an EXPLICIT user action. Startup no
+             longer reads or migrates it (that is what froze a re-signed build),
+             so this card is the only place that can ask the OS for permission —
+             and it says「正在等待系统授权」while the prompt is open. -->
+        <div class="set-row" id="keyring-card">
+          <div class="set-name" data-i18n="set.keyring.title">OS keychain</div>
+          <div class="set-desc keyring-state" id="keyring-state" data-i18n="set.keyring.reading">Reading the keychain… (the window is ready; the key arrives in a moment)</div>
+          <div class="set-desc" id="keyring-store"></div>
+          <div class="keyring-actions">
+            <button id="keyring-migrate" class="btn-ghost sm" data-i18n="set.keyring.migrate">Move keys into the keychain</button>
+            <button id="keyring-retry" class="btn-ghost sm" data-i18n="set.keyring.retry">Retry keychain</button>
+          </div>
+        </div>
+        <!-- v3.0 R13-A: the outbound tier. The description under the selector is
+             the LIMIT, rendered from the backend constant (net::EGRESS_LIMITS),
+             so this pane can never claim more than the code delivers. -->
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.net.title">Outbound network</div>
+          <div class="set-desc" data-i18n="set.net.desc">Who may this process talk to. off only records; log (default) refuses private networks and link-local metadata for tool egress and writes one line per request; strict allows only the list below plus your model base_url hosts.</div>
+          <select id="set-net-mode">
+            <option value="off" data-i18n="set.net.off">off — no recording, no filtering</option>
+            <option value="log" data-i18n="set.net.log">log — default, refuse private + record every request</option>
+            <option value="strict" data-i18n="set.net.strict">strict — allow list only</option>
+          </select>
+          <div class="set-desc" id="set-net-limits"></div>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.net.allow">Allow list (strict)</div>
+          <div class="set-desc" data-i18n="set.net.allow.desc">One host per line; a host covers its subdomains. Model, image, search and update hosts are added automatically — this is for everything else. Loopback stays reachable.</div>
+          <textarea id="set-net-allow" rows="3" data-i18n-placeholder="set.net.allow.ph" placeholder="example.com&#10;*.internal.example.org"></textarea>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.net.recent">Recent egress</div>
+          <div class="set-desc" data-i18n="set.net.recent.desc">The last decisions, newest last — the same lines the log file gets. Empty in off mode, which records nothing.</div>
+          <button id="net-egress-refresh" class="btn-ghost sm" data-i18n="set.net.recent.refresh">Refresh</button>
+          <pre id="net-egress-lines" class="net-egress"></pre>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.absolute">Absolute protection</div>
+          <div class="set-desc" data-i18n="set.absolute.desc">Close's own data directories (journal/trash/db/attachments) can never be modified or deleted</div>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.sandbox">Sandbox for child processes</div>
+          <div class="set-desc" data-i18n="set.sandbox.desc">workspace: no network, writes only inside the working directory. read-only: no writes at all. danger: no sandbox — network is allowed and any path can be written.</div>
+          <select id="set-sandbox">
+            <option value="workspace" data-i18n="set.sandbox.workspace">workspace — default</option>
+            <option value="read-only" data-i18n="set.sandbox.readonly">read-only</option>
+            <option value="danger" data-i18n="set.sandbox.danger">danger — no sandbox</option>
+          </select>
+          <div class="set-desc" id="set-sandbox-warn" style="color: var(--err);"></div>
+          <div class="set-desc" id="sb-capability-line"></div>
+        </div>
+        <!-- v3.2: sandbox capability + permission preset + approval policy +
+             project trust panel (own file: permission-panel.js). -->
+        <div class="set-row" id="set-permission-panel">
+          <div class="set-name" id="pp-title">Permission preset (sandbox + approval)</div>
+          <div class="set-desc" id="pp-preset-desc"></div>
+          <select id="set-permission-preset"></select>
+          <div class="set-desc" id="pp-approval-label">Approval policy</div>
+          <div class="set-desc" id="pp-approval-desc"></div>
+          <select id="set-approval-policy"></select>
+          <div class="set-desc" id="pp-trust-label">Project trust</div>
+          <div class="set-desc" id="pp-trust-desc"></div>
+          <select id="set-project-trust"></select>
+          <div class="set-desc" id="pp-downgrade" style="color: var(--err); display: none;"></div>
+          <div class="set-desc" id="pp-note"></div>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.intercept">Approval tier</div>
+          <div class="set-desc" data-i18n="set.intercept.desc">Who decides before a high-risk tool call: block refuses it, smart pauses the call and shows a card in the conversation, off runs everything. "Follow sandbox" derives the tier from the sandbox setting.</div>
+          <select id="set-intercept">
+            <option value="auto" data-i18n="set.intercept.auto">follow sandbox (auto)</option>
+            <option value="smart" data-i18n="set.intercept.smart">smart — ask in the conversation</option>
+            <option value="block" data-i18n="set.intercept.block">block — refuse high-risk calls</option>
+            <option value="off" data-i18n="set.intercept.off">off — no gate</option>
+          </select>
+          <div class="set-desc" id="set-intercept-effective"></div>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.judge">Risk judge</div>
+          <div class="set-desc" data-i18n="set.judge.desc">In smart mode, calls the cheap rules cannot decide are sent to a small model. With the judge off they are treated as high-risk (stricter, never looser).</div>
+          <label><input type="checkbox" id="set-judge-enabled"> <span data-i18n="set.judge.enabled">use a judge model for undecided calls</span></label>
+        </div>
+        <!-- v3.0.6: the judge deadline. A missed deadline is NOT a "high"
+             verdict any more: it falls back to the deterministic table, so this
+             number trades accuracy against table decisions, never safety. -->
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.judge.timeout">Judge time limit</div>
+          <div class="set-desc" data-i18n="set.judge.timeout.desc">Milliseconds the judge may take before the gate stops waiting.</div>
+          <input type="number" id="set-judge-timeout" min="0" max="60000" step="250" placeholder="2000">
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.approval.timeout">Approval wait limit</div>
+          <div class="set-desc" data-i18n="set.approval.timeout.desc">Seconds a parked call waits for the card. When it runs out the call returns "approval timed out" instead of hanging. 0 = the default (600 s).</div>
+          <input type="number" id="set-approval-timeout" min="0" max="86400" step="30" placeholder="600">
+        </div>
+        <!-- v3.0.3 F1: the turn wall clock. Minutes here, seconds on the wire.
+             0 is a REAL value (no limit) and it stays visible: an unlimited
+             turn is the one setting whose cost is invisible without a sentence
+             that says so. -->
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.turnCap">Turn time limit</div>
+          <div class="set-desc" data-i18n="set.turnCap.desc">How long one turn may run, in minutes (default 30). At the deadline the running tool is cancelled and the turn ends; finished steps stay in the history, and saying continue picks the work back up.</div>
+          <input type="number" id="set-max-turn-minutes" min="0" max="1440" step="1" placeholder="30">
+          <div class="set-desc" id="set-max-turn-hint" style="color: var(--err);" hidden></div>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.riskClasses">Risk categories</div>
+          <div class="set-desc" data-i18n="set.riskClasses.desc">The nine deterministic categories. They come from the backend table, so this list cannot drift from the gate.</div>
+          <div id="risk-classes" class="risk-classes"></div>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="set.allowlist">Safety allowlist</div>
+          <div class="set-desc" data-i18n="set.allowlist.desc">Operations on the allowlist run without prompting (high-risk operations excepted)</div>
+          <div id="allowlist-list" class="allowlist-list"></div>
+        </div>
+        <!-- v2.1.1: the command rule table (CLOSE_PERMISSION_ALLOW / _DENY) that
+             used to be environment-only. Two columns + an add box, and an
+             explicit "after restart" line: the running gate keeps the table it
+             booted with, so an edit here is next-launch data. -->
+        <div class="set-row">
+          <div class="set-name" data-i18n="perm.title">Permission rules</div>
+          <div class="set-desc" data-i18n="perm.desc">A command whose prefix matches an allow rule runs without asking; a deny rule refuses it. Anything unmatched is still asked about, one call at a time.</div>
+          <div class="perm-restart" data-i18n="perm.restart">Changes take effect after Close Agent restarts.</div>
+          <div id="perm-env-note" class="perm-env-note hidden"></div>
+          <div class="perm-columns">
+            <div class="perm-column">
+              <div class="perm-col-head"><svg class="ic sm"><use href="#i-check"/></svg><span data-i18n="perm.allow">Allow</span></div>
+              <div id="perm-allow-list" class="perm-list"></div>
+            </div>
+            <div class="perm-column">
+              <div class="perm-col-head"><svg class="ic sm"><use href="#i-x"/></svg><span data-i18n="perm.deny">Deny</span></div>
+              <div id="perm-deny-list" class="perm-list"></div>
+            </div>
+          </div>
+          <div id="perm-empty" class="perm-empty hidden" data-i18n="perm.empty">No custom rules yet — every command is asked about one at a time.</div>
+          <div class="perm-add-row">
+            <select id="perm-add-kind" data-i18n-aria-label="perm.add.kind" aria-label="Rule column">
+              <option value="allow" data-i18n="perm.allow">Allow</option>
+              <option value="deny" data-i18n="perm.deny">Deny</option>
+            </select>
+            <input id="perm-add-input" type="text" data-i18n-placeholder="perm.add.ph" placeholder="cargo test">
+            <button id="perm-add-btn" class="btn-ghost sm" data-i18n="perm.add">Add</button>
+          </div>
+          <div id="perm-status" class="perm-status"></div>
+        </div>
+      </div>
+
+      <!-- v1.2.0: the advisor switcher. One pane, one decision: which model
+           reviews this conversation's work. -->
+      <div class="settings-pane hidden" data-pane="advisor">
+        <div class="set-row">
+          <div class="set-name" data-i18n="adv.enable">Use an advisor</div>
+          <label class="switch"><input id="adv-enabled" type="checkbox"><span class="slider"></span></label>
+          <div class="set-desc" data-i18n="adv.enable.desc">A second model reviews the worker's plan, unsticks it, and checks it at intervals. It never edits files.</div>
+        </div>
+        <div class="set-row">
+          <div class="set-name" data-i18n="adv.model">Advisor model</div>
+          <select id="adv-profile"></select>
+          <div class="set-desc" id="adv-status"></div>
+        </div>
+        <div class="set-row">
+          <div class="set-desc" data-i18n="adv.auto.note">When it reviews is decided by the advisor itself: after the first tool batch, when the worker is stuck, at intervals, and whenever the worker asks. There is nothing to tune.</div>
+        </div>
+        <div class="set-row">
+          <button id="adv-save" class="btn-primary" data-i18n="adv.save">Apply</button>
+          <span id="adv-saved" class="set-desc"></span>
+        </div>
+      </div>
+
+      <div class="settings-pane hidden" data-pane="image">
+        <div class="set-row">
+          <div class="set-desc" data-i18n="image.desc">Image generation uses its own endpoint, independent of the chat model. The endpoint must support /images/generations. Leave it blank to keep it unconfigured — model calls will not send anything here.</div>
+        </div>
+        <div class="set-row">
+          <label class="set-label" for="image-base-url" data-i18n="image.baseUrl">Endpoint base_url</label>
+          <input id="image-base-url" type="text" spellcheck="false" placeholder="https://api.example.com/v1">
+        </div>
+        <div class="set-row">
+          <label class="set-label" for="image-model" data-i18n="image.model">Model</label>
+          <input id="image-model" type="text" spellcheck="false" data-i18n-placeholder="image.model.ph" placeholder="e.g. gpt-image-1 / flux-1.1-pro">
+        </div>
+        <div class="set-row">
+          <label class="set-label" for="image-api-key" data-i18n="image.key">API Key</label>
+          <input id="image-api-key" type="password" spellcheck="false" autocomplete="off" data-i18n-placeholder="image.key.ph" placeholder="Leave blank to keep the saved key">
+          <span class="set-desc" id="image-key-state"></span>
+        </div>
+        <div class="set-row">
+          <label class="set-label" for="image-size" data-i18n="image.size">Size (optional)</label>
+          <input id="image-size" type="text" spellcheck="false" placeholder="1024x1024">
+        </div>
+        <div class="set-row">
+          <button id="image-save" class="btn-primary" data-i18n="image.save">Save</button>
+          <button id="image-test" class="btn-ghost" data-i18n="image.test">Test connection</button>
+          <span id="image-status" class="set-desc"></span>
+        </div>
+      </div>
+      <div class="settings-pane hidden" data-pane="services">
+        <div class="settings-card">
+          <div class="set-row">
+            <div class="set-name" data-i18n="services.title">Services &amp; plugins</div>
+            <div class="set-desc" data-i18n="services.subtitle">Live service registry, plugin lifecycle states, layered profile configuration and config hot reload (HMR).</div>
+          </div>
+        </div>
+        <div id="services-root"></div>
+      </div>
+      <div class="settings-pane hidden" data-pane="memory">
+        <div id="memory-root" class="memory-panel"></div>
+      </div>
+      <div class="settings-pane hidden" data-pane="tools">
+        <div class="tools-quota">
+          <span class="quota-caption" id="quota-label">0 / 125</span>
+        </div>
+        <div id="evolve-log" class="evolve-log"></div>
+        <div id="tools-list" class="tools-list"></div>
+      </div>
+
+      <div class="settings-buttons">
+        <button id="settings-save" class="btn-primary" data-i18n="set.save">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="row-menu" class="hidden" role="menu"></div>
+
+  <!-- v1.7.0: the folder name popover (create + rename). A fixed-position panel
+       like #row-menu, so it is never clipped by the scrolling list. -->
+  <div id="folder-pop" class="folder-pop hidden" role="dialog">
+    <div id="folder-pop-title" class="folder-pop-title" data-i18n="folder.new">New folder</div>
+    <input id="folder-pop-input" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="folder.name.ph" placeholder="Folder name">
+    <div class="folder-pop-actions">
+      <button id="folder-pop-cancel" type="button" class="btn-ghost sm" data-i18n="modal.cancel">Cancel</button>
+      <button id="folder-pop-ok" type="button" class="btn-secondary sm" data-i18n="folder.save">Save</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span id="toast-msg" class="toast-msg"></span>
+    <button id="toast-close" type="button" class="toast-close" data-i18n-title="title.close" data-i18n-aria-label="title.close" aria-label="Close" title="Close">&times;</button>
+  </div>
+
+  <!-- P16: ask_user floating card (Glass r16, serif question, RLQ 5.1 options) -->
+  <div id="ask-card" class="ask-card hidden">
+    <div class="ask-head">
+      <div class="ask-question" id="ask-question"></div>
+      <button id="ask-dismiss" class="ask-dismiss" type="button" data-i18n-title="title.close" data-i18n-aria-label="title.close" aria-label="Close" title="Close">&times;</button>
+    </div>
+    <div class="ask-options" id="ask-options"></div>
+    <div class="ask-custom">
+      <input id="ask-input" type="text" data-i18n-placeholder="ask.customPlaceholder" placeholder="Custom answer…">
+      <button id="ask-send" class="btn-ghost" type="button" data-i18n="ask.send">Send</button>
+    </div>
+  </div>
+
+  <div id="error-banner" class="error-banner hidden"></div>
+
+  <!-- Welcome Wizard (first-run, v3.1.1 G04): three steps, skippable, resumable -->
+  <div id="wizard-area" class="wizard-area hidden" role="dialog" aria-modal="true" aria-labelledby="wizard-title-1">
+    <div class="wizard-card">
+      <div class="wizard-head">
+        <div class="wizard-brand"><span class="wizard-mark" aria-hidden="true">C</span><span data-i18n="app.title">Close Agent</span></div>
+        <button id="wizard-skip" class="wizard-skip" type="button" data-i18n="wizard.skip">Skip for now</button>
+      </div>
+      <ol class="wizard-steps" aria-hidden="true">
+        <li class="wizard-dot active" data-step="1"><span>1</span><em data-i18n="wizard.step.source">Model</em></li>
+        <li class="wizard-dot" data-step="2"><span>2</span><em data-i18n="wizard.step.test">Connection</em></li>
+        <li class="wizard-dot" data-step="3"><span>3</span><em data-i18n="wizard.step.safety">Workspace &amp; safety</em></li>
+      </ol>
+
+      <div class="wizard-step" id="wizard-step-1">
+        <div class="wizard-title" id="wizard-title-1" data-i18n="wizard.welcome">Welcome to Close Agent</div>
+        <div class="wizard-sub" data-i18n="wizard.sub">Use a local model or your own API endpoint · sessions and file edits are recorded and reversible.</div>
+
+        <div class="wizard-section-label" data-i18n="wizard.step1.localTitle">Local models on this machine</div>
+        <div id="wizard-local-status" class="wizard-status" role="status"></div>
+        <div id="wizard-local-list" class="wizard-local-list"></div>
+        <button id="wizard-local-retry" class="wizard-link" type="button" data-i18n="wizard.retry">Scan again</button>
+
+        <div class="wizard-section-label" data-i18n="wizard.step1.customTitle">Custom API endpoint</div>
+        <div class="wizard-source-cards">
+          <button type="button" class="wizard-source selected" id="wizard-src-custom">
+            <span class="wizard-source-title" data-i18n="wizard.custom.title">Custom endpoint quick setup</span>
+            <span class="wizard-source-desc" data-i18n="wizard.custom.desc">Connect any OpenAI-compatible, Anthropic or Gemini endpoint with your own API key.</span>
+          </button>
+        </div>
+        <div class="wizard-buttons">
+          <button class="btn-primary" id="wizard-next-1" data-i18n="wizard.continue">Continue</button>
+        </div>
+      </div>
+
+      <div class="wizard-step hidden" id="wizard-step-2">
+        <div class="wizard-title" data-i18n="wizard.choose">Choose Your Brain</div>
+        <div class="wizard-sub" id="wizard-mode-hint"></div>
+        <div id="wizard-local-summary" class="wizard-summary hidden"></div>
+        <div class="wizard-field" id="wizard-provider-field">
+          <label data-i18n="wizard.field.provider">Provider preset</label>
+          <div id="wizard-provider-chips" class="wizard-chips"></div>
+        </div>
+        <div class="wizard-field" id="wizard-custom-base-field">
+          <label for="wiz-base-url" data-i18n="wizard.field.baseUrl">Base URL</label>
+          <input id="wiz-base-url" type="text" placeholder="https://your-endpoint.example/v1" autocomplete="off">
+        </div>
+        <div class="wizard-field" id="wizard-key-field">
+          <label for="wiz-api-key" id="wiz-api-key-label" data-i18n="wizard.field.apiKey">API key</label>
+          <input id="wiz-api-key" type="password" data-i18n-placeholder="wizard.apiKey.placeholder" placeholder="Enter API key" autocomplete="off">
+        </div>
+        <div class="wizard-field">
+          <label for="wiz-model" data-i18n="wizard.field.model">Model</label>
+          <div class="wizard-inline">
+            <input id="wiz-model" type="text" list="wiz-model-datalist" data-i18n-placeholder="wizard.model.placeholder" placeholder="Model name, e.g. model-name" autocomplete="off">
+            <button id="wizard-refresh-models" type="button" data-i18n="wizard.discover">Find models</button>
+          </div>
+          <datalist id="wiz-model-datalist"></datalist>
+          <div id="wizard-model-chips" class="wizard-chips hidden"></div>
+          <div id="wizard-discover-status" class="wizard-status" role="status"></div>
+        </div>
+        <div class="wizard-test-row">
+          <button id="wizard-test" type="button" data-i18n="wizard.test">Test connection</button>
+          <span id="wizard-test-status" class="wizard-status" role="status"></span>
+        </div>
+        <div class="wizard-hint" data-i18n="wizard.test.optional">Testing is optional — you can retry or continue and test later in Settings.</div>
+        <div class="wizard-keynote" data-i18n="wizard.keynote">Your API key is saved locally in config.toml and sealed into your system keychain when available.</div>
+        <div class="wizard-buttons">
+          <button id="wizard-back-2" data-i18n="wizard.back">Back</button>
+          <button class="btn-primary" id="wizard-next-2" data-i18n="wizard.continue">Continue</button>
+        </div>
+      </div>
+
+      <div class="wizard-step hidden" id="wizard-step-3">
+        <div class="wizard-title" data-i18n="wizard.safety.title">Workspace &amp; safety</div>
+        <div class="wizard-sub" data-i18n="wizard.safety.sub">Pick the folder Close Agent may work in and how much it should ask before acting.</div>
+
+        <div class="wizard-field">
+          <label for="wiz-workspace" data-i18n="wizard.field.workspace">Workspace folder</label>
+          <div class="wizard-inline">
+            <input id="wiz-workspace" type="text" data-i18n-placeholder="wizard.workspace.placeholder" placeholder="Choose a project folder" autocomplete="off">
+            <button id="wiz-workspace-browse" type="button" data-i18n="wizard.browse">Browse…</button>
+          </div>
+          <div class="wizard-hint" data-i18n="wizard.workspace.hint">Files are read and written here. Sandbox mode keeps child processes inside this folder with no network.</div>
+          <div id="wiz-folder-browser" class="wizard-folders hidden">
+            <div class="wizard-folders-head">
+              <button id="wiz-folder-up" type="button" data-i18n="wizard.folder.up">Up</button>
+              <span id="wiz-folder-path" class="wizard-folder-path"></span>
+            </div>
+            <div id="wiz-folder-list" class="wizard-folder-list"></div>
+            <div class="wizard-folders-foot">
+              <button id="wiz-folder-close" type="button" data-i18n="wizard.folder.cancel">Cancel</button>
+              <button id="wiz-folder-use" class="btn-primary" type="button" data-i18n="wizard.folder.use">Use this folder</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="wizard-section-label" data-i18n="wizard.mode.title">Approval mode</div>
+        <div class="wizard-modes" id="wizard-mode-list">
+          <label class="wizard-mode selected">
+            <input type="radio" name="wiz-safety-mode" value="smart" checked>
+            <span class="wizard-mode-body">
+              <span class="wizard-mode-title" data-i18n="wizard.mode.smart.title">Smart (recommended)</span>
+              <span class="wizard-mode-desc" data-i18n="wizard.mode.smart.desc">Ask before risky actions; low-risk steps run automatically with a journal.</span>
+            </span>
+          </label>
+          <label class="wizard-mode">
+            <input type="radio" name="wiz-safety-mode" value="cautious">
+            <span class="wizard-mode-body">
+              <span class="wizard-mode-title" data-i18n="wizard.mode.cautious.title">Cautious</span>
+              <span class="wizard-mode-desc" data-i18n="wizard.mode.cautious.desc">Ask before most actions. Best for unfamiliar or sensitive folders.</span>
+            </span>
+          </label>
+        </div>
+        <div class="wizard-hint" data-i18n="wizard.mode.risk">Full autonomy and danger sandbox are available in Settings → Safety but skip confirmations; keep them off unless you trust the workspace.</div>
+        <div class="wizard-hint" data-i18n="wizard.mode.changeable">You can change this anytime in Settings → Safety.</div>
+        <div id="wizard-save-status" class="wizard-status" role="status"></div>
+        <div class="wizard-buttons">
+          <button id="wizard-back-3" data-i18n="wizard.back">Back</button>
+          <button class="btn-primary" id="wizard-finish" data-i18n="wizard.finish">Finish</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- v1.4.0 Close (Beta): items, their dispatched tasks, and the living brief.
+       Local-first: SQLite only. No remote sync, no automatic decomposition. -->
+  <!-- v1.5.0 Close: the conversation is the input. This rail is READ-ONLY:
+       goal, tasks, what needs the user, and the append-only brief. -->
+  <aside id="close-rail" class="hidden" aria-hidden="true" data-i18n-aria-label="close.rail.aria" aria-label="Close tasks">
+    <header class="close-rail-head">
+      <span class="close-mark" aria-hidden="true">C</span>
+      <span class="close-rail-title" data-i18n="close.title">Close</span>
+      <span class="close-rail-beta" data-i18n="close.beta">Beta</span>
+      <span class="spacer"></span>
+      <button id="close-rail-stop-all" class="icon-btn sm hidden" data-i18n-title="close.rail.stopAll" title="Stop all running tasks" aria-label="Stop all running tasks"><svg class="ic sm"><use href="#i-stop"/></svg></button>
+      <button id="close-rail-refresh" class="icon-btn sm" data-i18n-title="close.refresh" title="Refresh"><svg class="ic sm"><use href="#i-undo"/></svg></button>
+      <button id="close-rail-hide" class="icon-btn sm" data-i18n-title="close.hide" title="Hide"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </header>
+    <div id="close-rail-body" class="close-rail-body"></div>
+  </aside>
+
+  <script src="subagent_group.js"></script>
+  <!-- v3.0 R6-C: the one tool-row table, generated from close-core/data/tool-text.json -->
+  <script src="tool_text.js"></script>
+  <script src="tool_card.js"></script>
+  <!-- v3.0 R20: the ONE error list every pane will use (summary + rows +
+       a height cap). Loaded before the slices that render it. -->
+  <script src="error_list.js"></script>
+<script src="chart-block.js"></script>
+<!-- v3.0: five slices of one client, in load order. Classic scripts share one
+     global scope, so this is the same program the single app.js was, cut at
+     top-level seams (verified byte-identical at split time). -->
+<script src="i18n-core.js"></script>
+<script src="i18n-ja.js"></script>
+<script src="i18n-ko.js"></script>
+<script src="i18n-de.js"></script>
+<script src="i18n-fr.js"></script>
+<script src="i18n-es.js"></script>
+<script src="i18n-pt.js"></script>
+<script src="i18n-ru.js"></script>
+<script src="composer_state.js"></script>
+<script src="app-core.js"></script>
+<script src="i18n-switch.js"></script>
+<script src="tool-parity.js"></script>
+<script src="app-chat.js"></script>
+<script src="app-tools.js"></script>
+<script src="drop_import.js"></script>
+<script src="app-sessions.js"></script>
+<script src="command-palette.js"></script>
+<script src="app-shell.js"></script>
+<script src="services-panel.js"></script>
+<script src="permission-panel.js"></script>
+<!-- v3.1.2: long-term memory panel (settings -> Memory). -->
+<script src="memory-panel.js"></script>
+<!-- v3.1.1 (G04): first-run wizard (three steps, local discovery + connection test + safe defaults). -->
+<script src="wizard.js"></script>
+<script src="image-settings.js"></script>
+<!-- v1.0.120: squircle corners. Loads after app.js so it can see the first
+     rendered cards; it also observes the DOM for later ones. -->
+<script src="squircle.js"></script>
+  <!-- v3.0 R8: the canvas and the side conversation own their panes the same
+       way workbench.js owns 子代理. Loaded before workspace.js, because the
+       workspace restores a tab by calling into them. -->
+  <script src="canvas.js"></script>
+  <script src="side-chat.js"></script>
+  <script src="workspace.js"></script>
+  <!-- v3.0 R7-B: the tab model runs right after the workspace it drives, and
+       before workbench.js, which asks it which tab is visible. -->
+  <script src="ws-tabs.js"></script>
+  <script src="review.js"></script>
+<script src="workbench.js"></script>
+  <script src="mcp-panel.js"></script>
+  <script src="extensions-panel.js"></script>
+  <script src="sidebar-ia.js"></script>
+  <script src="close-rail.js"></script>
+  <script src="todo-panel.js"></script>
+<script src="automation.js"></script>
+<script src="session-log.js"></script>
+<script src="web-standalone.js"></script>
+<script src="loop-status.js"></script>
+</body>
+</html>

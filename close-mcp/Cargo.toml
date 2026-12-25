@@ -1,0 +1,31 @@
+[package]
+name = "close-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Model Context Protocol (client + server) for Close Agent"
+
+[dependencies]
+close-core = { path = "../close-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+reqwest = { workspace = true }
+parking_lot = { workspace = true }
+
+[[bin]]
+name = "close-mcp"
+path = "src/bin/close-mcp.rs"
+
+[[bin]]
+name = "close-mcp-mock"
+path = "src/bin/close-mcp-mock.rs"
+
+[dev-dependencies]
+axum = { workspace = true }
+tokio = { workspace = true }
+futures-util = { workspace = true }
+tokio-stream = { workspace = true }
+uuid = { workspace = true }

@@ -1,0 +1,45 @@
+[package]
+name = "close-plugins"
+version = "4.4.0"
+edition = "2021"
+description = "Close-Code built-in plugins"
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+wasmtime = { workspace = true }
+reqwest = { workspace = true }
+parking_lot = { workspace = true }
+close-abi = { path = "../close-abi" }
+close-microkernel = { path = "../close-microkernel" }
+close-core = { path = "../close-core" }
+close-lsp = { path = "../close-lsp" }
+close-mcp = { path = "../close-mcp" }
+ed25519-dalek = "2"
+rand = { workspace = true }
+blake3 = { workspace = true }
+sha2 = { workspace = true }
+
+[lib]
+name = "close_plugins"
+path = "src/lib.rs"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,73 @@
+{
+  "id": "locate",
+  "title": "需要先读代码定位的 bug（跨 5 个模块）",
+  "fixture": "locate",
+  "mode": "single",
+  "task": "One test fails: two cache keys that should differ are equal. The cause is not in the test. Fix the source, run `cargo test -q --offline`, end with [DONE] alone on the last line.",
+  "steps": 20,
+  "plan": [
+    {
+      "at": [
+        0
+      ],
+      "tool": "grep_files",
+      "args": {
+        "query": "fn key",
+        "dir": "src"
+      }
+    },
+    {
+      "at": [
+        1
+      ],
+      "tool": "read_file",
+      "args": {
+        "path": "src/store/cache.rs"
+      }
+    },
+    {
+      "at": [
+        2
+      ],
+      "tool": "apply_patch",
+      "args": {
+        "patch": "*** Begin Patch\n*** Update File: src/store/cache.rs\n@@\n pub fn key(name: &str, scope: &str) -> String {\n     let n = normalize(name);\n     let _s = normalize(scope);\n-    format!(\"{}:{}\", n, n)\n+    format!(\"{}:{}\", n, _s)\n }\n*** End Patch"
+      }
+    },
+    {
+      "at": [
+        3
+      ],
+      "tool": "run_shell",
+      "args": {
+        "command": "cargo test -q --offline"
+      }
+    },
+    {
+      "at": [
+        4
+      ],
+      "final": "The cache key formatted the name twice and dropped the scope; it now uses the scope. Tests pass.\n[DONE]"
+    }
+  ],
+  "before": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_nonzero": true
+    }
+  ],
+  "checks": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_exit": 0
+    },
+    {
+      "kind": "diff_files",
+      "expect": [
+        "src/store/cache.rs"
+      ]
+    }
+  ]
+}

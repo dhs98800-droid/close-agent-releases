@@ -1,0 +1,178 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tabs geometry harness</title>
+<!-- v3.0 R10-A3: a REAL layout engine for the tab strip.
+     The DOM shim used by the Rust suites has no layout, so "the tab overflowed
+     the panel" cannot be asserted there. This page mounts the shipped
+     workspace.css + ws-tabs.js unchanged in a 600px panel, opens 8 tabs, and
+     writes the measured rectangles into #out. close-gui/tests/v300_r10_tabs_geometry.rs
+     runs it under headless Chrome and asserts on the numbers. -->
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../workspace.css">
+<style>
+  html, body { margin: 0; padding: 0; background: #fff; }
+  /* The panel the page draws, pinned to a known width so the measurement is
+     reproducible; the app sets the same width inline while dragging. */
+  #workspace { position: absolute; top: 0; left: 0; width: 600px; height: 420px; display: flex; }
+</style>
+<div id="workspace">
+  <div class="ws-inner">
+    <header class="ws-head">
+      <div class="ws-tabs" id="ws-tabs" role="tablist"></div>
+      <span class="spacer"></span>
+      <span class="ws-badge" id="ws-badge"></span>
+      <button id="ws-close" class="icon-btn sm"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </header>
+    <div class="ws-body" id="ws-body">
+      <div class="ws-empty-host" id="ws-empty"></div>
+    </div>
+  </div>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none"><symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol></svg>
+<pre id="out"></pre>
+<script src="../ws-tabs.js"></script>
+<script>
+(function () {
+  var panel = document.getElementById("workspace");
+  var host = document.getElementById("ws-tabs");
+  var empty = document.getElementById("ws-empty");
+  var body = document.getElementById("ws-body");
+  var model = self.CloseTabs.create({ document: document });
+  model.render(host, empty, body);
+
+  var KINDS = ["browser", "files", "canvas", "sidechat", "terminal", "agents"];
+  function fill(n) {
+    model.closeAll();
+    for (var i = 0; i < n; i += 1) {
+      model.open(KINDS[i % KINDS.length], { title: "example-" + i + ".com" });
+    }
+  }
+
+  function rects() {
+    var hostRect = host.getBoundingClientRect();
+    var all = [host].concat(host.descendants ? host.descendants() : []);
+    var tabs = Array.prototype.slice.call(host.querySelectorAll(".ws-tab"));
+    var strip = host.querySelector(".ws-tabstrip");
+    var add = host.querySelector(".ws-tab-add");
+    var minTab = Infinity;
+    var maxRightOver = 0;
+    var offRight = 0;
+    tabs.forEach(function (t) {
+      var r = t.getBoundingClientRect();
+      minTab = Math.min(minTab, r.width);
+    });
+    // EVERY element inside #ws-tabs, not just the tabs: that is what "穿膜"
+    // means — a child painting past the container's right edge.
+    var walk = function (node) {
+      var r = node.getBoundingClientRect();
+      if (!r.width && !r.height) return;
+      var over = r.right - hostRect.right;
+      if (over > maxRightOver) maxRightOver = over;
+    };
+    walk(host);
+    var queue = Array.prototype.slice.call(host.querySelectorAll("*"));
+    queue.forEach(walk);
+    var addRect = add ? add.getBoundingClientRect() : null;
+    var lastTabRight = 0;
+    tabs.forEach(function (t) {
+      var r = t.getBoundingClientRect();
+      if (r.right > lastTabRight) lastTabRight = r.right;
+    });
+    // How much of the NAME is still visible: at the 44px floor the icon is all
+    // that is left, and the full name has to be reachable as a tooltip.
+    var minTitleW = Infinity;
+    Array.prototype.slice.call(host.querySelectorAll(".ws-tab-title")).forEach(function (s) {
+      minTitleW = Math.min(minTitleW, s.getBoundingClientRect().width);
+    });
+    var panelRect = panel.getBoundingClientRect();
+    return {
+      hostRightOverPanel: hostRect.right - panelRect.right,
+      minTitleW: minTitleW === Infinity ? 0 : minTitleW,
+      tabs: tabs.length,
+      minTabW: minTab === Infinity ? 0 : minTab,
+      maxRightOver: maxRightOver,
+      hostW: hostRect.width,
+      hostRight: hostRect.right,
+      addW: addRect ? addRect.width : -1,
+      addRight: addRect ? addRect.right : -1,
+      addGap: addRect ? (addRect.left - lastTabRight) : -1,
+      stripW: strip ? strip.getBoundingClientRect().width : -1,
+      addInsideStrip: add ? (add.parentElement === strip) : true,
+      stripScroll: strip ? strip.scrollWidth : 0,
+      stripClient: strip ? strip.clientWidth : 0,
+      tabTitles: tabs.map(function (t) { return t.getAttribute("title"); })
+    };
+  }
+
+  function report(label, w, n) {
+    panel.style.width = w + "px";
+    fill(n || 8);
+    // Force a layout pass before measuring.
+    void host.offsetWidth;
+    var m = rects();
+    var lines = [
+      label + ".width=" + m.hostW.toFixed(1),
+      label + ".tabs=" + m.tabs,
+      label + ".minTabW=" + m.minTabW.toFixed(1),
+      label + ".maxRightOver=" + m.maxRightOver.toFixed(2),
+      label + ".addW=" + m.addW.toFixed(1),
+      label + ".addRightOver=" + (m.addRight - m.hostRight).toFixed(2),
+      label + ".addGap=" + m.addGap.toFixed(2),
+      label + ".stripW=" + m.stripW.toFixed(1),
+      label + ".addInsideStrip=" + (m.addInsideStrip ? "1" : "0"),
+      label + ".scrolls=" + (m.stripScroll > m.stripClient + 1 ? "1" : "0"),
+      label + ".scrollDelta=" + (m.stripScroll - m.stripClient),
+      label + ".titles=" + m.tabTitles.filter(Boolean).length,
+      label + ".minTitleW=" + m.minTitleW.toFixed(1),
+      label + ".hostRightOverPanel=" + m.hostRightOverPanel.toFixed(2)
+    ];
+    // Can the strip actually scroll when it overflows?
+    var strip = host.querySelector(".ws-tabstrip");
+    if (strip && strip.scrollWidth > strip.clientWidth + 1) {
+      strip.scrollLeft = 40;
+      lines.push(label + ".scrolled=" + (strip.scrollLeft > 0 ? "1" : "0"));
+      strip.scrollLeft = 0;
+    } else {
+      lines.push(label + ".scrolled=n/a");
+    }
+    return lines.join("\n");
+  }
+
+  document.getElementById("out").textContent = [
+    report("wide", 600),
+    report("narrow", 320),
+    // v3.0 R17-E: the reported bug was the + flying to the far right with only
+    // a few tabs. Three tabs still fit at 600px, so the + must sit next to the
+    // last one — this case pins that.
+    report("few", 600, 3)
+  ].join("\n");
+
+  // The page's icon sprite is icons.svg, served next to index.html. A file://
+  // harness cannot <use> it directly, so inline a copy when the browser allows
+  // it (Chrome: --allow-file-access-from-files). The MEASUREMENT does not need
+  // this — a missing symbol still occupies its .ic box — but a screenshot does.
+  function inlineSprite() {
+    return fetch("../icons.svg")
+      .then(function (r) { return r.text(); })
+      .then(function (svg) {
+        var host = document.createElement("div");
+        host.innerHTML = svg;
+        host.style.display = "none";
+        document.body.appendChild(host);
+        model.closeAll();
+        fill(8);
+      })
+      .catch(function () { /* measurement already done; a screenshot is the only loss */ });
+  }
+  inlineSprite();
+
+  // Leave the page in the state the screenshot (or a human) asked for:
+  //   …tabs-geometry.html#wide    -> 600px panel, 8 tabs
+  //   …tabs-geometry.html#narrow  -> 320px panel, 8 tabs at the 44px floor
+  if (location.hash === "#wide" || location.hash === "#narrow") {
+    var w = location.hash === "#wide" ? 600 : 320;
+    panel.style.width = w + "px";
+    fill(8);
+  }
+})();
+</script>

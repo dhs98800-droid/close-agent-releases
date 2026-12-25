@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Bounce</title>
+<style>body{font-family:-apple-system,sans-serif;margin:0;background:#fff}
+#hud{position:absolute;top:12px;left:12px;font-size:14px}
+button{margin:6px;padding:8px 14px;border-radius:8px;border:1px solid #ccd;background:#eef}
+#ball{position:absolute;width:40px;height:40px;border-radius:50%;background:#4F46E5}
+</style></head>
+<body>
+<div id="hud">score: <b id="score">0</b></div>
+<button id="hit">hit me</button>
+<button id="add">+1</button>
+<input id="name" placeholder="your name">
+<div id="out"></div>
+<div id="ball" style="left:40px;top:220px"></div>
+<div style="height:1200px"></div>
+<button id="deep">deep button</button>
+<script>
+var score=0;
+document.getElementById('hit').addEventListener('click',function(){score+=1;document.getElementById('score').textContent=score;});
+document.getElementById('add').addEventListener('click',function(){document.getElementById('out').textContent='added';});
+document.getElementById('name').addEventListener('input',function(e){document.getElementById('out').textContent='hello '+e.target.value;});
+document.getElementById('deep').addEventListener('click',function(){document.getElementById('out').textContent='deep clicked';});
+// draggable ball
+var ball=document.getElementById('ball'),drag=false,sx=0,sy=0,ox=0,oy=0;
+ball.addEventListener('mousedown',function(e){drag=true;sx=e.clientX;sy=e.clientY;ox=parseInt(ball.style.left);oy=parseInt(ball.style.top);});
+window.addEventListener('mousemove',function(e){if(!drag)return;ball.style.left=(ox+e.clientX-sx)+'px';ball.style.top=(oy+e.clientY-sy)+'px';});
+window.addEventListener('mouseup',function(){drag=false;});
+</script>
+</body></html>

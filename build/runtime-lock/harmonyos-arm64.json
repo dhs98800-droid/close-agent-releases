@@ -1,0 +1,45 @@
+{
+  "_comment": "Resolved runtime dependencies for this target. Empty url/sha256 mean NOT PINNED: allowed in the source ZIP, refused by a production build (CLOSE_REQUIRE_PINNED=1). Fill it with scripts/generate-runtime-lock.py once the artifacts exist.",
+  "schema": 1,
+  "release": "4.4.0",
+  "target": "harmonyos-arm64",
+  "runtime_dir": "harmonyos-arm64",
+  "resources": [
+    {
+      "name": "python",
+      "version": "3.12",
+      "kind": "auto",
+      "url": "",
+      "sha256": "",
+      "size": 0,
+      "arch": "",
+      "dest": "python",
+      "required": false,
+      "bundled": false
+    },
+    {
+      "name": "close-cli",
+      "version": "4.4.0",
+      "kind": "auto",
+      "url": "",
+      "sha256": "",
+      "size": 0,
+      "arch": "",
+      "dest": "cli",
+      "required": true,
+      "bundled": true
+    },
+    {
+      "name": "close-mcp",
+      "version": "4.4.0",
+      "kind": "auto",
+      "url": "",
+      "sha256": "",
+      "size": 0,
+      "arch": "",
+      "dest": "cli",
+      "required": false,
+      "bundled": true
+    }
+  ]
+}

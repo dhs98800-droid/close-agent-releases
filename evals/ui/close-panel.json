@@ -1,0 +1,3 @@
+[
+ {"name":"open-then-close","js":"await CloseWorkspace.open(); await new Promise(r=>setTimeout(r,700)); CloseWorkspace.close(); await new Promise(r=>setTimeout(r,900)); return {open: CloseWorkspace.state().open, composerW: document.getElementById('composer').getBoundingClientRect().width};","wait":300,"shot":"03-closed"}
+]

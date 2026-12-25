@@ -1,0 +1,11 @@
+{
+  "id": "ui-boot",
+  "kind": "ui",
+  "steps": "evals/ui/boot.json",
+  "check": {
+    "step": "boot",
+    "field": "booted",
+    "equals": true,
+    "min_chat_ink": 0.4
+  }
+}

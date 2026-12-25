@@ -1,0 +1,152 @@
+# Build the Windows (x64) NSIS installer on GitHub Actions.
+#
+# v1.0.98 (audit P1): this workflow used to hand the tauri CLI to "tauri-action"
+# and fetch only Python - never the shared tokenizer vocabulary, never WebView2.
+# It now calls the SAME unified entry point (build.ps1) that a Windows user
+# calls, so CI and local builds cannot diverge.
+#
+# v3.0.6 (CI-001): the job was green on every tag and uploaded NOTHING. The pin
+# gate counted every "required" resource with an empty sha256, including
+# close-cli / close-mcp, which are "bundled" - compiled by this very build, with
+# no upstream artifact to pin. The count could never reach zero, so ok was always
+# 0, every later step was skipped by its "if:", and a release "succeeded" with no
+# installer. Two changes: the rule now lives in scripts/check-pin.py (which knows
+# about bundled resources), and failing it FAILS the job instead of quietly
+# skipping the artifacts.
+name: build-windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    name: windows-x64-nsis
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust (stable, x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # close-app/resources/python/ is gitignored (the payload is staged at build
+      # time), so a fresh checkout has no such directory and tauri-build refuses
+      # to run at all. The staging step of the build replaces this placeholder
+      # with the real payload described by build/runtime-manifest.toml.
+      - name: Prepare resource dirs (placeholder)
+        shell: bash
+        run: |
+          mkdir -p close-app/resources/python
+          [ -f close-app/resources/python/python.exe ] || touch close-app/resources/python/python.exe
+          BI=close-app/resources/build-info.json
+          if [ ! -s "$BI" ]; then
+            printf '{"version":"0.0.0-ci","git_hash":"ci","git_dirty":"clean","built_at":"1970-01-01T00:00:00Z","built_by":"ci-placeholder","target":"ci"}\n' > "$BI"
+          fi
+
+      # build.ps1 -Check dies (exit 1) on a missing cargo-tauri before the
+      # manifest gate can answer with exit 2; the bundle step needs it anyway.
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      # Crash-surface lint: advisory on purpose. It prints warnings and does not
+      # block a release (see .github/README.md). The name says so, because calling
+      # a never-failing step a "gate" is how a gate gets trusted for something it
+      # does not do.
+      - name: "Clippy (advisory: warnings, never blocks)"
+        run: cargo clippy --workspace --all-targets -- -W clippy::unwrap_used -W clippy::expect_used
+
+      - name: Build-config integrity tests
+        run: cargo test -p close-core --test build_config
+
+      # The MANIFEST gate: a tree whose required payload is not configured must
+      # exit 2 and name the entry. This is build.ps1's own refusal.
+      #
+      # v3.0.6 (CI-002): this step used to be called "Guard fires on an unpinned
+      # tree" and never passed CLOSE_REQUIRE_PINNED, so it tested the manifest
+      # gate and not the pin gate at all. The pin gate has its own steps below,
+      # and this one is now named for what it measures.
+      - name: Manifest gate fires when a required payload is absent
+        shell: pwsh
+        run: |
+          # Own process: build.ps1's `exit 2` then lands in $LASTEXITCODE exactly
+          # as it does for the macOS/Linux step.
+          & pwsh -NoProfile -File .\build.ps1 -Check -Target windows-x86_64
+          $code = $LASTEXITCODE
+          if ($code -ne 2) {
+            Write-Host "::error::build.ps1 -Check exited $code on a tree with an unconfigured payload, expected 2"
+            exit 1
+          }
+          # The step wrapper ends with `exit $LASTEXITCODE`, which is still 2
+          # from the check above — clear it or the step fails on its own pass.
+          $global:LASTEXITCODE = 0
+          exit 0
+
+      # A gate nobody has seen fire is not a gate: the self-test asserts both
+      # directions (pinned passes, unpinned fails, bundled does not count).
+      - name: Pin gate behaves in both directions (self-test)
+        run: python scripts/check-pin.py --self-test
+
+      - name: Runtime resources are pinned?
+        id: pinned
+        shell: pwsh
+        run: python scripts/check-pin.py windows-x86_64 --gh-output
+
+      # v3.0.6 (CI-001): this step replaces "skip everything, exit 0". A tag push
+      # that cannot produce an installer is a failed release, not a green one.
+      - name: A release build must have pinned resources
+        if: steps.pinned.outputs.ok != '1'
+        shell: pwsh
+        run: |
+          Write-Host "::error::windows-x86_64 has unpinned required resources (${{ steps.pinned.outputs.unpinned }}). Pin them with scripts/generate-runtime-lock.py --pin name=path, commit build/runtime-lock/windows-x86_64.json, then re-run. A release workflow that silently uploads nothing is worse than one that fails."
+          exit 1
+
+      # The public tree is the neutral source package: scripts/package-source.sh
+      # empties every resolved url/sha256 in build/runtime-lock/*.json and
+      # scripts/verify-source-package.py refuses a package that keeps one. The
+      # digest that pins this payload lives in build/runtime-manifest.toml (it
+      # ships there); the fetch address is supplied here, on the release runner.
+      - name: Point the windows-x86_64 lock at the pinned upstream archive
+        if: steps.pinned.outputs.ok == '1'
+        shell: pwsh
+        run: |
+          $p = "build/runtime-lock/windows-x86_64.json"
+          $doc = Get-Content -Raw -Encoding UTF8 $p | ConvertFrom-Json
+          $url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-pc-windows-msvc-install_only.tar.gz"
+          foreach ($r in $doc.resources) { if ($r.name -eq "python") { $r.url = $url } }
+          ($doc | ConvertTo-Json -Depth 10) | Set-Content -Encoding UTF8 $p
+          Write-Host "lock url set for python"
+
+      - name: Fetch pinned runtime resources
+        if: steps.pinned.outputs.ok == '1'
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/fetch-runtime-resources.ps1 -Target windows-x86_64 -Strict
+
+      # THE unified entry point, same arguments as a local build, and the same pin
+      # gate this time as a hard refusal.
+      - name: Build (unified entry point, strict)
+        if: steps.pinned.outputs.ok == '1'
+        shell: pwsh
+        env:
+          CLOSE_REQUIRE_PINNED: "1"
+        run: pwsh -NoProfile -File build.ps1 -Target windows-x86_64 -Strict
+
+      - name: Upload artifacts
+        if: steps.pinned.outputs.ok == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error

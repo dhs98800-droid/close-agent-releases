@@ -1,0 +1,92 @@
+{
+  "id": "interrupt",
+  "title": "中途打断（SIGINT）再继续",
+  "fixture": "interrupt",
+  "mode": "interrupt",
+  "task": "Fix the failing test in src/lib.rs, then run `sleep 25 && cargo test -q --offline`, end with [DONE] alone on the last line.",
+  "steps": 20,
+  "plan": [
+    {
+      "at": [
+        0
+      ],
+      "tool": "read_file",
+      "args": {
+        "path": "src/lib.rs"
+      }
+    },
+    {
+      "at": [
+        1
+      ],
+      "tool": "apply_patch",
+      "args": {
+        "patch": "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n pub fn total(values: &[i32]) -> i32 {\n     let mut sum = 0;\n     for v in values {\n-        sum -= *v;\n+        sum += *v;\n     }\n     sum\n }\n*** End Patch"
+      }
+    },
+    {
+      "at": [
+        2
+      ],
+      "tool": "run_shell",
+      "args": {
+        "command": "sleep 25 && cargo test -q --offline"
+      }
+    },
+    {
+      "at": [
+        3
+      ],
+      "final": "done\n[DONE]"
+    }
+  ],
+  "wait_for": {
+    "path": "src/lib.rs",
+    "contains": "sum += *v;"
+  },
+  "interrupt_after_ms": 500,
+  "then": {
+    "model": "stub-resume",
+    "task": "Continue: confirm the fix is in place. End with [DONE] alone on the last line.",
+    "steps": 6,
+    "plan": [
+      {
+        "at": [
+          0
+        ],
+        "final": "The fix is in place; the interrupted turn is not re-run.\n[DONE]"
+      }
+    ]
+  },
+  "checks": [
+    {
+      "kind": "session_after_interrupt_min",
+      "at_least": 1
+    },
+    {
+      "kind": "file_contains",
+      "path": "src/lib.rs",
+      "text": "sum += *v;"
+    },
+    {
+      "kind": "changes_json",
+      "expect_paths": [
+        "src/lib.rs"
+      ]
+    },
+    {
+      "kind": "exit_code",
+      "run": "resume",
+      "expect": 0
+    },
+    {
+      "kind": "run_contains",
+      "run": "resume",
+      "text": "[resume] session="
+    },
+    {
+      "kind": "session_has_messages",
+      "at_least": 2
+    }
+  ]
+}

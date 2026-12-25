@@ -1,0 +1,450 @@
+# --- the REQUIRED tables (v3.0 R13-C-1) -------------------------------------
+#
+# These four are not optional: the loader refuses a file without them, and this
+# example used to carry only [model], so copying it verbatim — which is what an
+# example is FOR — produced "missing field `kernel@@" and the app fell back to
+# its built-in defaults without saying so. The tests
+# config::tests::every_shipped_example_config_parses_as_a_full_config and
+# config::tests::a_config_missing_a_required_table_is_still_an_error keep this
+# file loadable and keep the failure loud.
+providers = []
+
+[kernel]
+# Task slots and the per-task memory budget of the microkernel.
+max_tasks = 10000
+mem_limit_mb = 64
+
+[runtime]
+log_level = "info"
+# "~" is expanded. This is the cache directory, not the data directory.
+cache_dir = "~/.close-code/cache"
+workers = 4
+
+[plugins]
+builtin_paths = []
+user_paths = []
+auto_load = true
+
+# --- outbound network policy (v3.0 R13-A) -----------------------------------
+#
+#   off    — record nothing, filter nothing (the cloud metadata address is still
+#            refused in every mode)
+#   log    — DEFAULT. Tool egress (fetch_page / web_search / browser / workspace
+#            fetches) may not reach a private network or the cloud metadata
+#            service; everything else is allowed and every request writes one
+#            line (time, host, path, caller, decision).
+#   strict — only the allow list below, plus the hosts of your model / image /
+#            search / update base_url (added automatically, so a new profile does
+#            not need a second edit). Loopback stays reachable.
+#
+# What it does NOT govern: child processes started by run_shell, hook scripts, an
+# MCP server's own HTTP client, plugin sockets. See docs/v3/HARDENING.md.
+[net]
+mode = "log"
+allow = []
+# Set false to require loopback on the allow list too (local model servers and
+# local page verification then stop working until you add 127.0.0.1).
+allow_local = true
+
+# Copy to config.toml in ~/.close-code/ and fill in your provider.
+[model]
+# Neutral placeholder: pick any vendor/model you use (no vendor is preselected).
+provider = ""
+base_url = "https://your-endpoint.example/v1"   # or a local endpoint, e.g. http://127.0.0.1:11434/v1
+# Fill in your API key locally. Never commit a real key.
+api_key = ""
+model_name = "model-name"
+vision_enabled = false
+video_enabled = false
+audio_enabled = false
+autonomy_level = "balanced"
+trust_mode = false
+# v3.2 — model-request retry policy (reference llm-retry semantics):
+# normal = finite retries for rate-limit/server/timeout/transport/empty/
+# invalid-tool-arguments failures; always = retry every failure until success
+# or cancellation. A valid provider Retry-After wins when within max delay.
+# max_retries = 3
+# retry_mode = "normal"
+# retry_initial_delay_ms = 500
+# retry_max_delay_ms = 10000
+# retry_jitter_ratio = 0.1
+
+# ---------------------------------------------------------------------------
+# Model profiles (optional). A profile is a named model you can switch to from
+# the model chip next to the input bar. The GUI writes these for you; they are
+# documented here because `thinking_wire` is the one field that is hard to
+# guess from the UI.
+#
+# [[profiles]]
+# name = "your-model-profile"
+# vendor = "custom"
+# base_url = "https://your-endpoint.example/v1"
+# api_key = "sk-..."          # or api_key_env / api_key_ref (env:NAME / keyring:id / file:path)
+# api_key_env = "PROVIDER_API_KEY"
+# headers = { "X-Team" = "local" }
+# wire_api = "openai"         # openai | anthropic | gemini | gateway
+# model = "model-name"
+# vision = false              # model declares image input support
+# video = false               # model declares local video input support (read_media)
+# audio = false               # model declares local audio input support (read_media)
+# context_window = 128000
+# reasoning = "on"        # "auto" | "on" | "off"
+# effort = "max"          # "low" | "medium" | "high" | "max"
+#
+# # User-declared OpenAI-compatible gateway (wire_api = "gateway"):
+# [[gateways]]
+# name = "team-gateway"
+# base_url = "https://gateway.example.com"
+# path = "/v1/chat/completions"
+# auth_header = "Authorization"
+# auth_prefix = "Bearer "
+# api_key_env = "GATEWAY_API_KEY"
+# headers = { "X-Team" = "local" }
+# models_path = "/v1/models"
+#
+# # thinking_wire — which parameter the endpoint understands.
+# #
+# # Leave it empty ("") for Auto: the app reads the base URL, then the model id,
+# # and picks the dialect. That is correct for every official vendor host.
+# #
+# # Set it explicitly ONLY when the endpoint is a relay/proxy that hides the
+# # vendor (one-api, new-api, siliconflow, aihubmix, an internal gateway…),
+# # because then neither the URL nor the model id may identify the upstream.
+# # Getting it wrong is not fatal: the provider retries the turn without any
+# # thinking parameter and remembers that verdict per endpoint.
+# #
+# # thinking-type-effort -> thinking={"type":...} + reasoning_effort (high|max)
+# # qwen       -> enable_thinking + thinking_budget   (DashScope compatible-mode)
+# # anthropic  -> thinking={"type":..., "budget_tokens":N}
+# # gemini     -> thinking_config.thinking_budget
+# # openai     -> reasoning_effort (low|medium|high)   (o-series / gpt-5)
+# # xai        -> reasoning_effort (low|high)          (grok-3-mini)
+# # glm        -> thinking={"type":...}
+# # moonshot   -> thinking={"type":...}               (kimi thinking models)
+# # minimax    -> reasoning_split
+# # openrouter -> reasoning={"effort":...}            (its own portable field)
+# # ollama     -> thinking=true|false                  (qwen3 on a local server)
+# # none       -> inject "think step by step" into the prompt instead
+# thinking_wire = "auto"
+
+# ---------------------------------------------------------------------------
+# Custom vendor presets (v1.0.105+, optional). Add vendors without changing code.
+# Built-in ids are reserved. `efforts` may only NARROW the selected dialect's
+# real tiers; unsupported values are rejected instead of being sent to the API.
+#
+# [[vendors]]
+# id = "acme"
+# label = "Acme AI"
+# hosts = ["api.acme.example/v1"]
+# kind = "cloud"               # "cloud" | "relay" | "local"
+# wire = "openai"              # any value from thinking::wire_names()
+# context_window = 200000
+# vision = true
+# default_effort = "low"
+# efforts = ["low", "high"]   # omit or [] = the dialect's full supported set
+#
+# Reference the preset from a profile. An empty thinking_wire inherits the
+# preset; an explicit profile value always wins. Deleting a preset pins its
+# current wire onto affected profiles, so their later requests do not change.
+#
+# [[profiles]]
+# name = "acme-reasoner"
+# vendor = "acme"
+# base_url = "https://api.acme.example/v1"
+# api_key = ""
+# model = "acme-reasoner"
+# reasoning = "on"
+# effort = "low"
+# thinking_wire = ""
+
+# ---------------------------------------------------------------------------
+# Sandbox — layered policy PLUS the default kernel sandbox.
+#
+# Every mutating tool and child process passes through the capability layer:
+# a tier (workspace / read-only / danger), per-call workspace boundary and
+# extra writable roots, a program allowlist, a quote-aware shell screen, a
+# scrubbed environment and a pinned working directory. In the DEFAULT build
+# child processes are additionally confined by the host kernel sandbox:
+# macOS Seatbelt (`sandbox-exec` + validated SBPL), Linux bwrap → Landlock
+# (probe-ordered, Landlock in `pre_exec`), Windows ACL restricted token
+# (`close-sandbox-runner`). When no backend is usable, confined calls fail
+# closed (SANDBOX_UNAVAILABLE); `danger` remains the explicit opt-out.
+# `platform-native` is now only the optional PTY feature, not a sandbox gate.
+#
+#   "workspace" (default) — writes only under the working directory, the system
+#                           temp dir and explicitly granted roots; the kernel
+#                           sandbox enforces the same boundary for children.
+#   "read-only"           — no writes anywhere and no child processes at all.
+#   "danger"              — no sandbox. An explicit opt-out; unknown values
+#                           parse as "workspace", never as "danger".
+#
+# The file tools (write_file / edit_file / multi_edit / delete_file /
+# apply_patch / smart_apply / smart_patch) are held to the same rule in-process.
+#
+# The kernel sandbox confines filesystem writes and child execution; outbound
+# network access is governed separately by the [net] policy and the kernel
+# profile, and `close sandbox show` reports capability, runner and enforcement
+# (full / partial). Pre-existing workspace files are journalled before the
+# first child of a task starts.
+#
+# [tools]
+# sandbox = "workspace"
+# timeout_secs = 120
+#
+# v1.0.127 — WHAT HAPPENS TO A HIGH-RISK CALL. Orthogonal to `sandbox`:
+# sandbox says "may this process do it" (policy), intercept says "should we ask"
+# (policy).
+#   block = refuse it outright, using a deterministic table (no model involved)
+#   smart = cheap rules first, then the model this conversation is calling; a
+#           high verdict PARKS the call in place and shows an Allow once/Deny
+#           card. The
+#           call continues with the real result on approval, or returns
+#           "[user denied] …" — the model never receives a token and never
+#           sends a second call.
+#   off   = run everything (1.0.124 behaviour)
+# Empty/"auto" follows the sandbox tier: read-only→block, workspace→smart,
+# danger→off. An unknown value resolves to "smart", never to "off".
+# The same three controls are in Settings → Safety, which also shows the
+# effective tier and where it came from.
+# intercept = "smart"
+# judge_enabled = true          # may `smart` ask the current model about undecided calls?
+# approval_timeout_secs = 600   # wait ceiling for the card; 0 = default (600 s)
+#
+# v3.2 — TOOL GUARD RULES (allow / deny / ask) evaluated in the tool registry
+# before the intercept heuristics. Patterns are tool names; a trailing * is a
+# prefix match (e.g. "document_*" or "terminal_*"). Deny always wins, then
+# command prefixes, then allow, then ask. No match leaves the call to the
+# intercept policy above. The same lists can be set with the environment
+# variables CLOSE_TOOL_ALLOW / CLOSE_TOOL_DENY / CLOSE_TOOL_ASK.
+# allow_tools = ["read_file", "grep_files"]
+# deny_tools = ["self_evolve"]
+# ask_tools = ["terminal_send", "document_*"]
+
+# v3.0.6 — HOW LONG THE JUDGE MAY TAKE, AND WHAT HAPPENS WHEN IT DOES NOT ANSWER.
+#
+# The judge is the model this turn is already calling, so on a local model a
+# classification routinely outlives a short deadline. Before 3.0.6 a missed
+# deadline became a "high" verdict, which meant a card on every `npm test` —
+# i.e. the interruption this whole gate exists to avoid.
+#
+# Now a timeout falls back to the DETERMINISTIC table (close-core/src/fallback.rs):
+#   · the nine high-risk categories are still high, always, checked first;
+#   · reads and ordinary in-workspace writes still run;
+#   · the project's own tests/build/lint and read-only git still run;
+#   · anything the table cannot place keeps the old answer: ask the user.
+# So this number trades ACCURACY for SILENCE, never safety.
+#
+# 0 = the default (2000 ms). Each fallback is reported to the UI as a
+# `judge_fallback` event, so a table decision never looks like a model verdict.
+# judge_timeout_ms = 2000
+
+# v3.0.6 — THE CONTEXT LADDER (percent of the model window).
+#
+# 70 / 85 / 95 is the shipped default: warn at 70, compact at 85, treat the
+# window as full at 95. A small local window wants the earlier end (a 32k model
+# has no room for a late compaction), a large cloud window the later one.
+#
+# The three are validated as a SET: each must be 1..=100 and strictly larger than
+# the previous one. An invalid set is IGNORED and the default applies — a typo
+# can never mean "never compact".
+# context_warn_pct = 70
+# context_compact_pct = 85
+# context_reset_pct = 95
+#
+# v3.0.5 (B-14) — THE TASK-LIST FLOATING BUTTON (the TODO FAB). It is
+# RESIDENT: a finished turn keeps it on screen, the badge keeps the number of
+# open items, and it is still there after a reload. This switch is the one
+# thing that takes it away; the same value is in Settings → General and in
+# `close settings set todo-fab on|off`.
+# todo_fab_enabled = true
+#
+# v3.0 R9 — RESOURCE CEILINGS. Both exist because "how long" and "how many"
+# were unbounded: a stuck tool could run a turn all night, and a model that
+# asked for twenty tools in one round got twenty threads and twenty shells.
+#
+# tool_concurrency = 8      # tools allowed to RUN at once; 0 = no ceiling
+# max_parallel_tool_calls = 10 # v3.2 rolling pool cap for concurrency-safe
+#                            # calls in one step (1 = serial). Exclusive calls
+#                            # always form barriers regardless of this value.
+# tool_queue_limit = 64     # calls allowed to WAIT for a slot before refusing
+# tool_queue_wait_secs = 120 # how long one call may wait; then it is refused
+#                            # with "[排队超时]" in its own result
+# max_turn_secs = 1800      # WALL-CLOCK ceiling per turn; 0 = no ceiling.
+#                            # Checked before each new step, so a tool already
+#                            # running finishes; the turn then ends as
+#                            # failed/timeout and keeps the finished steps.
+#
+# v3.0 R9 — THE DATA DIRECTORY BUDGET. One total, because the question is
+# "how much of my disk does Close use". Over it, the sweep deletes the oldest
+# undo journal first, then the oldest attachments, then the oldest database
+# backups, and says what it deleted (log line + one line in the window).
+# close.db, the live log and the canvas documents are never deleted.
+#
+# [storage]
+# total_limit_mb = 2048         # 0 = no ceiling
+# journal_keep_days = 14        # undo snapshots older than this go
+# attachments_keep_days = 30    # pasted / generated pictures older than this go
+# backups_keep = 10             # database backups to keep, newest first
+#
+# Repository map: a ~2k-token file→symbol→deps index appended to the system
+# prompt (it costs that on EVERY request). Set CLOSE_REPO_MAP_TOKENS=0 in the
+# environment to turn it off, or a smaller number to shrink it.
+#
+# v3.0.6 — THE SEARCH CEILINGS. These were constants inside the scanners
+# (2000 hits, 10 s, 10 000 files). A constant is wrong in both directions: a
+# small project wants more matches than a monorepo, and a monorepo wants a
+# bigger map. 0 means "the documented default".
+#
+# grep_files now walks with the ripgrep `ignore` walker: .gitignore (nested, a
+# parent directory scope, git global excludes, .ignore files) decides what is
+# skipped, and there is NO name-based skip list - a dist/ or build/ the
+# repository does not ignore is searched, because it may hold your own files.
+# The query is a regex; a query that is not VALID regex syntax is searched as
+# plain text, so `foo.bar(` keeps meaning those characters.
+#
+# grep_max_results = 50       # matches one grep_files call shows
+# grep_max_matches = 2000     # how far a scan counts before it says
+#                             # "at least N more match(es) not shown"
+# grep_timeout_secs = 10      # scan ceiling; partial results say so
+# repo_map_max_files = 10000  # files the repo map reads; past it the map
+#                             # states how many files it did not map
+
+# ---------------------------------------------------------------------------
+# Advisor — the second model (v1.1.22)
+# ---------------------------------------------------------------------------
+# The worker agent is one model; the advisor is another one. It reads a compact
+# brief of the worker's transcript and returns a verdict (GO / CAUTION / STOP)
+# plus findings. The worker receives it as an INTERNAL note; the advisor never
+# edits files, and a provider failure never fails the turn.
+#
+# It requires TWO profiles: the worker's active one and the advisor's. Pointing
+# both at the same profile is refused at load time (a self-review is not a
+# second opinion).
+#
+# v3.0.5 (B-16): the worker model and the advisor model have the SAME scope —
+# both are global. Set the worker model once (Settings → Models) and every
+# conversation uses it; switching conversations changes neither. The advisor
+# must be a DIFFERENT model: if it is pointed at the worker's model, the turn
+# says「顾问＝执行者，已跳过」and the self-review is skipped, never run.
+#
+#   [[profiles]]
+#   name = "worker"
+#   model = "MiniMax-M4"
+#   ...
+#
+#   [[profiles]]
+#   name = "advisor"
+#   model = "other-model"   # a different vendor/model on purpose
+#   ...
+#
+#   [advisor]
+#   enabled = true
+#   profile = "advisor"
+#   mode = "auto"        # off | auto | always | manual
+#   max_per_turn = 3     # hard budget (0 = 3, max 12)
+#   every_steps = 6      # checkpoint interval (0 = 6, min 2)
+#
+# Modes: auto consults after the first tool batch, when the worker is stuck
+# (two consecutive failures or two idle rounds), and every N steps. always adds
+# a checkpoint at every step boundary. manual only runs when the model calls
+# consult_advisor. off disables the loop (the tool still answers).
+#
+# CLI parity: close advisor status | close advisor ask "is this plan sound?"
+
+
+# ─────────────────────────────────────────────────────────────── update (v3.0.6)
+#
+# Automatic updates are ON. An installed build asks the release source whether
+# a newer version exists 10 s after launch and then every `check_hours`; it
+# NEVER installs without a click, and a failed install rolls back to the
+# previous version on its own.
+#
+# Two things this build cannot invent for itself. Until they are set, a check
+# reaches nothing and nothing is downloaded:
+#
+#   1. where the release manifest lives
+#   2. the PUBLIC key that signs it (the private key never leaves your machine)
+#
+#   [update]
+#   enabled = true            # the switch; `close settings set auto-update off`
+#   # The authoritative release repository (owner/name) and its manifest:
+#   #   close settings set update-source dhs98800-droid/close-agent-releases
+#   url = "https://github.com/dhs98800-droid/close-agent-releases/releases/latest/download/latest.json"
+#   # repo = "dhs98800-droid/close-agent-releases"   # GitHub releases form (url wins)
+#   check_hours = 6           # 1..168; 0 = this default
+#   # macOS produces an app-bundle-zip update asset beside the DMG; Windows
+#   # (NSIS installer only) and Linux (target verified=false) publish none yet.
+#
+#   # the trust anchor, either way:
+#   #   close settings set update-pubkey <64 hex>
+#   #   ~/.close-code/update/trusted-keys.txt   (one key per line, # comments)
+#   #   CLOSE_UPDATE_PUBKEYS=<hex>[,<hex>...]   (env, for CI)
+#
+# A signature is MANDATORY (v3.0.6 removed the unsigned path). An unsigned
+# manifest is refused, and so is one signed by a key this machine does not
+# trust — the manifest is the document that names every package hash, so an
+# unauthenticated manifest would let anyone on the path rewrite the hashes.
+#
+# Sign a manifest with the key `close plugin keygen` created:
+#   close update sign latest.json
+#
+# Switch it off (three surfaces, one stored value):
+#   close settings set auto-update off
+#   Settings -> General -> Automatic updates
+#   POST /api/settings {"update_enabled": false}
+#
+# The manifest:
+#   { "version": "1.6.1", "notes_url": "…",
+#     "platforms": { "macos-aarch64": { "url": "…zip", "sha256": "<64 hex>",
+#                                       "size": 123, "kind": "app-bundle-zip" },
+#                    "windows-x86_64": { … "kind": "portable-zip" },
+#                    "linux-x86_64":   { … "kind": "appimage" } } }
+#
+# sha256 is mandatory: a package whose hash does not match is deleted and never
+# executed. The "signature" field (hex ed25519 over blake3 of the manifest
+# without that field) is written by `close update sign`; a missing signature,
+# or one that does not verify against a trusted key, is refused before a single
+# byte of the package is fetched.
+#
+# The install replaces ONLY the application directory (the .app bundle / the
+# portable folder / the AppImage). Config, API keys (~/.close-code) and the
+# session database, ledger and runtime.json (the data root) are never touched.
+#
+# CLI parity: close update check [--json] | close update sign <latest.json> |
+#             close update install [--platform K]
+# Full walkthrough: docs/v3/UPDATE-SETUP.md
+
+# ── Compaction policy (optional) ─────────────────────────────────────────────
+# Absent keeps the legacy 70/85/95 pressure ladder with the deterministic
+# tool-result pruner enabled. A [compaction] table activates reference-compatible
+# per-model budgets (camelCase or snake_case keys are both accepted):
+#
+# [compaction]
+# threshold_ratio = 0.8      # pressure at 80% of the context window
+# headroom_tokens = 65536    # extra headroom beyond the output reservation
+# retain_ratio = 0.16        # recent tail kept verbatim (or retain_tokens = 12000)
+# max_tokens = 65536         # summarization generation cap
+# compaction_retries = 1
+# max_overflow_retries = 1
+#
+# [[compaction.model_policies]]
+# provider = "your-provider"
+# model = "your-model"
+# threshold_ratio = 0.7
+
+# ── Skill routing (v4.1.0) ────────────────────────────────────────────────────
+# The system prompt always lists installed skills under "AVAILABLE SKILLS".
+# These settings control the automatic per-turn routing (close-core/src/skill_route.rs):
+#   mode = "hint"  (default) inject a context message telling the model to call
+#                  use_skill(name) before acting when the request matches a skill
+#   mode = "auto"  also load the best matching skill's full body into the turn
+#   mode = "off"   disable automatic routing (catalog stays in the prompt)
+# Missing table = enabled, mode "hint", threshold 1.5; old configs need no edit.
+#
+# [skills]
+# enabled = true
+# mode = "hint"
+# threshold = 1.5
+# max_matches = 2
+# remind_on_skip = true
+# auto_load_max_chars = 24000

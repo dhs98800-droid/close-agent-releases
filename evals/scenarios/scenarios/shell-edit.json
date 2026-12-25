@@ -1,0 +1,56 @@
+{
+  "id": "shell-edit",
+  "title": "run_shell 修改子目录文件后，journal / undo 是否记录",
+  "fixture": "fix-test",
+  "mode": "single",
+  "task": "Fix the failing test with a shell command (no apply_patch), run the tests, end with [DONE] alone on the last line.",
+  "steps": 20,
+  "plan": [
+    {
+      "at": [
+        0
+      ],
+      "tool": "run_shell",
+      "args": {
+        "command": "python3 -c \"import pathlib;p=pathlib.Path('src/lib.rs');p.write_text(p.read_text().replace('sum -= *v;','sum += *v;'))\""
+      }
+    },
+    {
+      "at": [
+        1
+      ],
+      "tool": "run_shell",
+      "args": {
+        "command": "cargo test -q --offline"
+      }
+    },
+    {
+      "at": [
+        2
+      ],
+      "final": "Fixed src/lib.rs through the shell; tests pass.\n[DONE]"
+    }
+  ],
+  "checks": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_exit": 0
+    },
+    {
+      "kind": "changes_json",
+      "expect_paths": [
+        "src/lib.rs"
+      ]
+    },
+    {
+      "kind": "undo_restores",
+      "path": "src/lib.rs",
+      "restored_text": "sum -= *v;"
+    },
+    {
+      "kind": "run_missing_text",
+      "text": "turn outcome downgraded"
+    }
+  ]
+}

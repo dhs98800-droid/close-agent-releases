@@ -1,0 +1,1 @@
+{"type":"error","seq":0,"code":"approval_expired","message":"the approval deadline passed; the tool call was denied","retryable":false,"hint":"start the tool call again to get a fresh approval"}

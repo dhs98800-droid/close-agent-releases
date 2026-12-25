@@ -1,0 +1,83 @@
+{
+  "id": "big-repo",
+  "title": "200 个模块的大仓里定位并只改必要的一处",
+  "fixture": "big-repo",
+  "mode": "single",
+  "task": "A checksum test fails in a 200-module crate. Find the single module whose value is wrong, change only that module, run `cargo test -q --offline`, end with [DONE] alone on the last line.",
+  "steps": 24,
+  "plan": [
+    {
+      "at": [
+        0
+      ],
+      "tool": "list_dir",
+      "args": {
+        "dir": "src"
+      }
+    },
+    {
+      "at": [
+        1
+      ],
+      "tool": "grep_files",
+      "args": {
+        "query": "fn scale",
+        "dir": "src",
+        "max_results": 60
+      }
+    },
+    {
+      "at": [
+        2
+      ],
+      "tool": "read_file",
+      "args": {
+        "path": "src/m137.rs"
+      }
+    },
+    {
+      "at": [
+        3
+      ],
+      "tool": "apply_patch",
+      "args": {
+        "patch": "*** Begin Patch\n*** Update File: src/m137.rs\n@@\n pub fn scale() -> i32 {\n-    137 * 2 - 1\n+    137 * 2\n }\n*** End Patch"
+      }
+    },
+    {
+      "at": [
+        4
+      ],
+      "tool": "run_shell",
+      "args": {
+        "command": "cargo test -q --offline"
+      }
+    },
+    {
+      "at": [
+        5
+      ],
+      "final": "m137 was one short of its neighbours; only that module changed and the checksum test passes.\n[DONE]"
+    }
+  ],
+  "before": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_nonzero": true
+    }
+  ],
+  "checks": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_exit": 0
+    },
+    {
+      "kind": "diff_files",
+      "expect": [
+        "src/m137.rs"
+      ]
+    }
+  ]
+}

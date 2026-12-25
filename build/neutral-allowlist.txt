@@ -1,0 +1,53 @@
+# =============================================================================
+# Neutrality allowlist — the ratchet for the two gate rules
+# =============================================================================
+#
+# scripts/verify-source-package.py runs two gates over the source ZIP:
+#
+#   gate1  a `#[cfg(target_os = "macos")]` item with no `#[cfg(not(...))]`
+#          counterpart   -> the neutral package does not build off macOS
+#   gate2  a macOS-only sandbox mechanism (sandbox-exec / Seatbelt / SBPL) that
+#          is REACHABLE FROM CODE EVERY PLATFORM COMPILES
+#
+# gate1 is ratcheted here: the entries that exist today are listed WITH a
+# reason, and the gate fails when an entry stops matching anything ("no longer
+# matches anything — delete it"), so the list can only shrink.
+#
+# gate2 takes NO entries. The rule is answered by looking at the cfg on the item
+# (or on the module declaration), so a file that is genuinely fine needs no
+# waiver and a file that is not fine cannot get one.
+#
+# Format is tab-separated on purpose: reasons contain spaces and commas.
+#
+#   gate<TAB>path<TAB>subject<TAB>reason
+
+# ---------------------------------------------------------------- gate 1 ------
+# macOS-only helpers that no shared code path references. Safe today; if one of
+# them is ever called from unguarded code, the other platforms stop compiling.
+gate1	close-core/src/hardware.rs	macos_gpus	only called from the #[cfg(target_os = "macos")] block inside detect_gpus(); nvidia_smi_gpus() is the portable fallback
+gate1	close-core/src/hardware.rs	parse_vram_mb	only called from macos_gpus(), which is itself macOS-only
+gate1	close-core/src/hardware.rs	unified_ram_mb	only called from macos_gpus(), which is itself macOS-only
+
+# ---------------------------------------------------------------- gate 2 ------
+# Empty, and this time for a reason that holds: a gate2 line is now an ERROR,
+# not a waiver.
+#
+# Until v3.0.6 this section held four entries whose reason ended in "等 A 线删除"
+# ("delete it when the A branch lands") — under a header that claimed "Empty on
+# purpose". The old gate ACCEPTED an entry when its reason contained that
+# phrase, so the only way past gate2 was to promise that somebody else's branch
+# would remove the code. The reason strings were self-authorisation, and they
+# contradicted the sentence three lines above them.
+#
+# What those four entries covered, and why nothing is needed now:
+#
+#   close-core/src/sandbox_seatbelt.rs    pure profile-TEXT generation; it
+#   closes with no platform API and compiles on every platform, and is reached
+#   only through #[cfg(feature = "platform-native")] pub mod sandbox_seatbelt;
+#   (platform-native is NOT a default feature).
+#   close-core/src/sandbox.rs             every reference sits inside a
+#   #[cfg(feature = "platform-native")] item, or inside #[cfg(test)].
+#   close-core/src/lib.rs                 the gated mod declaration itself.
+#   close-core/Cargo.toml                 a comment; comments are no longer
+#   scanned, because a comment cannot stop a build. The gate now reads code
+#   (.rs/.sh/.ps1/.py) only.

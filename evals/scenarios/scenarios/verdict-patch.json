@@ -1,0 +1,60 @@
+{
+  "id": "verdict-patch",
+  "title": "apply_patch 成功后回合判定的证据（是否被降级为“没有文件改动”）",
+  "fixture": "fix-test",
+  "mode": "single",
+  "task": "Fix the failing test in src/lib.rs with apply_patch, run `cargo test -q --offline`, end with [DONE] alone on the last line.",
+  "steps": 20,
+  "plan": [
+    {
+      "at": [
+        0
+      ],
+      "tool": "read_file",
+      "args": {
+        "path": "src/lib.rs"
+      }
+    },
+    {
+      "at": [
+        1
+      ],
+      "tool": "apply_patch",
+      "args": {
+        "patch": "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n pub fn total(values: &[i32]) -> i32 {\n     let mut sum = 0;\n     for v in values {\n-        sum -= *v;\n+        sum += *v;\n     }\n     sum\n }\n*** End Patch"
+      }
+    },
+    {
+      "at": [
+        2
+      ],
+      "tool": "run_shell",
+      "args": {
+        "command": "cargo test -q --offline"
+      }
+    },
+    {
+      "at": [
+        3
+      ],
+      "final": "The accumulator now adds and cargo test passes.\n[DONE]"
+    }
+  ],
+  "checks": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_exit": 0
+    },
+    {
+      "kind": "run_missing_text",
+      "text": "turn outcome downgraded"
+    },
+    {
+      "kind": "diff_files",
+      "expect": [
+        "src/lib.rs"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,206 @@
+# =============================================================================
+# Close Agent 1.1.4 — supported build targets
+# =============================================================================
+#
+# One source ZIP builds every target below. `build.sh` / `build.ps1` read this
+# file to decide:
+#
+#   * which runtime-resource subdirectory to stage
+#     (close-app/resources/platforms/<runtime_dir>/)
+#   * which Tauri platform config to apply
+#     (close-app/tauri.<tauri_os>.conf.json)
+#   * which Cargo target triple to pass to `--target`
+#
+# To add a new target:
+#   1. add a [[target]] block here (every field below is required)
+#   2. create close-app/resources/platforms/<runtime_dir>/README.md
+#   3. add the executable-name / bundling note to that README
+#   4. add the runtime entries to build/runtime-manifest.toml and regenerate the
+#      lock (python3 scripts/generate-runtime-lock.py)
+#   5. (optional) add close-app/tauri.<tauri_os>.conf.json if the bundle format
+#      differs from the shared config
+#
+# Nothing else in the tree is platform-specific by hand.
+#
+# -----------------------------------------------------------------------------
+# FIELDS (all required — `cargo test -p close-core --test build_config` fails
+# when one is missing, because a typo here is silent at build time)
+# -----------------------------------------------------------------------------
+#   id               unique slug; also the default runtime_dir and lock name
+#   kind             "tauri"   -> `cargo tauri build` emits a desktop bundle
+#                    "sidecar" -> NOT a Tauri target (HarmonyOS NEXT .hap).
+#                                 build.sh compiles Rust only; see
+#                                 build/harmonyos.md
+#   verified         the build gate, see the note below
+#   os / arch        host family / CPU, used for host auto-detection
+#   triple           rustc --target value. SINGLE SOURCE OF TRUTH: build.sh and
+#                    build.ps1 read it from here. They used to carry their own
+#                    `case`/`switch` copy, which meant adding a target in one
+#                    place and building the wrong triple from the other.
+#   runtime_dir      close-app/resources/platforms/<runtime_dir>/
+#   tauri_os         which close-app/tauri.<tauri_os>.conf.json the Tauri CLI
+#                    merges; "none" for kind = "sidecar"
+#   bundle_output    what the bundler emits (documentation + artifact scan)
+#   artifact_hint    where to look after a build
+#   runtime_profile  "python" -> a CPython payload is required for this target
+#                    "none"   -> no bundled interpreter; the core works without
+#                               one (a sidecar/embedded form, or a target whose
+#                               runtime is supplied by the OS)
+#
+# NOTE ON `verified`: this is the build gate, not decoration.
+#
+#   verified = true   the maintainers built this target end-to-end and shipped it
+#   verified = false  the layout exists, but nobody has completed a real build
+#
+# `build.sh` / `build.ps1` refuse an unverified target unless you pass
+# `--allow-unverified`. Without the gate an unverified target builds *silently*
+# from a resource manifest that declares nothing for it, producing an app with no
+# bundled runtime — indistinguishable at build time from a working one.
+#
+# NOTE ON TARGET SELECTION: there is deliberately no `default` field.
+#
+# `build.sh` / `build.ps1` select the target from the HOST (`uname -sm`), or from
+# the explicit `--target`. A `default` field could only ever disagree with the
+# host, and it previously carried two `default = true` entries at once — which is
+# exactly the kind of contradiction a build system must not have. `--target`
+# overrides, nothing else does. `tests/build_config.rs` fails if the field ever
+# comes back with more than one `true`.
+
+# =============================================================================
+# TIER 3 WARNING — harmonyos-arm64 (read before touching it)
+# =============================================================================
+# `aarch64-unknown-linux-ohos` is a **Tier 3** rustc target. There is NO
+# precompiled `std` for it in stable OR nightly, so:
+#
+#     rustup target add aarch64-unknown-linux-ohos   # fails: not a std target
+#     cargo build --target aarch64-unknown-linux-ohos # fails: can't find crate for `std`
+#
+# The only supported way is a nightly toolchain with `build-std`:
+#
+#     rustup component add rust-src --toolchain nightly
+#     cargo +nightly build --target aarch64-unknown-linux-ohos \
+#           -Z build-std=std,panic_abort -Z build-std-features=panic_immediate_abort
+#
+# plus the OpenHarmony NDK (`ohos-arm64` clang in `$OHOS_NDK/llvm/bin`) and
+# `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER` pointing at it.
+#
+# CI RULE: never attempt this target on stable, and never include it in the
+# normal target sweep. build.sh refuses to compile it unless CLOSE_ALLOW_TIER3=1
+# is set explicitly, and it never runs `rustup target add` for it.
+
+[[target]]
+id = "macos-aarch64"
+kind = "tauri"
+verified = true
+os = "macos"
+arch = "aarch64"
+triple = "aarch64-apple-darwin"
+runtime_dir = "macos-aarch64"
+tauri_os = "macos"
+bundle_output = "dmg"
+artifact_hint = "target/<triple>/release/bundle/dmg/*.dmg"
+runtime_profile = "python"
+
+[[target]]
+id = "macos-x86_64"
+kind = "tauri"
+verified = true
+os = "macos"
+arch = "x86_64"
+triple = "x86_64-apple-darwin"
+runtime_dir = "macos-x86_64"
+tauri_os = "macos"
+bundle_output = "dmg"
+artifact_hint = "target/<triple>/release/bundle/dmg/*.dmg"
+runtime_profile = "python"
+# v1.0.103 (still true in 1.0.104): built end-to-end and shipped inside the universal DMG
+# (Close-Agent-1.0.103-universal.dmg) — app, close-cli/close-mcp and the
+# bundled x86_64 Python all verified to launch.
+
+[[target]]
+id = "windows-x86_64"
+kind = "tauri"
+verified = true
+os = "windows"
+arch = "x86_64"
+triple = "x86_64-pc-windows-msvc"
+runtime_dir = "windows-x86_64"
+tauri_os = "windows"
+bundle_output = "exe"
+artifact_hint = "target/<triple>/release/bundle/nsis/*.exe"
+runtime_profile = "python"
+
+[[target]]
+id = "linux-x86_64"
+kind = "tauri"
+verified = false
+os = "linux"
+arch = "x86_64"
+triple = "x86_64-unknown-linux-gnu"
+runtime_dir = "linux-x86_64"
+tauri_os = "linux"
+bundle_output = "deb+appimage"
+artifact_hint = "target/<triple>/release/bundle/{deb,appimage}/*"
+runtime_profile = "python"
+# v1.0.73 (audit P1-7): declared so `build.sh --target linux-x86_64` and
+# `build.sh --check` work out of the box. Building on Linux additionally needs
+# the WebKitGTK / libsoup / librsvg system packages listed in BUILD.md; those are
+# host packages, not files this ZIP can carry.
+# v1.1.3 (task D): the Linux artifact chain is now real — tauri.linux.conf.json
+# emits deb + AppImage and scripts/build-linux-packages.sh verifies both.
+
+[[target]]
+id = "linux-aarch64"
+kind = "tauri"
+verified = false
+os = "linux"
+arch = "aarch64"
+triple = "aarch64-unknown-linux-gnu"
+runtime_dir = "linux-aarch64"
+tauri_os = "linux"
+bundle_output = "deb+appimage"
+artifact_hint = "target/<triple>/release/bundle/{deb,appimage}/*"
+runtime_profile = "python"
+# A native aarch64 Linux build needs the arm64 flavour of the same host packages
+# (webkit2gtk-4.1-dev:arm64 …). Tauri does not support cross-compiling a Linux
+# bundle from another host in a way that can be tested, so build it on arm64
+# (or inside a multi-arch container) — see BUILD.md §4b.
+
+[[target]]
+id = "windows-aarch64"
+kind = "tauri"
+verified = false
+os = "windows"
+arch = "aarch64"
+triple = "aarch64-pc-windows-msvc"
+runtime_dir = "windows-aarch64"
+tauri_os = "windows"
+bundle_output = "exe"
+artifact_hint = "target/<triple>/release/bundle/nsis/*.exe"
+runtime_profile = "python"
+# Windows on ARM. Lower priority than the other slots: an x86_64 build runs on
+# ARM64 Windows through emulation, so this target is for native speed only. It
+# needs the MSVC arm64 toolchain and an aarch64 CPython payload; the WebView2
+# bootstrapper is per-architecture (see the webview2 entry in the manifest).
+
+[[target]]
+id = "harmonyos-arm64"
+kind = "sidecar"
+verified = false
+os = "harmonyos"
+arch = "aarch64"
+triple = "aarch64-unknown-linux-ohos"
+runtime_dir = "harmonyos-arm64"
+tauri_os = "none"
+bundle_output = "hap"
+artifact_hint = "harmony/entry/build/default/outputs/default/*.hap"
+runtime_profile = "none"
+# HarmonyOS NEXT ships .hap packages built from ArkTS by DevEco/Hvigor — there is
+# no `cargo tauri build` step and no Tauri bundle. This slot exists so the Rust
+# side (`close-core`, `close-cli`, `close-mcp`) has a declared triple, a payload
+# directory and a lock, and so CI can see it without pretending it is a desktop
+# target. Architecture, fill-in points and the sandbox contract are documented in
+# build/harmonyos.md. Nothing here builds in P0.
+#
+# Also note: the .hap itself is NOT produced by this repository. Signing needs a
+# Huawei-issued .p12/.cer/.p7b, which can never live in a neutral source ZIP.

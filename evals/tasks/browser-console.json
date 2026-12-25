@@ -1,0 +1,10 @@
+{
+  "id": "browser-console",
+  "kind": "browser",
+  "fixture": "console.html",
+  "max_steps": 8,
+  "prompt": "Open {{url}} in the browser. Steps: 1) navigate to the URL. 2) call browser console. 3) report every error entry. Do not close the browser. End with [DONE].",
+  "check": {
+    "expect_console": "eval-probe"
+  }
+}

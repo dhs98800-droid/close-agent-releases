@@ -1,0 +1,3 @@
+[
+ {"name":"boot","js":"return {booted: !!window.__wsBooted, hasApi: !!window.CloseWorkspace};","wait":200,"shot":"01-boot"}
+]

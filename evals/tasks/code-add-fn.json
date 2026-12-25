@@ -1,0 +1,8 @@
+{
+  "id": "code-add-fn",
+  "kind": "code",
+  "fixture": "code_add_fn",
+  "max_steps": 5,
+  "prompt": "The project in the current directory does not compile: a function used by src/lib.rs does not exist yet. Implement it so `cargo test -q` passes. Do not change the tests. End with [DONE].",
+  "check": { "test_cmd": "cargo test -q" }
+}

@@ -1,0 +1,8 @@
+{
+  "id": "code-offbyone",
+  "kind": "code",
+  "fixture": "code_offbyone",
+  "max_steps": 5,
+  "prompt": "The project in the current directory has a failing test. Find the off-by-one bug in src/lib.rs and fix it so `cargo test -q` passes. Do not change the test. End with [DONE].",
+  "check": { "test_cmd": "cargo test -q" }
+}

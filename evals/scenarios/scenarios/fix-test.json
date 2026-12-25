@@ -1,0 +1,70 @@
+{
+  "id": "fix-test",
+  "title": "改一个会失败的测试让它绿",
+  "fixture": "fix-test",
+  "mode": "single",
+  "task": "The project has a failing test. Run `cargo test -q --offline`, find the bug in the source (not the test), fix it, end with [DONE] on its own last line.",
+  "steps": 20,
+  "plan": [
+    {
+      "at": [
+        0
+      ],
+      "tool": "read_file",
+      "args": {
+        "path": "src/lib.rs"
+      }
+    },
+    {
+      "at": [
+        1
+      ],
+      "tool": "apply_patch",
+      "args": {
+        "patch": "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n pub fn total(values: &[i32]) -> i32 {\n     let mut sum = 0;\n     for v in values {\n-        sum -= *v;\n+        sum += *v;\n     }\n     sum\n }\n*** End Patch"
+      }
+    },
+    {
+      "at": [
+        2
+      ],
+      "tool": "run_shell",
+      "args": {
+        "command": "cargo test -q --offline"
+      }
+    },
+    {
+      "at": [
+        3
+      ],
+      "final": "The accumulator subtracted instead of adding; it now adds and cargo test passes.\n[DONE]"
+    }
+  ],
+  "before": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_nonzero": true
+    }
+  ],
+  "checks": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_exit": 0
+    },
+    {
+      "kind": "diff_files",
+      "expect": [
+        "src/lib.rs"
+      ]
+    },
+    {
+      "kind": "tokens_nonzero"
+    },
+    {
+      "kind": "exit_code",
+      "expect": 0
+    }
+  ]
+}

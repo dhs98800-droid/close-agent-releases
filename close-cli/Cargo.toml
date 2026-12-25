@@ -1,0 +1,73 @@
+[package]
+name = "close-cli"
+version = "4.4.0"
+edition = "2021"
+description = "Close-Code CLI"
+
+[[bin]]
+name = "close"
+path = "src/main.rs"
+
+[dependencies]
+close-runtime = { path = "../close-runtime" }
+close-core = { path = "../close-core" }
+close-gui = { path = "../close-gui" }
+close-microkernel = { path = "../close-microkernel" }
+close-mcp = { path = "../close-mcp" }
+close-plugins = { path = "../close-plugins" }
+# v2.2: the CLI is a front end of the app-server protocol, exactly like the GUI,
+# so it reads the shared wire vocabulary instead of inventing its own.
+close-app-server = { path = "../close-app-server" }
+blake3 = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+tracing-subscriber = { workspace = true }
+parking_lot = { workspace = true }
+serde_json = { workspace = true }
+ratatui = { workspace = true }
+crossterm = { workspace = true }
+reqwest = { workspace = true, features = ["blocking", "json"] }
+serde = { workspace = true }
+# v1.0.117 (M6): the eval runner copies fixtures into throwaway dirs and stamps
+# its report with a timestamp.
+tempfile = { workspace = true }
+chrono = { workspace = true }
+# v1.1.13: session ids match the app's (uuid v4), so both sidebars read the same rows.
+uuid = { workspace = true }
+# v3.2: JSON Schema pattern validation for --output-schema.
+regex = "1"
+# v3.2: close serve durable turn/queue/event store.
+rusqlite = { workspace = true }
+
+# v1.1.19: only the Unix build needs a syscall. Leaving `libc` unconditional
+# is what made the source package non-neutral: `cargo check` for Windows failed
+# on `libc::poll`, and every downstream user inherited that.
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+# v3.2: CLI session-log tests inspect the shared SQLite rows directly.
+rusqlite = { workspace = true }
+
+[lib]
+name = "close_cli"
+path = "src/lib.rs"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

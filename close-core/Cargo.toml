@@ -1,0 +1,114 @@
+[package]
+name = "close-core"
+version = "4.4.0"
+edition = "2021"
+description = "Close-Code core services"
+
+[dependencies]
+# v3.0 P5: generate_image decodes the provider's b64_json payload.
+base64 = "0.22"
+# v3.2 PTC run_code: pure-Rust JavaScript engine (already locked by close-gui).
+boa_engine = "0.21"
+close-microkernel = { path = "../close-microkernel" }
+close-abi = { path = "../close-abi" }
+close-lsp = { path = "../close-lsp" }
+# The wire vocabulary the bridge translates into (events/commands only; this
+# crate has no dependency back on close-core).
+close-app-server = { path = "../close-app-server" }
+parking_lot = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+# v1.3.5: update manifests may carry an ed25519 signature. Same scheme (and
+# same keypair policy) as the plugin signer, so users learn one key format.
+ed25519-dalek = "2"
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+flume = { workspace = true }
+toml = { workspace = true }
+tempfile = { workspace = true }
+blake3 = { workspace = true }
+# v3.0 R13-B: provider keys live in the OS keychain, not in config.toml.
+# One crate, three native backends, no shelling out to `security` / `cmdkey`
+# (a platform-only command would break the platform-neutrality gate and the
+# non-macOS build). `sync-secret-service` is the persistent Linux backend; the
+# kernel keyutils ring (`linux-native`) would lose every key on reboot.
+keyring = { version = "3.6", default-features = false, features = [
+    "apple-native",
+    "windows-native",
+    "sync-secret-service",
+    "crypto-rust",
+] }
+libloading = "0.8"
+reqwest = { workspace = true }
+encoding_rs = { workspace = true }
+flate2 = { workspace = true }
+regex = "1"
+# v1.0.117 (M5): pure-syntax check for Rust edits. syn never resolves names, so
+# a patch that merely references a not-yet-added symbol is NOT reported as
+# broken — only real syntax damage is.
+syn = { version = "2", features = ["full", "parsing"] }
+# Real line/column numbers out of syn's spans (otherwise both are 0).
+proc-macro2 = { version = "1", features = ["span-locations"] }
+fancy-regex = "0.14"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+sysinfo = { workspace = true }
+tungstenite = "0.21"
+# v3.2 sandbox default: libc is a normal cross-platform dependency. The kernel
+# sandbox backends (macOS Seatbelt, Linux Landlock, Unix process groups / PTY)
+# need a few libc calls inside cfg(target_os)/cfg(unix) branches, and they are
+# part of the DEFAULT build on every platform - never hidden behind a
+# non-default feature. Platform differences live only in cfg branches and
+# runtime probes; no platform-exclusive crate is linked.
+libc = { workspace = true }
+ignore = "0.4"
+
+# v3.2: the sandbox kernel backends are unconditional (cfg-per-target). The
+# legacy "platform-native" feature stays only as the opt-in gate for the
+# experimental PTY backend in unified_exec so existing --features invocations
+# keep working; nothing about the sandbox reads it.
+[features]
+default = []
+platform-native = []
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+# v3.0.6: the strategy integration test builds the same Agent the loop does,
+# which takes an Arc<RwLock<ToolRegistry>>.
+parking_lot = { workspace = true }
+# v1.0.95: the build manifests (build/targets.toml, build/runtime-manifest.toml)
+# are validated by tests/build_config.rs, which needs a real parser.
+toml = { workspace = true }
+# Test-only: lets a failing agent-loop test dump the loop's decision log,
+# which is otherwise invisible because the harness has no subscriber.
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[lib]
+name = "close_core"
+path = "src/lib.rs"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[[bin]]
+name = "close-subagent-mock"
+path = "src/bin/close-subagent-mock.rs"

@@ -1,0 +1,35 @@
+.present-deliverables {
+  margin: 14px 0 6px;
+  border: 1px solid rgba(128, 128, 140, 0.28);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  padding: 10px 12px;
+}
+.present-deliverables-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8f8;
+  margin-bottom: 6px;
+}
+.present-deliverables-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 6px 4px;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+}
+.present-deliverables-row:hover { background: rgba(128, 128, 140, 0.16); }
+.present-deliverables-path { font-size: 12px; opacity: 0.95; }
+.present-deliverables-desc { font-size: 11px; opacity: 0.65; margin-left: 6px; }
+.present-deliverables-size { font-size: 11px; opacity: 0.55; white-space: nowrap; }

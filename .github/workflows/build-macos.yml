@@ -1,0 +1,154 @@
+# Build the macOS (Apple Silicon) .app + .dmg on GitHub Actions.
+#
+# v1.0.98 (audit P1): this workflow used to run its own private build pipeline and
+# bypass build.sh entirely, so CI could go green while the shipped bundle was
+# missing resources the local build stages. Both build workflows now call the
+# SAME entry point a user calls.
+#
+# v3.0.6 (CI-002): the "Guard fires on an unpinned tree" step ran
+# "build.sh --check" without CLOSE_REQUIRE_PINNED and called exit 2 a pin
+# failure. On a clean checkout exit 2 comes from the MANIFEST gate (the Python
+# payload is FILL-ME), so the step proved nothing about pinning. The two gates
+# are now separate steps with names that say which is which, and the pin rule
+# itself is proven by its own self-test.
+#
+# v3.0.6 (CI-006): the inline python wrote "::warning::" lines into
+# $GITHUB_OUTPUT, where a workflow command is not interpreted - it just became a
+# bogus output key. check-pin.py --gh-output writes only ok= and unpinned=.
+# The artifact is a .dmg, so the build now asks for one.
+#
+# Unsigned (self-use): no Apple Developer account needed.
+name: build-macos
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    name: macos-arm64-dmg
+    runs-on: macos-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust (stable, aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # close-app/resources/python/ is gitignored (the payload is staged at build
+      # time), so a fresh checkout has no such directory and tauri-build refuses
+      # to run at all. The staging step of the build replaces this placeholder
+      # with the real payload described by build/runtime-manifest.toml.
+      - name: Prepare resource dirs (placeholder)
+        shell: bash
+        run: |
+          mkdir -p close-app/resources/python
+          [ -f close-app/resources/python/python.exe ] || touch close-app/resources/python/python.exe
+          BI=close-app/resources/build-info.json
+          if [ ! -s "$BI" ]; then
+            printf '{"version":"0.0.0-ci","git_hash":"ci","git_dirty":"clean","built_at":"1970-01-01T00:00:00Z","built_by":"ci-placeholder","target":"ci"}\n' > "$BI"
+          fi
+
+      # The Tauri CLI is a prerequisite of the unified entry point: build.sh
+      # --check dies at [1/6] Toolchain without it, so the manifest gate below
+      # would report the wrong failure, and the bundle step needs it anyway.
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      # Crash-surface lint: advisory on purpose, and named that way (CI-005).
+      - name: "Clippy (advisory: warnings, never blocks)"
+        run: cargo clippy --workspace --all-targets -- -W clippy::unwrap_used -W clippy::expect_used
+
+      # The manifest/lock wiring is data, and data drifts. These tests fail if a
+      # manifest entry points at an undeclared target, if a target has no lock, if
+      # the two entry points stop agreeing, or if the lock and the manifest
+      # disagree about a digest.
+      - name: Build-config integrity tests
+        run: cargo test -p close-core --test build_config
+
+      # The MANIFEST gate: a tree whose required payload is not configured must
+      # exit 2 and name the entry. On a clean checkout this is exactly what
+      # happens (the Python payload is FILL-ME) - recorded in
+      # docs/evidence/v306-fix-build/BLD-002-clean-checkout-check.log.
+      - name: Manifest gate fires when a required payload is absent
+        run: |
+          set +e
+          bash build.sh --check --target macos-aarch64
+          code=$?
+          set -e
+          if [ "$code" -ne 2 ]; then
+            echo "::error::build.sh --check exited $code on a tree with an unconfigured payload, expected 2"
+            exit 1
+          fi
+
+      - name: Pin gate behaves in both directions (self-test)
+        run: python3 scripts/check-pin.py --self-test
+
+      - name: Runtime resources are pinned?
+        id: pinned
+        run: python3 scripts/check-pin.py macos-aarch64 --gh-output
+
+      # v3.0.6 (CI-002): a tag push that cannot produce a .dmg is a failed
+      # release, not a green one.
+      - name: A release build must have pinned resources
+        if: steps.pinned.outputs.ok != '1'
+        run: |
+          echo "::error::macos-aarch64 has unpinned required resources (${{ steps.pinned.outputs.unpinned }}). Pin them with scripts/generate-runtime-lock.py --pin name=path, commit build/runtime-lock/macos-aarch64.json, then re-run."
+          exit 1
+
+      # The public tree is the neutral source package: scripts/package-source.sh
+      # empties every resolved url/sha256 in build/runtime-lock/*.json and
+      # scripts/verify-source-package.py refuses a package that keeps one. The
+      # digest that pins this payload lives in build/runtime-manifest.toml (it
+      # ships there); the fetch address is supplied here, on the release runner,
+      # exactly as a release machine fills the lock.
+      - name: Point the macos-aarch64 lock at the pinned upstream archive
+        if: steps.pinned.outputs.ok == '1'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          p = pathlib.Path("build/runtime-lock/macos-aarch64.json")
+          doc = json.loads(p.read_text())
+          url = ("https://github.com/astral-sh/python-build-standalone/releases/download/"
+                 "20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only.tar.gz")
+          for r in doc["resources"]:
+              if r["name"] == "python":
+                  r["url"] = url
+          p.write_text(json.dumps(doc, indent=2) + "\n")
+          print("lock url set for python")
+          PY
+
+      - name: Fetch pinned runtime resources
+        if: steps.pinned.outputs.ok == '1'
+        run: bash scripts/fetch-runtime-resources.sh --target macos-aarch64 --strict
+
+      # THE unified entry point, same arguments as a local build... plus the dmg
+      # the artifact step uploads.
+      - name: Build (unified entry point, strict, with dmg)
+        if: steps.pinned.outputs.ok == '1'
+        env:
+          CLOSE_REQUIRE_PINNED: "1"
+        run: bash build.sh --target macos-aarch64 --with-dmg
+
+      - name: Upload artifacts
+        if: steps.pinned.outputs.ok == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: |
+            target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            target/aarch64-apple-darwin/release/bundle/dmg/Close-Agent-*-macos-*.zip
+            target/aarch64-apple-darwin/release/bundle/macos/*.app
+          if-no-files-found: error

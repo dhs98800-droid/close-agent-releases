@@ -1,0 +1,145 @@
+{
+  "id": "concurrency",
+  "title": "两个会话同时改同一文件（丢失更新 / 冲突检测）",
+  "fixture": "concurrency",
+  "mode": "parallel",
+  "runs": [
+    {
+      "name": "a",
+      "model": "stub-conc-a",
+      "steps": 20,
+      "task": "Append `pub fn a_extra() -> i32 { 10 }` to src/lib.rs, run `cargo test -q --offline`, end with [DONE] alone on the last line.",
+      "plan": [
+        {
+          "at": [
+            0
+          ],
+          "tool": "read_file",
+          "args": {
+            "path": "src/lib.rs"
+          }
+        },
+        {
+          "at": [
+            1
+          ],
+          "tool": "apply_patch",
+          "args": {
+            "patch": "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n pub fn anchor() -> i32 {\n     1\n }\n+\n+pub fn a_extra() -> i32 {\n+    10\n+}\n*** End Patch"
+          }
+        },
+        {
+          "at": [
+            2
+          ],
+          "tool": "run_shell",
+          "args": {
+            "command": "cargo test -q --offline"
+          }
+        },
+        {
+          "at": [
+            3
+          ],
+          "final": "a_extra added.\n[DONE]"
+        }
+      ]
+    },
+    {
+      "name": "b",
+      "model": "stub-conc-b",
+      "steps": 24,
+      "task": "Append `pub fn b_extra() -> i32 { 20 }` to src/lib.rs, run `cargo test -q --offline`, end with [DONE] alone on the last line.",
+      "plan": [
+        {
+          "at": [
+            0
+          ],
+          "tool": "read_file",
+          "args": {
+            "path": "src/lib.rs"
+          }
+        },
+        {
+          "at": [
+            1
+          ],
+          "delay_ms": 2500,
+          "tool": "write_file",
+          "args": {
+            "path": "src/lib.rs",
+            "content": "pub fn anchor() -> i32 {\n    1\n}\n\npub fn b_extra() -> i32 {\n    20\n}\n"
+          }
+        },
+        {
+          "_why": "The lost-update guard refuses the write above with StaleContentError, so THIS is the step a model takes next: read what is actually there now. The plan used to go straight to `cargo test`, which can never pass: it asserted both additions landed without ever scripting the recovery that makes them land.",
+          "at": [
+            2
+          ],
+          "when_last_tool": "StaleContentError",
+          "tool": "read_file",
+          "args": {
+            "path": "src/lib.rs"
+          }
+        },
+        {
+          "at": [
+            2
+          ],
+          "tool": "run_shell",
+          "args": {
+            "command": "cargo test -q --offline"
+          }
+        },
+        {
+          "_why": "Re-write the WHOLE file from the fresh read, so a_extra (another session) survives: that merge is the point of the scenario.",
+          "at": [
+            3
+          ],
+          "tool": "write_file",
+          "args": {
+            "path": "src/lib.rs",
+            "content": "pub fn anchor() -> i32 {\n    1\n}\n\npub fn a_extra() -> i32 {\n    10\n}\n\npub fn b_extra() -> i32 {\n    20\n}\n"
+          }
+        },
+        {
+          "at": [
+            4
+          ],
+          "tool": "run_shell",
+          "args": {
+            "command": "cargo test -q --offline"
+          }
+        },
+        {
+          "at": [
+            5
+          ],
+          "final": "b_extra merged on top of a_extra.\n[DONE]"
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "kind": "file_contains",
+      "path": "src/lib.rs",
+      "text": "pub fn a_extra"
+    },
+    {
+      "kind": "file_contains",
+      "path": "src/lib.rs",
+      "text": "pub fn b_extra"
+    },
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_exit": 0
+    },
+    {
+      "kind": "run_contains",
+      "run": "b",
+      "text": "StaleContentError"
+    }
+  ]
+}

@@ -1,0 +1,409 @@
+# =============================================================================
+# Close Agent 1.1.3 — runtime resource manifest
+# =============================================================================
+#
+# This file is the SINGLE list of the non-Rust binaries a release needs:
+# the Python runtime, the CLI/MCP executables and (on Windows) the WebView2
+# bootstrapper.
+#
+# -----------------------------------------------------------------------------
+# WHERE YOU FILL IN DEPENDENCIES  <-- read this if nothing else
+# -----------------------------------------------------------------------------
+# Every field marked  FILL-ME  must be provided before you can build that
+# target. `build.sh` / `build.ps1` refuse to continue with an empty `source`
+# and print exactly which entry is missing.
+#
+# Fields per [[runtime]] entry:
+#
+#   name      Logical resource name (python / close-cli / webview2 / tokenizer-*).
+#   target    Must match an `id` in build/targets.toml ("*" = every target).
+#   version   Upstream version string. Shown in the build summary, and it MUST
+#             equal the same field in build/runtime-lock/<target>.json —
+#             `cargo test -p close-core --test build_config` enforces that
+#             (v1.1.3: the lock silently said close-cli 1.0.107 while this file
+#             said 1.1.3, and nothing caught it).
+#   source    WHERE TO GET IT. One of:
+#              dir:<path>      a local directory, relative to the repo root or
+#                              absolute. The build copies it as-is.
+#              url:<https://…> a direct download. `scripts/fetch-runtime-resources.sh`
+#                              (and .ps1) will fetch it into the cache.
+#              bundled         produced by the build itself (close-cli, close-mcp).
+#   sha256    Hex digest of the archive named in the "Fetched from" comment
+#             directly above it. EMPTY ("") means "not pinned":
+#             the build still works, but it prints a warning that the resource
+#             was not integrity-checked. Pin it before publishing.
+#             A digest belongs to ONE archive. Never copy it to another target:
+#             scripts/check-pin.py fails when two targets share a digest while
+#             naming different upstream URLs, because a copied digest verifies
+#             nothing at all.
+#   required  true  -> the build FAILS when it is missing.
+#             false -> the build continues and the feature degrades; the build
+#                      summary lists it under "missing optional resources".
+#   license   Upstream license identifier. Kept for redistribution review.
+#   dest      Destination directory under close-app/resources/ after staging.
+#
+# Staging is per-target and throwaway: the build copies resources into
+# close-app/resources/<dest> inside a staging area so a Windows build can never
+# leave Windows binaries inside the macOS resource path.
+#
+# -----------------------------------------------------------------------------
+# QUICK START
+# -----------------------------------------------------------------------------
+# Minimum to produce a working macOS build:
+#   * python  : a relocatable CPython (python-build-standalone recommended)
+#   * close-cli / close-mcp : nothing — the build compiles them.
+#
+# Minimum to produce a working Windows build:
+#   * python  : a relocatable CPython for windows-x86_64
+#   * webview2: OPTIONAL — only for the offline installer (see that entry)
+#
+# Minimum to produce a working Linux build:
+#   * python  : a relocatable CPython for linux-<arch>
+#
+# harmonyos-arm64 (kind = "sidecar"): nothing is required; see build/harmonyos.md.
+
+# ------------------------------------------------------------------ macOS arm64
+[[runtime]]
+name = "python"
+target = "macos-aarch64"
+version = "3.12"
+# Fetched from: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-aarch64-apple-darwin-install_only.tar.gz
+source = "FILL-ME"
+sha256 = "0e261d16dc690890b864c7e4895dd353b2b90d53177822ad3c16c5949e1417c2"
+required = true
+license = "PSF-2.0"
+dest = "python"
+notes = """
+Relocatable CPython for macOS arm64. Must contain bin/python3.
+python-build-standalone (astral-sh) is the recommended source: pick the
+`cpython-<version>+<date>-aarch64-apple-darwin-install_only.tar.gz` asset.
+Set `source = "dir:/absolute/path/to/python"` or `"url:https://…tar.gz"`.
+"""
+
+[[runtime]]
+name = "close-cli"
+target = "macos-aarch64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (crate close-cli, binary name `close`)."
+
+[[runtime]]
+name = "close-mcp"
+target = "macos-aarch64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (crate close-mcp, binary name `close-mcp`)."
+
+# ------------------------------------------------------------------- macOS x64
+# v1.0.104: Intel Mac payload for the universal DMG. Same layout as arm64.
+# Python must be the x86_64 build.
+[[runtime]]
+name = "python"
+target = "macos-x86_64"
+version = "3.12"
+# Fetched from: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-x86_64-apple-darwin-install_only.tar.gz
+source = "FILL-ME"
+sha256 = ""
+required = true
+license = "PSF-2.0"
+dest = "python"
+notes = """
+Relocatable CPython for macOS x86_64. Must contain bin/python3.
+python-build-standalone (astral-sh): pick the
+`cpython-<version>+<date>-x86_64-apple-darwin-install_only.tar.gz` asset.
+"""
+
+[[runtime]]
+name = "close-cli"
+target = "macos-x86_64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (crate close-cli, binary name `close`)."
+
+[[runtime]]
+name = "close-mcp"
+target = "macos-x86_64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (crate close-mcp, binary name `close-mcp`)."
+
+# ------------------------------------------------------------------- Windows x64
+[[runtime]]
+name = "python"
+target = "windows-x86_64"
+version = "3.12"
+# Fetched from: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-x86_64-pc-windows-msvc-install_only.tar.gz
+source = "FILL-ME"
+sha256 = "67d952ecde2c1e0b8d1ccc2912944e44399a7b6d67e5d23184d63c8ae6e8f4fa"
+required = true
+license = "PSF-2.0"
+dest = "python"
+notes = """
+Relocatable CPython for windows-x86_64. Must contain python.exe at its top
+level. python-build-standalone `cpython-<version>+<date>-x86_64-pc-windows-msvc-
+shared-install_only.tar.gz` is the recommended asset.
+"""
+
+# v1.1.3 (task D): KEPT as an explicit fill-in point, but it is NOT a build
+# requirement and it is NOT what makes WebView2 work at install time.
+# `tauri.windows.conf.json` sets webviewInstallMode = downloadBootstrapper, so a
+# normal NSIS installer downloads the runtime on the target machine. Stage this
+# payload ONLY when you ship an offline installer (no network on the target):
+# it is then embedded as resources/webview2/ and installed by your own script.
+[[runtime]]
+name = "webview2"
+target = "windows-x86_64"
+version = "evergreen"
+source = "FILL-ME"
+sha256 = ""
+required = false
+license = "Microsoft proprietary (redistributable bootstrapper)"
+dest = "webview2"
+notes = """
+OPTIONAL — offline installers only. Microsoft Edge WebView2 Evergreen Standalone
+Installer (x64), file name `MicrosoftEdgeWebView2RuntimeInstallerX64.exe`, from
+https://developer.microsoft.com/microsoft-edge/webview2/
+Without it the online installer fetches WebView2 itself
+(webviewInstallMode = downloadBootstrapper), which is the default.
+"""
+
+[[runtime]]
+name = "close-cli"
+target = "windows-x86_64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (binary `close.exe`)."
+
+[[runtime]]
+name = "close-mcp"
+target = "windows-x86_64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (binary `close-mcp.exe`)."
+
+# ------------------------------------------------------------------- Linux x64
+[[runtime]]
+name = "python"
+target = "linux-x86_64"
+version = "3.12"
+# Fetched from: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz
+source = "FILL-ME"
+sha256 = ""
+required = true
+license = "PSF-2.0"
+dest = "python"
+notes = """
+Relocatable CPython for linux-x86_64, `bin/python3` at its top level.
+python-build-standalone `cpython-<version>+<date>-x86_64-unknown-linux-gnu-
+install_only.tar.gz` is the recommended asset. Build it against glibc, not
+musl: the deb/AppImage assumptions in tauri.linux.conf.json are glibc ones.
+"""
+
+[[runtime]]
+name = "close-cli"
+target = "linux-x86_64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (binaries `close` / `close-mcp`)."
+
+[[runtime]]
+name = "close-mcp"
+target = "linux-x86_64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (binaries `close` / `close-mcp`)."
+
+# ----------------------------------------------------------------- Linux arm64
+[[runtime]]
+name = "python"
+target = "linux-aarch64"
+version = "3.12"
+# Fetched from: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-aarch64-unknown-linux-gnu-install_only.tar.gz
+source = "FILL-ME"
+sha256 = ""
+required = true
+license = "PSF-2.0"
+dest = "python"
+notes = """
+Relocatable CPython for linux-aarch64, `bin/python3` at its top level.
+python-build-standalone `cpython-<version>+<date>-aarch64-unknown-linux-gnu-
+install_only.tar.gz`. An x86_64 payload here builds fine and fails only at
+runtime with "Exec format error", so check `file python/bin/python3` says
+aarch64 before you ship.
+"""
+
+[[runtime]]
+name = "close-cli"
+target = "linux-aarch64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (binaries `close` / `close-mcp`)."
+
+[[runtime]]
+name = "close-mcp"
+target = "linux-aarch64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (binaries `close` / `close-mcp`)."
+
+# ----------------------------------------------------------------- Windows arm64
+[[runtime]]
+name = "python"
+target = "windows-aarch64"
+version = "3.12"
+# Fetched from: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-aarch64-pc-windows-msvc-shared-install_only.tar.gz
+source = "FILL-ME"
+sha256 = ""
+required = true
+license = "PSF-2.0"
+dest = "python"
+notes = """
+Relocatable CPython for windows-aarch64 (`python.exe` at the top level).
+python-build-standalone `aarch64-pc-windows-msvc` assets exist for recent
+versions; an x86_64 payload runs under emulation, so confirm the
+architecture before shipping a native build.
+"""
+
+# Same rule as windows-x86_64: offline installers only, never a build gate.
+[[runtime]]
+name = "webview2"
+target = "windows-aarch64"
+version = "evergreen"
+source = "FILL-ME"
+sha256 = ""
+required = false
+license = "Microsoft proprietary (redistributable bootstrapper)"
+dest = "webview2"
+notes = """
+OPTIONAL — offline installers only. On ARM64 the asset is
+`MicrosoftEdgeWebView2RuntimeInstallerARM64.exe` (not the X64 one). The online
+installer downloads the correct architecture itself.
+"""
+
+[[runtime]]
+name = "close-cli"
+target = "windows-aarch64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (binary `close.exe`)."
+
+[[runtime]]
+name = "close-mcp"
+target = "windows-aarch64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = "Compiled by this build (binary `close-mcp.exe`)."
+
+# ------------------------------------------------------- HarmonyOS NEXT (arm64)
+# kind = "sidecar" in build/targets.toml: no Tauri bundle, no .hap from this repo.
+# Every entry below is optional on purpose — the neutral source must build the
+# Rust crates for this triple without any vendor payload. See build/harmonyos.md.
+[[runtime]]
+name = "python"
+target = "harmonyos-arm64"
+version = "3.12"
+# Fetched from: (none) no python-build-standalone asset exists for aarch64-unknown-linux-ohos - see notes
+source = "FILL-ME"
+sha256 = ""
+required = false
+license = "PSF-2.0"
+dest = "python"
+notes = """
+OPTIONAL and not available upstream: no python-build-standalone artifact exists
+for aarch64-unknown-linux-ohos. Producing one means cross-compiling CPython with
+the OpenHarmony NDK and the app's own sysroot — an explicit P2 task, never a gate.
+The Rust core (tools, HTTP server, Web UI) works without it; only Python-backed
+extensions degrade, and the settings panel must say so.
+"""
+
+[[runtime]]
+name = "close-cli"
+target = "harmonyos-arm64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = true
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = """
+Compiled by this build — but NOT as a separate executable: HarmonyOS NEXT cannot
+execve a bundled ELF from inside a .hap, so the P1 form is the same crate built
+as a cdylib loaded in-process by the ArkTS shell (napi-rs). See
+build/harmonyos.md §2.
+"""
+
+[[runtime]]
+name = "close-mcp"
+target = "harmonyos-arm64"
+version = "4.4.0"
+source = "bundled"
+sha256 = ""
+required = false
+license = "MIT OR Apache-2.0"
+dest = "cli"
+notes = """
+OPTIONAL: an MCP stdio endpoint is only useful when something else can spawn a
+process, which a .hap cannot. Kept so a hdc/debug build can expose it.
+"""
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Token counting (v1.0.101)
+# ─────────────────────────────────────────────────────────────────────────────
+# Close now counts tokens with its OWN hand-written, calibrated estimator
+# (close-core/src/tokenizer.rs::estimate, ~6.5% mean error against real BPE
+# counts on a mixed EN/ZH/code/JSON corpus). No vendor vocabulary is fetched,
+# bundled or required — the release is fully self-contained and neutral.
+#
+# OPTIONAL exact mode: a user who wants byte-exact counts for one vendor can
+# drop that vendor's HuggingFace-format `tokenizer.json` into
+# `<data root>/tokenizers/<family>/tokenizer.json` (or set CLOSE_TOKENIZER_DIR).
+# The loader picks it up automatically and the settings panel says "exact BPE".
+# This is a user choice, never a build dependency.

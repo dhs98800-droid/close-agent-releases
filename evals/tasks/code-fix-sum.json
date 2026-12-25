@@ -1,0 +1,8 @@
+{
+  "id": "code-fix-sum",
+  "kind": "code",
+  "fixture": "code_fix_sum",
+  "max_steps": 5,
+  "prompt": "The project in the current directory has a failing test. Run `cargo test -q`, find the bug in src/lib.rs, fix it, and make the suite pass. Do not change the test. End with [DONE].",
+  "check": { "test_cmd": "cargo test -q" }
+}

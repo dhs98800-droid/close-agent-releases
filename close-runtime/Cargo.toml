@@ -1,0 +1,40 @@
+[package]
+name = "close-runtime"
+version = "4.4.0"
+edition = "2021"
+description = "Close-Code runtime (kernel + services + plugins)"
+
+[dependencies]
+close-microkernel = { path = "../close-microkernel" }
+close-abi = { path = "../close-abi" }
+close-core = { path = "../close-core" }
+close-plugins = { path = "../close-plugins" }
+tokio = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+
+[lib]
+name = "close_runtime"
+path = "src/lib.rs"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+serde_json = { workspace = true }
+parking_lot = { workspace = true }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

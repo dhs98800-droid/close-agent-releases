@@ -1,0 +1,26 @@
+[package]
+name = "close-abi"
+version = "4.4.0"
+edition = "2021"
+description = "Close plugin WASM ABI v1: a hand-written import/export table (no schema language)"
+
+[lib]
+name = "close_abi"
+path = "src/lib.rs"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,11 @@
+{
+  "id": "ui-open-panel",
+  "kind": "ui",
+  "steps": "evals/ui/open-panel.json",
+  "check": {
+    "step": "open-panel",
+    "field": "panelW",
+    "at_least": 100.0,
+    "min_panel_ink": 0.5
+  }
+}

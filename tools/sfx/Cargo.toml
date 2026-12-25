@@ -1,0 +1,18 @@
+[package]
+name = "close-sfx"
+version = "4.4.0"
+edition = "2021"
+
+[[bin]]
+name = "close-sfx"
+path = "src/main.rs"
+
+[dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

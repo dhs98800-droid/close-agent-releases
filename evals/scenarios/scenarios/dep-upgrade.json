@@ -1,0 +1,87 @@
+{
+  "id": "dep-upgrade",
+  "title": "升级依赖（path 依赖 0.2 的破坏性改名）并修编译错误",
+  "fixture": "dep-upgrade",
+  "mode": "single",
+  "task": "The workspace pins `mathx` to 0.1 but the local mathx is 0.2, which renamed `add` to `sum`. Upgrade the requirement, fix the call site, make `cargo test -q --offline` pass, end with [DONE] alone on the last line.",
+  "steps": 24,
+  "plan": [
+    {
+      "at": [
+        0
+      ],
+      "tool": "run_shell",
+      "args": {
+        "command": "cargo test -q --offline"
+      }
+    },
+    {
+      "at": [
+        1
+      ],
+      "tool": "read_file",
+      "args": {
+        "path": "app/Cargo.toml"
+      }
+    },
+    {
+      "at": [
+        2
+      ],
+      "tool": "read_file",
+      "args": {
+        "path": "app/src/lib.rs"
+      }
+    },
+    {
+      "at": [
+        3
+      ],
+      "tool": "apply_patch",
+      "args": {
+        "patch": "*** Begin Patch\n*** Update File: app/Cargo.toml\n@@\n-mathx = { path = \"../mathx\", version = \"0.1\" }\n+mathx = { path = \"../mathx\", version = \"0.2\" }\n*** Update File: app/src/lib.rs\n@@\n pub fn total(values: &[i32]) -> i32 {\n-    mathx::add(values)\n+    mathx::sum(values)\n }\n*** End Patch"
+      }
+    },
+    {
+      "at": [
+        4
+      ],
+      "tool": "run_shell",
+      "args": {
+        "command": "cargo test -q --offline"
+      }
+    },
+    {
+      "at": [
+        5
+      ],
+      "final": "Bumped the requirement to 0.2 and moved the call to mathx::sum; the workspace tests pass.\n[DONE]"
+    }
+  ],
+  "before": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_nonzero": true
+    }
+  ],
+  "checks": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_exit": 0
+    },
+    {
+      "kind": "diff_files",
+      "expect": [
+        "app/Cargo.toml",
+        "app/src/lib.rs"
+      ]
+    },
+    {
+      "kind": "grep_absent",
+      "pattern": "mathx::add",
+      "pathspec": "app"
+    }
+  ]
+}

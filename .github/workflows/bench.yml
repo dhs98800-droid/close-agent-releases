@@ -1,0 +1,82 @@
+name: bench
+
+# Capability + performance benchmarks with reviewed wall-clock budgets.
+# Report artifacts are kept for 14 days; the microkernel criterion benches are
+# compiled here as a second guard that the bench targets still build.
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "benchmarks/**"
+      - "close-cli/**"
+      - "close-gui/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/bench.yml"
+  pull_request:
+    paths:
+      - "benchmarks/**"
+      - "close-cli/**"
+      - "close-gui/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/bench.yml"
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+jobs:
+  benchmarks:
+    name: capability + performance budgets
+    runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Linux host packages (BUILD.md §4b)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config
+
+      - name: Build benchmarked binaries
+        run: cargo build -p close-cli -p close-gui
+
+      - name: Benchmark structure self-test
+        run: python3 benchmarks/run.py --self-test
+
+      - name: Run benchmark suite
+        run: python3 benchmarks/run.py --profile ci --binary target/debug/close --json "$RUNNER_TEMP/bench-report.json" --html "$RUNNER_TEMP/bench-report.html"
+
+      - name: Upload benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-report
+          path: |
+            ${{ runner.temp }}/bench-report.json
+            ${{ runner.temp }}/bench-report.html
+          if-no-files-found: warn
+
+  microkernel-benches-compile:
+    name: microkernel criterion benches compile
+    runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Compile criterion benches
+        run: cargo bench -p close-microkernel --no-run

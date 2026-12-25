@@ -1,0 +1,15 @@
+# Documents covered by the bilingual pairing gate (scripts/i18n-docs-check.py).
+# One glob per line; comments start with #.
+# Keep this list small and intentional: each in-scope *.md needs a .zh.md
+# sibling and a .i18n.yaml consistency record.
+CONTRIBUTING.md
+docs/architecture-overview.md
+docs/security.md
+docs/testing.md
+docs/development.md
+docs/glossary.md
+docs/i18n/*.md
+docs/subsystems/*.md
+docs/cli/*.md
+benchmarks/README.md
+benchmarks/*/README.md

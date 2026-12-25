@@ -1,0 +1,5 @@
+# Normalise line endings for every text file. Several tests read a source file
+# as text and assert on its content (e.g. a "\n}\n" function-block scan); on a
+# Windows checkout git's default core.autocrlf turns those into CRLF and the
+# scan swallows the rest of the file. The repository stores LF.
+* text=auto eol=lf

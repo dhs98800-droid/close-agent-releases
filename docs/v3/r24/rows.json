@@ -1,0 +1,91 @@
+{
+  "round": "R24",
+  "what": "the LIVE tool row, measured in a real browser against the real app",
+  "measured_at": "2026-12-13T00:44Z",
+  "how": "reference product's built-in browser (Electron FilePanel) driving target/debug/close-gui with the OpenAI-compatible stub from scripts/smoke.py, running the same DOM measurement program as scripts/qa/r24_probe.py",
+  "why_not_cdp": "the machine's own Google Chrome could not complete ANY http request while this round ran (about:blank and data: URLs load; http://127.0.0.1 and https://example.com both hang; curl through the same proxy is fine), so the CDP probe could not take its picture. The measurements below are the same DOM measurements, taken in the built-in browser.",
+  "live": {
+    "viewport": {
+      "w": 1280,
+      "h": 720
+    },
+    "cards": 30,
+    "row_height_px": 22,
+    "line_height_px": 20,
+    "pitch_px": 22,
+    "twenty_cards_height_px": 440,
+    "transcript_pane_px": 564,
+    "rows_per_screen": 25,
+    "rows_fully_visible": 25,
+    "status_lines": 0,
+    "effect_rows": 0,
+    "return_lines": 0,
+    "toggles": 30,
+    "cards_with_exactly_one_toggle": 30,
+    "cards_without_toggle": 0,
+    "cards_with_two_or_more_toggles": 0,
+    "rows_with_empty_object": [],
+    "rows_running": 1,
+    "rows_failed": 1,
+    "group_head": "查看 2 个文件，执行 1 条命令，编辑 26 个文件，搜索 1 次",
+    "rows": [
+      "已读取文件 qa-read.txt 全文件 7 行",
+      "已读取文件 qa-missing-file.txt 全文件 1 行 · 失败：Error: read_file: path not found: /tmp/close-r24-mcp/worksp…",
+      "已执行 echo r24-live-row",
+      "已编辑 qa-r24-patched.txt +17 -0",
+      "已编辑 qa-r24-bulk-00.txt +1 ?",
+      "已编辑 qa-r24-bulk-01.txt +1 ?",
+      "已编辑 qa-r24-bulk-02.txt +1 ?",
+      "已编辑 qa-r24-bulk-03.txt +1 ?",
+      "已编辑 qa-r24-bulk-04.txt +1 ?",
+      "已编辑 qa-r24-bulk-05.txt +1 ?",
+      "已编辑 qa-r24-bulk-10.txt +1 ?",
+      "已编辑 qa-r24-bulk-11.txt +1 ?",
+      "已编辑 qa-r24-bulk-12.txt +1 ?",
+      "已编辑 qa-r24-bulk-13.txt +1 ?",
+      "已编辑 qa-r24-bulk-14.txt +1 ?",
+      "已编辑 qa-r24-bulk-15.txt +1 ?",
+      "已编辑 qa-r24-bulk-16.txt +1 ?",
+      "已编辑 qa-r24-bulk-17.txt +1 ?",
+      "已编辑 qa-r24-bulk-18.txt +1 ?",
+      "已编辑 qa-r24-bulk-19.txt +1 ?",
+      "已打开网页 127.0.0.1:62396 运行中"
+    ]
+  },
+  "reference_1400x900": {
+    "note": "the same build in a 1400x900 window: the transcript pane is 744px (docs/v3/r23/rows.json measured it there), so 744/22 = 33 rows on one screen",
+    "transcript_pane_px": 744,
+    "rows_per_screen": 33,
+    "row_height_px": 22
+  },
+  "artifacts": {
+    "live-turn.png": "the live turn on screen: one line per call, chevron at the end of the text"
+  },
+  "detail_meta": {
+    "note": "the facts that left the row are the expanded pane's FIRST line",
+    "cards_with_meta": 27,
+    "cards_total": 30,
+    "samples": [
+      {
+        "tool": "run_shell",
+        "line": "已执行 echo r24-live-row",
+        "first_child": "tool-meta",
+        "meta": "退出码 0 · 56ms"
+      },
+      {
+        "tool": "apply_patch",
+        "line": "已编辑 qa-r24-patched.txt +17 -0",
+        "first_child": "tool-meta",
+        "meta": "10ms"
+      },
+      {
+        "tool": "write_file",
+        "line": "已编辑 qa-r24-bulk-00.txt +1 ?",
+        "first_child": "tool-meta",
+        "meta": "7ms"
+      }
+    ],
+    "cards_without_meta": "the 3 read_file calls: their measured duration was 0ms and they ran no process, and a duration that was never measured is not printed as 0ms - so the pane opens straight onto 输入. The persisted row says the same: \"… | 0ms\".",
+    "how_checked": "expanded the group header, then clicked the card's .tool-toggle and read .tool-detail.firstElementChild"
+  }
+}

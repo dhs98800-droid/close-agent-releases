@@ -1,0 +1,25 @@
+[package]
+name = "hello-plugin"
+version = "4.4.0"
+edition = "2021"
+description = "Minimal wasmtime plugin example for Close Agent (L2)"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+wasmtime = "24.0"
+
+
+
+
+
+
+
+
+
+
+
+

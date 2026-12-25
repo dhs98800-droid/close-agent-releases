@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "reference_memory": {
+      "command": "mcp-server-memory",
+      "args": [],
+      "env": {
+        "MEMORY_FILE_PATH": "~/.close-mcp-reference-memory.jsonl"
+      },
+      "enabled": true
+    }
+  }
+}

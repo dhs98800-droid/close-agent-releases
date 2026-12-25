@@ -1,0 +1,68 @@
+{
+  "_note": "budgets are per-case median wall-clock ceilings in milliseconds for the ci profile; CLOSE_BENCH_BUDGET_SCALE adjusts them for slower machines. Floors (min_iters) ensure a lucky single sample cannot pass.",
+  "first-request": {
+    "budget_ms": 2500,
+    "min_iters": 5,
+    "path": "CLI cold start (close --version)"
+  },
+  "session-open": {
+    "budget_ms": 2000,
+    "min_iters": 5,
+    "path": "open a stored conversation (close session show --json)"
+  },
+  "session-corpus": {
+    "budget_ms": 2500,
+    "min_iters": 5,
+    "path": "list a 40-session corpus (close session list --json)"
+  },
+  "conversation-fold": {
+    "budget_ms": 2500,
+    "min_iters": 3,
+    "path": "export a 60-message conversation to Markdown"
+  },
+  "long-session-browser": {
+    "budget_ms": 4000,
+    "min_iters": 3,
+    "path": "export a 400-message conversation to JSON"
+  },
+  "tool-history-browser": {
+    "budget_ms": 2500,
+    "min_iters": 3,
+    "path": "full-text search over synthetic tool history"
+  },
+  "user-text": {
+    "budget_ms": 6000,
+    "min_iters": 3,
+    "path": "repository map over close-core sources (close map --json)"
+  },
+  "terminal-io": {
+    "budget_ms": 2000,
+    "min_iters": 5,
+    "path": "render the shared tool table (close tools --no-color)"
+  },
+  "agent-continuation": {
+    "budget_ms": 2500,
+    "min_iters": 4,
+    "path": "kernel self-test boot + event-bus round trip"
+  },
+  "active-stream-reconnect": {
+    "budget_ms": 2000,
+    "min_iters": 5,
+    "path": "HTTP requests against close-gui after abrupt connection close"
+  },
+  "web-startup": {
+    "budget_ms": 8000,
+    "min_iters": 2,
+    "path": "cold close-gui start until / serves the embedded UI"
+  },
+  "historical-image": {
+    "budget_ms": 3000,
+    "min_iters": 3,
+    "path": "POST /api/upload of a PNG through the real attachment pipeline"
+  },
+  "rightbar-drag-browser": {
+    "budget_ms": 1500,
+    "min_iters": 5,
+    "path": "serve the workspace panel assets (workspace.js / workspace.css / ws-tabs.js)"
+  }
+}

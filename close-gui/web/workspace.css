@@ -1,0 +1,924 @@
+
+/* ==========================================================================
+   v3.0 R7-B/C — the workbench behaves like a browser
+   ==========================================================================
+
+   The strip is drawn by ws-tabs.js: one button per tab, a close ×, a + at the
+   end, and no tabs at all when the user has closed them. The empty state is
+   the panel body with the six entry cards. */
+/* The + menu hangs BELOW the header, over the panel body. Without a stacking
+   context on the header the body's views (z-index 2) paint over it and the menu
+   becomes unclickable — measured on the real app, not guessed. */
+.ws-head { position: relative; z-index: 20; }
+/* v3.0 R10-A3: the strip is the ONLY thing that scrolls; the + is its
+   sibling, so it can never be scrolled out of reach. `min-width: 0` on both
+   the flex item and its container is what lets them shrink at all — the flex
+   default is `min-width: auto`, which is why the strip used to push its
+   content past the panel edge ("穿膜"). */
+#ws-tabs { flex: 1 1 auto; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 2px; position: relative; }
+/* v3.0 R17-E: `0 1 auto`, not `1 1 auto`. Growing made the strip fill the
+   whole bar, which pushed the + (its sibling) to the far right: with three tabs
+   the button sat a few hundred pixels away from the tab it belongs to. Shrinking
+   is still allowed, so an overflowing strip scrolls exactly as before. */
+.ws-tabstrip { flex: 0 1 auto; display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.ws-tabstrip::-webkit-scrollbar { display: none; }
+.ws-tab { flex: 0 1 auto; min-width: 44px; overflow: hidden; max-width: 132px; }
+.ws-tab .ws-tab-title {
+  min-width: 0; max-width: 84px; flex: 0 1 auto;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ws-tab .ic { flex: none; }
+.ws-tab .ws-tab-x {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; margin-left: 2px; flex: none;
+  border-radius: var(--r4); color: var(--ghost); font-size: 13px; line-height: 1;
+  opacity: 0; cursor: pointer;
+}
+.ws-tab:hover .ws-tab-x, .ws-tab[aria-selected="true"] .ws-tab-x { opacity: 1; }
+.ws-tab .ws-tab-x:hover { color: var(--ink); background: var(--tint); }
+.ws-tab-add {
+  flex: none; width: 22px; height: 22px; padding: 0;
+  border: 0; background: transparent; color: var(--muted);
+  font-size: 16px; line-height: 1; cursor: pointer; border-radius: var(--r6);
+}
+.ws-tab-add:hover { color: var(--ink); background: var(--tint); }
+/* v3.0 R12-A: the + menu has its own layer.
+   Before this, the menu was painted into #ws-body and render() cleared that
+   host to drop a stale menu — but #ws-body holds #ws-empty (the six cards) and
+   the six .ws-view sections, so every repaint deleted the panel's whole body.
+   The layer is a zero-height strip pinned to the header's bottom edge: nothing
+   else lives in it, so clearing it can only ever remove a menu. */
+#ws-menu {
+  position: absolute; left: 0; right: 0; top: 100%; height: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+/* The + menu: the same six entries as the empty state, anchored under it. */
+.ws-addmenu {
+  position: absolute; top: 2px; left: 0; z-index: 40;
+  display: flex; flex-direction: column; gap: 1px; padding: 4px;
+  min-width: 168px;
+  pointer-events: auto;
+  background: var(--paper); border: 1px solid var(--edge);
+  border-radius: var(--r8); box-shadow: var(--shadow-pop, 0 8px 24px rgba(0,0,0,.08));
+}
+.ws-menu-entry { justify-content: flex-start; }
+
+/* ---------- empty state: six cards, nothing invented ---------- */
+.ws-empty-host { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
+.ws-empty-host:empty { display: none; }
+.ws-empty {
+  position: absolute; inset: 0; z-index: 5; pointer-events: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px; padding: 24px 18px; background: var(--paper);
+}
+.ws-empty-title { font-size: 12px; color: var(--muted); }
+.ws-empty-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px; width: 100%; max-width: 380px;
+}
+.ws-entry {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px; min-width: 0;
+  border: 1px solid var(--edge); background: transparent;
+  border-radius: var(--r8); color: var(--ink);
+  font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.ws-entry:hover { background: var(--tint); }
+/* v3.0 R12-B: the six cards arrive one after another, 180ms each and 20ms
+   apart, so an empty panel reads as being SET UP rather than snapped into
+   place. Only opacity and transform move. */
+.ws-empty-grid .ws-entry {
+  animation: ws-card-in 180ms cubic-bezier(.2, .8, .2, 1) both;
+}
+.ws-empty-grid .ws-entry:nth-child(2) { animation-delay: 20ms; }
+.ws-empty-grid .ws-entry:nth-child(3) { animation-delay: 40ms; }
+.ws-empty-grid .ws-entry:nth-child(4) { animation-delay: 60ms; }
+.ws-empty-grid .ws-entry:nth-child(5) { animation-delay: 80ms; }
+.ws-empty-grid .ws-entry:nth-child(6) { animation-delay: 100ms; }
+@keyframes ws-card-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
+}
+.ws-entry .ic { flex: none; color: #9A9AA0; }
+.ws-entry-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- 终端·审查: two views in one tab ---------- */
+.ws-seg {
+  display: flex; align-items: center; gap: 2px; padding: 4px 8px;
+  border-bottom: 1px solid var(--edge);
+}
+.ws-seg-btn {
+  border: 0; background: transparent; color: var(--muted);
+  font: inherit; font-size: 11px; padding: 3px 8px;
+  border-radius: var(--r6); cursor: pointer;
+}
+.ws-seg-btn[aria-selected="true"] { color: var(--ink); background: var(--accent-tint); }
+.ws-subview { position: absolute; inset: 30px 0 0; display: none; }
+.ws-subview[data-active="1"] { display: flex; flex-direction: column; }
+.ws-subview[data-subview="term"] { inset: 30px 0 0; }
+.ws-subview.ws-review { display: none; overflow-y: auto; padding: 8px 10px; }
+.ws-subview.ws-review[data-active="1"] { display: block; }
+
+
+/* ---------- 审查 (R7-C): the conversation's delivered files, diffed ---------- */
+.review-head {
+  font-size: 11px; color: #8A8A8E; padding: 2px 0 6px;
+  -webkit-user-select: none; user-select: none;
+}
+.review-empty { font-size: 12px; color: var(--muted); padding: 12px 2px; line-height: 1.6; }
+.review-file { border-bottom: 1px solid var(--edge); }
+.review-row {
+  display: flex; align-items: baseline; gap: 8px; width: 100%;
+  padding: 7px 2px; border: 0; background: transparent;
+  font: inherit; font-size: 12px; color: var(--ink);
+  text-align: left; cursor: pointer;
+}
+.review-row:hover { background: var(--tint); }
+.review-kind {
+  flex: none; font-size: 10px; color: #8A8A8E;
+  border: 1px solid var(--edge); border-radius: var(--r4); padding: 0 4px;
+}
+.review-name {
+  min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.review-stat { flex: none; font-size: 11px; color: #8A8A8E; font-variant-numeric: tabular-nums; }
+.review-diff { padding: 2px 0 8px; }
+.review-diff-head {
+  font-size: 11px; color: #8A8A8E; padding: 2px 0 4px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.review-line {
+  font-family: var(--mono); font-size: 11.5px; line-height: 16px;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.review-line.add { background: rgba(30, 142, 62, .08); color: #1E8E3E; }
+.review-line.del { background: rgba(217, 48, 37, .07); color: #D93025; }
+.review-line.ctx { color: #8A8A8E; }
+.review-note { font-size: 11px; color: #8A8A8E; padding: 4px 2px; }
+
+/* ---------- v3.0 R8: 画布 (canvas.js) ---------- */
+/* The grid is a surface, not a document: no scrollbars, no zoom. Panning is a
+   transform on the grid, so moving cards never reflows the pane. */
+.ws-canvas {
+  position: absolute; inset: 0; overflow: hidden;
+  display: flex; flex-direction: column;
+}
+.cv-toolbar {
+  flex: none; display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px; border-bottom: 1px solid var(--edge);
+}
+.cv-tool, .cv-add, .cv-clear, .cv-card-btn {
+  font: inherit; font-size: 11px; line-height: 1;
+  color: var(--ink, #111); background: transparent;
+  border: 1px solid var(--edge); border-radius: var(--r4, 6px);
+  padding: 5px 8px; cursor: pointer;
+}
+.cv-tool:hover, .cv-add:hover, .cv-clear:hover, .cv-card-btn:hover { background: var(--tint); }
+.cv-tool.on { background: #111; color: #fff; border-color: #111; }
+.cv-count { margin-left: auto; font-size: 11px; color: #8A8A8E; font-variant-numeric: tabular-nums; }
+.cv-clear[data-count="0"] { color: #B0B0B4; }
+.cv-stage {
+  position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden;
+  cursor: grab; touch-action: none;
+}
+.cv-stage[data-tool="select"] { cursor: crosshair; }
+.cv-grid {
+  position: absolute; top: 0; left: 0;
+  display: grid; grid-template-columns: repeat(4, 168px); gap: 12px;
+  padding: 16px; align-content: start;
+  will-change: transform;
+}
+.cv-card {
+  width: 168px; height: 96px; box-sizing: border-box;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: #fff; border: 1px solid var(--edge); border-radius: 10px;
+}
+.cv-card[data-selected="1"] { border-color: #111; box-shadow: inset 0 0 0 1px #111; }
+.cv-card-name {
+  font-size: 12px; padding: 9px 10px 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cv-card-path {
+  font-size: 10px; color: #8A8A8E; padding: 3px 10px 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cv-card-actions {
+  margin-top: auto; display: flex; gap: 4px; padding: 6px 8px;
+  border-top: 1px solid var(--edge);
+}
+.cv-card-btn { flex: 1 1 0; padding: 4px 2px; text-align: center; white-space: nowrap; }
+.cv-empty {
+  grid-column: 1 / -1; width: 100%; padding: 28px 4px;
+  font-size: 12px; color: var(--muted); text-align: center;
+}
+.cv-marquee {
+  position: absolute; display: none; pointer-events: none;
+  border: 1px solid #111; background: rgba(17, 17, 17, .05);
+}
+.cv-marquee[data-show="1"] { display: block; }
+.cv-picker {
+  position: absolute; right: 8px; top: 40px; z-index: 5;
+  width: 260px; max-height: 60%; overflow: auto;
+  background: #fff; border: 1px solid var(--edge); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .10); padding: 6px;
+}
+.cv-picker-head { font-size: 11px; color: #8A8A8E; padding: 4px 6px 6px; }
+.cv-picker-empty { font-size: 11px; color: var(--muted); padding: 6px; }
+.cv-pick {
+  display: block; width: 100%; text-align: left; font: inherit; font-size: 11.5px;
+  color: var(--ink, #111); background: transparent; border: 0;
+  padding: 6px; border-radius: 6px; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cv-pick:hover { background: var(--tint); }
+
+/* ---------- v3.0 R8: 侧边对话 (side-chat.js) ---------- */
+.ws-sidechat { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; }
+.sc-head {
+  flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-bottom: 1px solid var(--edge); font-size: 11px;
+}
+.sc-title { color: var(--ink, #111); }
+.sc-session {
+  font-family: var(--mono); font-size: 10px; color: #8A8A8E;
+  border: 1px solid var(--edge); border-radius: var(--r4, 6px); padding: 0 4px;
+}
+.sc-status { margin-left: auto; color: #8A8A8E; }
+.sc-status[data-status="failed"] { color: #D93025; }
+.sc-new {
+  margin-left: auto; font: inherit; font-size: 10.5px; color: #111;
+  background: transparent; border: 1px solid var(--edge);
+  border-radius: var(--r4, 6px); padding: 3px 7px; cursor: pointer;
+}
+.sc-new:hover { background: var(--tint); }
+.sc-log {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 10px; padding: 10px 12px;
+}
+.sc-empty { color: var(--muted); font-size: 11.5px; }
+.sc-msg { display: flex; gap: 6px; font-size: 12px; line-height: 1.6; min-width: 0; }
+.sc-who { flex: none; color: #8A8A8E; font-size: 10.5px; padding-top: 2px; }
+.sc-text { flex: 1 1 auto; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sc-msg.user .sc-text { color: var(--ink, #111); }
+.sc-form {
+  flex: none; display: flex; gap: 6px; padding: 8px;
+  border-top: 1px solid var(--edge);
+}
+.sc-input {
+  flex: 1 1 auto; min-width: 0; resize: none; font: inherit; font-size: 12px;
+  min-height: 30px; max-height: 120px; padding: 6px 8px;
+  border: 1px solid var(--edge); border-radius: 8px; background: #fff; color: var(--ink, #111);
+}
+.sc-input:focus { outline: none; border-color: #111; }
+.sc-send {
+  flex: none; font: inherit; font-size: 11.5px; color: #fff; background: #111;
+  border: 1px solid #111; border-radius: 8px; padding: 0 12px; cursor: pointer;
+}
+.sc-send[disabled] { opacity: .45; cursor: default; }
+
+/* ==========================================================================
+   Close Agent 1.0.107 — Embedded workspace panel
+   Design language: RLQ (monochrome + one accent). Nothing here redefines an
+   existing token; every colour/radius/easing is inherited from style.css.
+   Motion: the panel width is driven by the JS spring in workspace.js; CSS only
+   owns the small, compositor-friendly pieces (opacity/transform).
+   ========================================================================== */
+
+#workbench {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+
+#workbench > #stage { flex: 1 1 auto; min-width: 0; }
+
+/* ---------- Panel shell ---------- */
+#workspace {
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--ws-w, 0px);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border-left: 1px solid var(--edge);
+  overflow: hidden;
+  will-change: width;
+  z-index: 20;
+}
+#workspace.hidden { display: none !important; }
+/* While the spring runs, the panel must not accept clicks (a hit-test lands
+   on whatever happens to be under the cursor mid-resize).
+   v3.0 R12-B: this used to ALSO carry
+     .ws-inner > * { animation: none !important; transition: none !important }
+   which is the rule that made the main path feel dead: #workspace.animating is
+   set for the WHOLE open and close, and .ws-inner > * is the header, the
+   toolbar and the body — so every entrance in the panel (the six cards, the
+   cross-fade into a view, a row growing in) was switched off exactly while the
+   user was looking at it. The rule is gone; nothing about it was load-bearing
+   except this one property. */
+#workspace.animating .ws-inner { pointer-events: none; }
+
+.ws-inner {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  min-width: 320px;
+  opacity: 1;
+  transform: none;
+  /* v3.0 R12-B: 140ms transform + opacity on the one curve the spec names.
+     Only these two properties move, so the open never re-lays out. */
+  transition: opacity 140ms cubic-bezier(.2, .8, .2, 1),
+              transform 140ms cubic-bezier(.2, .8, .2, 1);
+}
+#workspace.entering .ws-inner { opacity: 0; transform: translateX(8px); }
+/* v1.0.111: closing used to flash. `.ws-inner` has a 320px min-width floor, so
+   while the panel springs from 520px to 0 the content kept being re-laid out
+   at a width it could not honour, and the 160ms fade outlived the first half of
+   the squeeze — you saw a crushed panel for ~120ms. Drop the floor and fade
+   faster than the spring. */
+#workspace.leaving .ws-inner {
+  opacity: 0;
+  transform: translateX(8px);
+  min-width: 0;
+  overflow: hidden;
+  transition: opacity 140ms cubic-bezier(.2, .8, .2, 1),
+              transform 140ms cubic-bezier(.2, .8, .2, 1);
+}
+
+/* Dropdown menus stay inside the panel and use the same motion language. */
+#workspace :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---------- Drag grip ---------- */
+.ws-grip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  background: transparent;
+  z-index: 5;
+  transition: background 140ms var(--e-standard);
+}
+.ws-grip::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 34px;
+  border-radius: var(--r999);
+  background: var(--rule);
+  opacity: 0;
+  transition: opacity 140ms var(--e-standard);
+}
+.ws-grip:hover::after, .ws-grip.dragging::after { opacity: 1; background: var(--accent); }
+.ws-grip.dragging { background: var(--accent-soft); }
+
+/* ---------- Header / tabs ---------- */
+.ws-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s6);
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--edge);
+  background: rgba(250, 250, 252, 0.86);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  min-height: 42px;
+  flex-shrink: 0;
+}
+.ws-tabs { display: flex; align-items: center; gap: 2px; position: relative; }
+.ws-tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 9px;
+  /* v3.0 R10-A3: icon / name / × are flex items, so the NAME is the only part
+     that gives way when the tab is squeezed to its 44px floor. The icon and
+     the close × stay: an icon-only tab is still recognisable and closable. */
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--r6);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 140ms var(--e-standard), background 140ms var(--e-standard), transform 90ms var(--e-expressive);
+}
+.ws-tab:hover { color: var(--ink); background: var(--tint); }
+.ws-tab:active { transform: scale(0.96); }
+.ws-tab[aria-selected="true"] { color: var(--ink); background: var(--accent-tint); }
+.ws-tab .ws-dot {
+  display: inline-block;
+  width: 5px; height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-left: 5px;
+  vertical-align: 1px;
+  opacity: 0;
+  transform: scale(0.4);
+  transition: opacity 180ms var(--e-standard), transform 220ms var(--e-expressive);
+}
+.ws-tab .ws-dot.on { opacity: 1; transform: scale(1); }
+.ws-head .icon-btn { width: 26px; height: 26px; }
+
+/* ---------- v3.0 W3: a tab arrives, leaves, and a menu fades ---------- */
+/* The strip is a RECONCILE now (ws-tabs.js keeps the nodes by data-id), so
+   these four motions belong to nodes that outlive a render. Enter is 140ms:
+   opacity, a 0.92 squeeze and 2px of lift on the one curve the spec names, plus
+   max-width so the neighbours make room instead of the tab snapping in. */
+.ws-tab-enter {
+  pointer-events: none;   /* only the tab itself is disabled while it moves */
+  animation: ws-tab-in 140ms cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes ws-tab-in {
+  from { opacity: 0; transform: scaleX(.92) translateY(-2px); max-width: 0; min-width: 0; }
+  to   { opacity: 1; transform: none; max-width: 132px; min-width: 44px; }
+}
+/* Leave is the reverse, 120ms. The node is taken OUT OF FLOW by ws-tabs.js (it
+   sets left/top/width from the box it had), so a shrinking max-width cannot
+   drag the + button or the other tabs. absolute + a fixed left/width is the
+   placeholder: the row closes its gap at once, and only the ghost shrinks. */
+.ws-tab-leaving {
+  position: absolute;
+  z-index: 3;
+  min-width: 0;
+  max-width: var(--ws-tab-w, 132px);
+  box-sizing: border-box;
+  pointer-events: none;
+  animation: ws-tab-out 120ms cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes ws-tab-out {
+  from { opacity: 1; transform: none; max-width: var(--ws-tab-w, 132px); min-width: 0; }
+  to   { opacity: 0; transform: scaleX(.92) translateY(-2px); max-width: 0; min-width: 0; }
+}
+/* Menu: 120ms fade + 4px of upward motion on the way in, 100ms on the way out.
+   The closing class is added by ws-tabs.js; it is out of the hit test from the
+   first frame so a fading entry can never be clicked by accident. */
+.ws-addmenu { animation: ws-menu-in 120ms cubic-bezier(.2, .8, .2, 1) both; }
+.ws-addmenu.ws-addmenu-closing {
+  pointer-events: none;
+  animation: ws-menu-out 100ms cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes ws-menu-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes ws-menu-out {
+  from { opacity: 1; transform: none; }
+  to   { opacity: 0; transform: translateY(4px); }
+}
+/* Reduced motion: all four become 1ms and none of them translates. A blanket
+   "turn every animation off" rule is how the panel got here; these are the
+   four this round added and nothing else. */
+@media (prefers-reduced-motion: reduce) {
+  .ws-tab-enter, .ws-addmenu { animation: ws-motion-in 1ms linear both !important; }
+  .ws-tab-leaving, .ws-addmenu-closing { animation: ws-motion-out 1ms linear both !important; }
+}
+@keyframes ws-motion-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ws-motion-out { from { opacity: 1; } to { opacity: 0; } }
+
+
+/* ---------- Browser toolbar ---------- */
+.ws-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--edge);
+  flex-shrink: 0;
+  background: var(--paper);
+}
+.ws-toolbar.hidden { display: none; }
+.ws-nav-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--secondary);
+  width: 24px; height: 24px;
+  border-radius: var(--r6);
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  transition: background 120ms var(--e-standard), transform 90ms var(--e-expressive), color 120ms var(--e-standard);
+}
+.ws-nav-btn:hover:not(:disabled) { background: var(--tint); color: var(--ink); }
+.ws-nav-btn:active:not(:disabled) { transform: scale(0.92); }
+.ws-nav-btn:disabled { opacity: 0.35; cursor: default; }
+.ws-addr {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r6);
+  background: var(--tint);
+  color: var(--secondary);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 0 8px;
+  transition: border-color 140ms var(--e-standard), background 140ms var(--e-standard), box-shadow 140ms var(--e-standard);
+}
+.ws-addr:focus { outline: none; border-color: var(--accent); background: var(--paper); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ws-zoom-btn {
+  appearance: none; border: 0; background: transparent; color: var(--muted);
+  font-family: var(--mono); font-size: 11px; cursor: pointer; padding: 2px 4px; border-radius: var(--r4);
+}
+.ws-zoom-btn:hover { background: var(--tint); color: var(--ink); }
+
+/* ---------- Views ---------- */
+.ws-body { position: relative; flex: 1; min-height: 0; }
+.ws-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  opacity: 0;
+  /* v3.0 R12-B: switching tabs is an OPACITY cross-fade, 120ms, and nothing
+     else. The old 4px slide made two layouts move at once; a cross-fade reads
+     as "the same pane, another page". */
+  transform: none;
+  pointer-events: none;
+  transition: opacity 120ms cubic-bezier(.2, .8, .2, 1);
+}
+.ws-view[data-active="1"] { opacity: 1; transform: none; pointer-events: auto; z-index: 2; }
+
+/* Browser */
+#ws-frame {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+  display: block;
+}
+.ws-frame-wrap { position: absolute; inset: 0; overflow: hidden; }
+.ws-frame-wrap iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  transform-origin: 0 0;
+  background: #fff;
+}
+.ws-pointer-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 4;
+}
+/* Virtual pointer: a small ring + dot + label, exactly the weight of an
+   Apple pointer, sized in absolute px so it never depends on page zoom. */
+#ws-ptr {
+  position: absolute;
+  left: 0; top: 0;
+  width: 22px; height: 22px;
+  margin: -11px 0 0 -11px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0, 0, 0) scale(0.7);
+  transition: opacity 140ms var(--e-standard);
+  will-change: transform;
+}
+#ws-ptr.on { opacity: 1; }
+#ws-ptr .ws-ptr-halo {
+  position: absolute; inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  opacity: 0.55;
+  transform: scale(0.7);
+  transition: transform 160ms var(--e-decelerate), opacity 160ms var(--e-standard);
+}
+#ws-ptr .ws-ptr-dot {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 8px; height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px rgba(255,255,255,.9);
+  transition: transform 110ms var(--e-expressive), background 120ms var(--e-standard);
+}
+#ws-ptr.press .ws-ptr-dot { transform: scale(0.62); background: var(--accent-ink); }
+#ws-ptr.press .ws-ptr-halo { opacity: 1; transform: scale(1.25); }
+#ws-ptr .ws-ptr-ripple {
+  position: absolute; inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  opacity: 0;
+}
+#ws-ptr.ripple .ws-ptr-ripple { animation: ws-ripple 520ms var(--e-decelerate) forwards; }
+@keyframes ws-ripple {
+  from { opacity: 0.55; transform: scale(0.5); }
+  to { opacity: 0; transform: scale(2.6); }
+}
+#ws-ptr .ws-ptr-label {
+  position: absolute;
+  left: 24px; top: -6px;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  background: rgba(255,255,255,.92);
+  border: 1px solid var(--accent-soft);
+  border-radius: var(--r6);
+  padding: 2px 6px;
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+  transform: translateX(-4px);
+  transition: opacity 160ms var(--e-standard), transform 180ms var(--e-decelerate);
+}
+#ws-ptr .ws-ptr-label.on { opacity: 1; transform: none; }
+
+/* Overlay states (loading / error / empty) */
+.ws-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--paper);
+  z-index: 6;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--e-standard);
+}
+.ws-overlay[data-show="1"] { opacity: 1; pointer-events: auto; }
+.ws-overlay-card {
+  max-width: 320px;
+  text-align: center;
+  padding: var(--s16);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.ws-overlay-card strong { display: block; color: var(--ink); font-size: 13px; margin-bottom: 6px; }
+.ws-overlay-actions { display: flex; gap: var(--s8); justify-content: center; margin-top: var(--s12); }
+.ws-spinner {
+  width: 18px; height: 18px;
+  margin: 0 auto var(--s10);
+  border-radius: 50%;
+  border: 2px solid var(--edge);
+  border-top-color: var(--accent);
+  animation: ws-spin 720ms linear infinite;
+}
+@keyframes ws-spin { to { transform: rotate(360deg); } }
+
+/* ---------- Files ---------- */
+.ws-files-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s6);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--edge);
+  font-size: 11.5px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.ws-crumb { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; flex: 1; }
+.ws-files {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px;
+}
+.ws-file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s8);
+  padding: 5px 8px;
+  border-radius: var(--r6);
+  cursor: pointer;
+  color: var(--secondary);
+  font-size: 12.5px;
+  transition: background 120ms var(--e-standard), color 120ms var(--e-standard), transform 90ms var(--e-expressive);
+}
+.ws-file-row:hover { background: var(--tint); color: var(--ink); }
+.ws-file-row:active { transform: scale(0.995); }
+.ws-file-row.dir { font-weight: 600; color: var(--ink); }
+.ws-file-row .ws-file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-file-row .ws-file-size { font-family: var(--mono); font-size: 10.5px; color: var(--ghost); flex-shrink: 0; }
+.ws-file-row .ws-file-glyph { width: 14px; text-align: center; color: var(--ghost); flex-shrink: 0; }
+.ws-empty { padding: var(--s20); text-align: center; color: var(--muted); font-size: 12px; }
+
+/* ---------- Preview ---------- */
+.ws-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ws-preview-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s8);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--edge);
+  font-size: 11.5px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.ws-preview-head .ws-preview-name { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.ws-preview-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.ws-preview-body pre {
+  margin: 0;
+  padding: var(--s12) var(--s14);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--secondary);
+  tab-size: 2;
+}
+.ws-preview-body pre code.hljs { background: transparent; padding: 0; }
+.ws-preview-body img { display: block; max-width: 100%; margin: var(--s12) auto; }
+.ws-preview-body iframe { width: 100%; height: 100%; border: 0; }
+.ws-preview-md { padding: var(--s14) var(--s16); font-size: 13.5px; line-height: 1.6; color: var(--secondary); }
+.ws-preview-md h1, .ws-preview-md h2, .ws-preview-md h3 { color: var(--ink); margin: 14px 0 6px; line-height: 1.3; }
+.ws-preview-md h1 { font-size: 19px; }
+.ws-preview-md h2 { font-size: 16px; }
+.ws-preview-md h3 { font-size: 14px; }
+.ws-preview-md code { font-family: var(--mono); font-size: 12px; background: var(--tint); padding: 1px 4px; border-radius: var(--r4); }
+.ws-preview-md pre { background: var(--tint); border-radius: var(--r8); padding: var(--s10) var(--s12); overflow: auto; }
+.ws-preview-md pre code { background: transparent; padding: 0; }
+
+/* ---------- Terminal ---------- */
+.ws-term {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s10) var(--s12);
+  font-family: var(--mono);
+  font-size: 11.8px;
+  line-height: 1.55;
+  color: var(--secondary);
+  background: #FCFCFD;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ws-term .t-cmd { color: var(--ink); font-weight: 600; }
+.ws-term .t-cmd::before { content: "$ "; color: var(--accent); }
+.ws-term .t-err { color: var(--err); }
+.ws-term .t-meta { color: var(--ghost); }
+.ws-term .t-ok { color: var(--ok); }
+.ws-term .t-agent { color: var(--accent-ink); }
+.ws-term-form {
+  display: flex;
+  align-items: center;
+  gap: var(--s6);
+  padding: 6px 10px;
+  border-top: 1px solid var(--edge);
+  background: var(--paper);
+  flex-shrink: 0;
+}
+.ws-term-form span { color: var(--accent); font-family: var(--mono); font-size: 12px; }
+.ws-term-form input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+.ws-term-form input::placeholder { color: var(--ghost); }
+
+/* ---------- Status bar ---------- */
+.ws-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s8);
+  padding: 4px 10px;
+  border-top: 1px solid var(--edge);
+  font-size: 10.5px;
+  color: var(--ghost);
+  font-family: var(--mono);
+  flex-shrink: 0;
+  min-height: 22px;
+}
+.ws-status .ws-target { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-status .ws-badge { color: var(--accent-ink); }
+
+/* ---------- Deliverable card (message flow) ---------- */
+.deliver-card {
+  margin: var(--s10) 0 var(--s12);
+  border: 1px solid var(--edge);
+  border-radius: var(--r12);
+  background: var(--paper);
+  padding: var(--s10) var(--s12) var(--s12);
+  animation: deliver-in 260ms var(--e-decelerate);
+}
+@keyframes deliver-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.deliver-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s6);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  margin-bottom: var(--s8);
+}
+.deliver-head .deliver-count { color: var(--accent-ink); }
+/* v1.0.111: the produced-files card had no height ceiling, so a turn that wrote
+   dozens of files ended in a wall of rows. Cap it and scroll instead. */
+.deliver-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 176px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.deliver-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s8);
+  padding: 7px 8px;
+  border-radius: var(--r8);
+  cursor: pointer;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  font: inherit;
+  color: var(--secondary);
+  transition: background 130ms var(--e-standard), color 130ms var(--e-standard), transform 110ms var(--e-expressive);
+}
+.deliver-item:hover { background: var(--accent-tint); color: var(--ink); }
+.deliver-item:active { transform: scale(0.988); }
+.deliver-item .deliver-glyph { color: var(--accent); display: inline-flex; }
+.deliver-item .deliver-name { flex: 1; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deliver-item .deliver-meta { font-size: 10.5px; color: var(--ghost); font-family: var(--mono); flex-shrink: 0; }
+.deliver-item .deliver-open {
+  font-size: 10.5px; font-weight: 600; color: var(--accent-ink);
+  opacity: 0; transform: translateX(-3px);
+  transition: opacity 140ms var(--e-standard), transform 160ms var(--e-decelerate);
+}
+.deliver-item:hover .deliver-open { opacity: 1; transform: none; }
+
+/* Small "open in workspace" affordance on tool file rows */
+.effect-open {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ghost);
+  cursor: pointer;
+  padding: 0 2px;
+  border-radius: var(--r4);
+  opacity: 0;
+  transition: opacity 130ms var(--e-standard), color 130ms var(--e-standard), transform 100ms var(--e-expressive);
+}
+.tool-file-row:hover .effect-open { opacity: 1; }
+.effect-open:hover { color: var(--accent); }
+.effect-open:active { transform: scale(0.9); }
+
+/* Top bar toggle */
+#workspace-btn.on { color: var(--accent); background: var(--accent-tint); }
+
+/* ---------- Reduced motion ---------- */
+/* v3.0 R12-B: reduced motion degrades the five motions this round added, and
+   ONLY those: 1ms instead of a curve, no displacement. It is deliberately not
+   a blanket rule — "turn every animation off" is how the app got here. */
+@media (prefers-reduced-motion: reduce) {
+  .ws-inner,
+  .ws-view,
+  .ws-empty-grid .ws-entry {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+  }
+  #workspace.entering .ws-inner,
+  #workspace.leaving .ws-inner,
+  .ws-empty-grid .ws-entry {
+    transform: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-inner, .ws-view, #ws-ptr, #ws-ptr .ws-ptr-halo, #ws-ptr .ws-ptr-label,
+  .deliver-item, .ws-file-row, .ws-tab, .ws-nav-btn { transition-duration: 1ms !important; }
+  #ws-ptr.ripple .ws-ptr-ripple { animation: none; }
+  .deliver-card { animation: none; }
+  .ws-spinner { animation: ws-spin 1.2s linear infinite; }
+}
+
+/* ---------- Narrow windows: the panel keeps a floor, the chat gives way ----- */
+@media (max-width: 900px) {
+  .ws-inner { min-width: 280px; }
+}

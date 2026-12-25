@@ -1,0 +1,32 @@
+[package]
+name = "close-dist"
+version = "4.4.0"
+edition = "2021"
+description = "Close-Code distribution and packaging"
+
+[dependencies]
+close-runtime = { path = "../close-runtime" }
+tokio = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+
+[lib]
+name = "close_dist"
+path = "src/lib.rs"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

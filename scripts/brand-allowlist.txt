@@ -1,0 +1,48 @@
+# Brand allowlist (v3.0 R4-D)
+#
+# Only these model-id / provider-name tokens may appear in .rs/.js.
+# Each entry is a MODEL ID or a provider name the user configures as a generic
+# provider value, not a reference to another product. Anything else must be cleaned.
+claude-sonnet-4-20250514   # model id
+claude-sonnet-4            # model id
+claude-sonnet-5            # model id
+claude-3-7-sonnet          # model id
+claude-opus-5.5            # model id
+claude-4                   # model id
+claude-a                   # model id (short form used in a fixture)
+relay-claude               # provider id in the vendor catalog
+# A bare "claude" is a MODEL-FAMILY matcher, not a brand reference: it is how the
+# wire family (prompt_pack.rs) and provider discovery recognise an Anthropic
+# model. Deleting it would change behaviour.
+claude                     # model-family matcher (prompt_pack, discovery)
+claude-3                   # model-id prefix used in discovery fixtures
+claude-b                   # model id in a wire fixture
+claude-test                # model id fixture
+
+# --- close-core provider / model-id tables ------------------------------------
+# Every entry below is a value close-core looks up or matches: an API model id,
+# a discovery fixture, or the family glob its docs spell `claude-*`. They were
+# already in the tree; brand-check.py only made them visible (SCR-009).
+claude-5                    # model id
+claude-opus-5               # model id
+claude-haiku-5              # model id
+claude-4.5-sonnet           # model id
+claude-3.7-sonnet           # model id
+claude-4.5-opus             # model id
+claude-5-sonnet             # model id
+claude-3-opus               # model id (legacy)
+claude-2                    # model id (legacy)
+claude-2.1                  # model id (legacy)
+claude-instant              # model id (legacy)
+claude-opus-5-5             # model id used by a budget-ladder fixture
+claude-sonnet               # family matcher in discovery
+claude-opus                 # family matcher in discovery
+claude-opus-4-20250514      # discovery fixture
+claude-3-7-sonnet-latest    # discovery fixture
+claude-3-5-haiku-latest     # discovery fixture
+claude-                     # the `claude-*` family glob quoted in docs
+
+# --- v4.4.0 latest thinking-effort dialects --------------------------------
+claude-4-5                  # model-id family pattern (effort support)
+claude-4.5                  # model-id family pattern (effort support)
+claude-opus-4-5-20251101    # model id fixture (effort test)

@@ -1,0 +1,117 @@
+name: release
+
+# Release gates: version consistency, pin self-test, runtime lock verification,
+# manifest gate, neutral package round trip and a release manifest dry run.
+# Heavy platform bundling stays in build-macos.yml / build-windows.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (matches Cargo.toml)"
+        required: true
+        type: string
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  release-gates:
+    name: release gates and manifest dry run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve and verify version
+        id: ver
+        shell: bash
+        run: |
+          CARGO_VER=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG_VER="${GITHUB_REF_NAME#v}"
+            if [ "$TAG_VER" != "$CARGO_VER" ]; then
+              echo "tag $TAG_VER does not match Cargo.toml $CARGO_VER"
+              exit 1
+            fi
+          elif [ "${{ inputs.version }}" != "$CARGO_VER" ]; then
+            echo "input version ${{ inputs.version }} does not match Cargo.toml $CARGO_VER"
+            exit 1
+          fi
+          echo "version=$CARGO_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Changelog exists for this version
+        shell: bash
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          # 4.x changelogs live under docs/ and ship inside the source package;
+          # legacy 1.x changelogs sit at the repository root.
+          if [ -f "docs/CHANGELOG-$V.md" ]; then
+            echo "found the docs changelog for $V"
+          elif [ -f "CHANGELOG-$V.md" ]; then
+            echo "found the root changelog for $V"
+          else
+            echo "missing the changelog for $V (expected in docs/)"; exit 1
+          fi
+
+      - name: Release config is consistent
+        run: python3 scripts/check-release-config.py
+
+      - name: Pin rule behaves in both directions (self-test)
+        run: python3 scripts/check-pin.py --self-test
+
+      - name: Runtime locks match the manifest
+        run: python3 scripts/generate-runtime-lock.py --verify
+
+      # build.sh --check probes the toolchain first: without the Tauri CLI it
+      # dies with exit 1 (1/6 Toolchain) and the manifest gate below never gets
+      # to answer with its own exit 2. The CLI is a documented prerequisite of
+      # the build entry point, so the runner provides it.
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Manifest gate fires on a clean checkout
+        shell: bash
+        run: |
+          set +e
+          bash build.sh --check --target macos-aarch64
+          code=$?
+          set -e
+          if [ "$code" -ne 2 ]; then
+            echo "expected build.sh --check to exit 2 on an unconfigured payload, got $code"
+            exit 1
+          fi
+
+      - name: Build and verify the neutral source package
+        shell: bash
+        run: |
+          bash scripts/package-source.sh "$RUNNER_TEMP/dist"
+          python3 scripts/verify-source-package.py "$RUNNER_TEMP"/dist/Close-Agent-Source-*.zip --json "$RUNNER_TEMP/verify.json"
+
+      - name: Release manifest dry run
+        shell: bash
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          mkdir -p "$RUNNER_TEMP/assets"
+          # Real producers only: macOS app-bundle zip (build-macos-dmg.sh) is the
+          # one published auto-update unit today; Windows has only the NSIS
+          # installer and Linux is declared-only, so both stay manual downloads.
+          : > "$RUNNER_TEMP/assets/Close-Agent-$V-macos-aarch64.zip"
+          : > "$RUNNER_TEMP/assets/Close-Agent-$V-macos-aarch64.dmg"
+          : > "$RUNNER_TEMP/assets/Close-Agent-$V-windows-x64-setup.exe"
+          python3 scripts/release-manifest.py --dist "$RUNNER_TEMP/assets" --version "$V" --repo dhs98800-droid/close-agent-releases --published-at "2026-01-01T00:00:00Z"
+          python3 - <<'PY' "$RUNNER_TEMP/assets/latest.json" "$V"
+          import json, sys
+          doc = json.load(open(sys.argv[1]))
+          assert doc["version"] == sys.argv[2], doc
+          assert set(doc["platforms"]) == {"macos-aarch64"}, doc
+          url = doc["platforms"]["macos-aarch64"]["url"]
+          assert "/dhs98800-droid/close-agent-releases/releases/download/v" in url, url
+          PY
+
+      - name: Upload release gate artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-gates
+          path: |
+            ${{ runner.temp }}/verify.json
+            ${{ runner.temp }}/assets/latest.json
+          if-no-files-found: warn

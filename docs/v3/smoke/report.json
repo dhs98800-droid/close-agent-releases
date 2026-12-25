@@ -1,0 +1,135 @@
+{
+  "results": [
+    {
+      "n": 1,
+      "name": "empty-workbench",
+      "ok": true,
+      "ms": 2184,
+      "notes": [
+        "cards=6",
+        "views=7",
+        "every card hittable"
+      ],
+      "shot": "docs/v3/smoke/01-empty-cards.png"
+    },
+    {
+      "n": 2,
+      "name": "add-tabs",
+      "ok": true,
+      "ms": 3422,
+      "notes": [
+        "tabs=2",
+        "menu opened in #ws-menu and closed on choice"
+      ],
+      "shot": "docs/v3/smoke/02-add-tabs.png"
+    },
+    {
+      "n": 3,
+      "name": "close-all-returns-cards",
+      "ok": true,
+      "ms": 5231,
+      "notes": [
+        "tabs=0",
+        "cards=6",
+        "#ws-empty inside #ws-body",
+        "views=7"
+      ],
+      "shot": "docs/v3/smoke/03-close-all.png"
+    },
+    {
+      "n": 4,
+      "name": "panel-motion",
+      "ok": true,
+      "ms": 2366,
+      "notes": [
+        "transitionDuration=0.14s, 0.14s",
+        "opacities through the close=['0', '0.000255907', '0.00353802', '0.012191']",
+        "transforms=11 distinct"
+      ],
+      "shot": "docs/v3/smoke/04-panel-motion.png"
+    },
+    {
+      "n": 5,
+      "name": "narrow-tabs",
+      "ok": true,
+      "ms": 9429,
+      "notes": [
+        "panel=340px",
+        "title widths=[0, 0, 0, 0, 0, 0, 0, 0]",
+        "strip scrollable",
+        "+ visible and hittable",
+        "no tab out of bounds"
+      ],
+      "shot": "docs/v3/smoke/05-narrow-tabs.png"
+    },
+    {
+      "n": 6,
+      "name": "tool-rows",
+      "ok": true,
+      "ms": 3470,
+      "notes": [
+        "rows=5, arrival offsets [250, 252, 252, 252, 1467]",
+        "running rows seen with the shine: [('fetch_page', '1.4s'), ('read_file', '1.4s')]",
+        "after the turn: statuses=['ok', 'ok', None], no shine",
+        "every row kept its identity (2 node moves while grouping)"
+      ],
+      "shot": "docs/v3/smoke/06-tool-rows.png"
+    },
+    {
+      "n": 7,
+      "name": "review-two-files",
+      "ok": true,
+      "ms": 6031,
+      "notes": [
+        "files=['qa-created.txt', 'qa-edited.txt']",
+        "stats=↓ +3 ↑ -0 ↓ +0 ↑ -1",
+        "add spans=0"
+      ],
+      "shot": "docs/v3/smoke/07-review.png"
+    },
+    {
+      "n": 8,
+      "name": "truncation-waits",
+      "ok": true,
+      "ms": 5987,
+      "notes": [
+        "line present",
+        "max_tokens seen by the stub=[None, 32]",
+        "outcome={'label': 'turn-outcome tone-warn open', 'text': '?\\n需要你确认\\n›\\n备注\\noutput kept being truncated by the token limit; the automatic continuation cap was reached\\nthe last reply w'}"
+      ],
+      "shot": "docs/v3/smoke/08-truncation.png"
+    },
+    {
+      "n": 9,
+      "name": "approval-geometry",
+      "ok": true,
+      "ms": 20035,
+      "notes": [
+        "1440x900 cardBottom=400 barTop=644",
+        "1180x720 cardBottom=400 barTop=464",
+        "the card's own button answered a real click"
+      ],
+      "shot": "docs/v3/smoke/09-approval-geometry.png"
+    },
+    {
+      "n": 10,
+      "name": "strict-egress",
+      "ok": true,
+      "ms": 12840,
+      "notes": [
+        "strict refused example.com (card status error)",
+        "egress line: 2026-12-12T07:25:01Z mode=strict origin=tool:fetch_page host=example.com path=/page decision=deny reason=[net] strict refused 'example.com': it is not on the allow list. Add it with [net] allow = [\"example.com\"] in config.toml"
+      ],
+      "shot": "docs/v3/smoke/10-strict-egress.png"
+    }
+  ],
+  "motion": [
+    "panel=0.14s, 0.14s",
+    "tab=0.12s",
+    "row=0.08s",
+    "group=0.12s, 0.12s",
+    "cards=0.18s"
+  ],
+  "perf": {},
+  "stub_requests": 18
+}

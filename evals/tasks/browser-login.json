@@ -1,0 +1,10 @@
+{
+  "id": "browser-login",
+  "kind": "browser",
+  "fixture": "login.html",
+  "max_steps": 8,
+  "prompt": "Open {{url}} in the browser. Steps: 1) navigate to the URL. 2) call snapshot and find the ref of the 'Sign in' button. 3) click that ref. 4) report the page text. Do not close the browser. End with [DONE].",
+  "check": {
+    "expect_text": "Welcome, ada"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "id": "ui-close-panel",
+  "kind": "ui",
+  "steps": "evals/ui/close-panel.json",
+  "check": {
+    "step": "open-then-close",
+    "field": "open",
+    "equals": false,
+    "min_chat_ink": 0.8
+  }
+}

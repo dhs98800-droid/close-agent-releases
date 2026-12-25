@@ -1,0 +1,77 @@
+{
+  "id": "rename",
+  "title": "跨 5 个调用点的重构改名（apply_patch 多文件原子）",
+  "fixture": "rename",
+  "mode": "single",
+  "task": "Rename module `calc` to `arithmetic` everywhere (module file, declaration, three call sites). Behaviour must not change. Run `cargo test -q --offline`, end with [DONE] alone on the last line.",
+  "steps": 20,
+  "plan": [
+    {
+      "at": [
+        0
+      ],
+      "tool": "read_file",
+      "args": {
+        "path": "src/lib.rs"
+      }
+    },
+    {
+      "at": [
+        1
+      ],
+      "tool": "apply_patch",
+      "args": {
+        "patch": "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n-pub mod calc;\n+pub mod arithmetic;\n pub mod alpha;\n pub mod beta;\n pub mod gamma;\n*** Add File: src/arithmetic.rs\n+pub fn add(a: i32, b: i32) -> i32 {\n+    a + b\n+}\n*** Delete File: src/calc.rs\n*** Update File: src/alpha.rs\n@@\n pub fn a() -> i32 {\n-    crate::calc::add(1, 2)\n+    crate::arithmetic::add(1, 2)\n }\n*** Update File: src/beta.rs\n@@\n pub fn b() -> i32 {\n-    crate::calc::add(3, 4)\n+    crate::arithmetic::add(3, 4)\n }\n*** Update File: src/gamma.rs\n@@\n pub fn c() -> i32 {\n-    crate::calc::add(5, 6)\n+    crate::arithmetic::add(5, 6)\n }\n*** End Patch"
+      }
+    },
+    {
+      "at": [
+        2
+      ],
+      "tool": "run_shell",
+      "args": {
+        "command": "cargo test -q --offline"
+      }
+    },
+    {
+      "at": [
+        3
+      ],
+      "final": "Renamed calc to arithmetic across the module, its declaration and three call sites; tests pass.\n[DONE]"
+    }
+  ],
+  "before": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_exit": 0
+    }
+  ],
+  "checks": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_exit": 0
+    },
+    {
+      "kind": "diff_files",
+      "expect": [
+        "src/alpha.rs",
+        "src/arithmetic.rs",
+        "src/beta.rs",
+        "src/calc.rs",
+        "src/gamma.rs",
+        "src/lib.rs"
+      ]
+    },
+    {
+      "kind": "path_absent",
+      "path": "src/calc.rs"
+    },
+    {
+      "kind": "grep_absent",
+      "pattern": "calc::",
+      "pathspec": "src"
+    }
+  ]
+}

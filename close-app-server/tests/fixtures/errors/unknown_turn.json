@@ -1,0 +1,1 @@
+{"type":"error","seq":0,"code":"unknown_turn","message":"turn never started","retryable":false,"hint":"resume needs a turn_id this session started"}

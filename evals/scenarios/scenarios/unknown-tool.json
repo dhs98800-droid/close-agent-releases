@@ -1,0 +1,69 @@
+{
+  "id": "unknown-tool",
+  "title": "未知工具名被拒后仍能继续（不自毁回合）",
+  "fixture": "fix-test",
+  "mode": "single",
+  "task": "Fix the failing test. End with [DONE] alone on the last line.",
+  "steps": 20,
+  "plan": [
+    {
+      "at": [
+        0
+      ],
+      "tool": "apply_patchh",
+      "args": {
+        "patch": "*** Begin Patch\n*** End Patch"
+      }
+    },
+    {
+      "at": [
+        1
+      ],
+      "tool": "read_file",
+      "args": {
+        "path": "src/lib.rs"
+      }
+    },
+    {
+      "at": [
+        2
+      ],
+      "tool": "apply_patch",
+      "args": {
+        "patch": "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n pub fn total(values: &[i32]) -> i32 {\n     let mut sum = 0;\n     for v in values {\n-        sum -= *v;\n+        sum += *v;\n     }\n     sum\n }\n*** End Patch"
+      }
+    },
+    {
+      "at": [
+        3
+      ],
+      "tool": "run_shell",
+      "args": {
+        "command": "cargo test -q --offline"
+      }
+    },
+    {
+      "at": [
+        4
+      ],
+      "final": "Recovered from the unknown tool and fixed the test.\n[DONE]"
+    }
+  ],
+  "checks": [
+    {
+      "kind": "test",
+      "cmd": "cargo test -q --offline",
+      "expect_exit": 0
+    },
+    {
+      "kind": "diff_files",
+      "expect": [
+        "src/lib.rs"
+      ]
+    },
+    {
+      "kind": "run_contains",
+      "text": "Unknown tool"
+    }
+  ]
+}

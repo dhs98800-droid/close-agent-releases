@@ -1,0 +1,110 @@
+name: sandbox
+
+# Capability-policy and sandbox matrix: the default build (in-process policy
+# only) on all three platforms, plus the opt-in platform-native feature on
+# macOS and Linux. The platform audit step proves platform APIs stay cfg-guarded.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  policy:
+    name: policy (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      CARGO_BUILD_JOBS: "2"
+      # The gate scripts print Chinese diagnostics; the Windows runner's Python
+      # defaults to cp1252 and raises UnicodeEncodeError on them.
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Linux host packages (BUILD.md §4b)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config
+
+      - name: Prepare isolated data dirs
+        shell: bash
+        run: |
+          # runner.* is not in scope in a job-level env block; export it here so
+          # every later step inherits the same isolated home/data pair.
+          echo "CLOSE_CODE_HOME=$RUNNER_TEMP/close-sandbox/home" >> "$GITHUB_ENV"
+          echo "CLOSE_CODE_DATA_DIR=$RUNNER_TEMP/close-sandbox/data" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/close-sandbox/home" "$RUNNER_TEMP/close-sandbox/data"
+          # The Linux runner (bwrap) mounts an EMPTY tmpfs over /tmp, so a tool
+          # that writes its scratch file to the default temp dir cannot read it
+          # back inside the sandbox. Point TMPDIR at the runner temp, which is
+          # read-only-bound into the sandbox like the rest of the filesystem.
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+            mkdir -p "$RUNNER_TEMP"
+          fi
+
+      - name: Platform-only APIs are all cfg-guarded
+        run: python3 scripts/platform-audit.py .
+
+      - name: Sandbox and approval suites (default build = policy only)
+        run: cargo test -p close-core --test sandbox_cases --test sandbox_tools --test v306_approval_fallback -- --test-threads=1
+
+      - name: Sandbox policy unit tests
+        run: cargo test -p close-core --lib sandbox -- --test-threads=1
+
+      - name: Sandbox CLI reports the active tier
+        shell: bash
+        run: |
+          # `grep -q` closes the pipe as soon as it matches, and the CLI panics on
+          # a broken stdout pipe (EPIPE). Capture the output first, then match.
+          # The capture is a shell variable so the same line works on every
+          # runner (a Windows $RUNNER_TEMP is a backslash path bash cannot open).
+          out="$(cargo run -q -p close-cli -- --no-color sandbox show)"
+          printf '%s\n' "$out" | grep -q "mode:"
+
+  platform-native:
+    name: platform-native (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    env:
+      CARGO_BUILD_JOBS: "2"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Linux host packages (BUILD.md §4b)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config
+
+      - name: Keep scratch files out of the sandbox's empty /tmp
+        if: runner.os == 'Linux'
+        shell: bash
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Sandbox suites with platform-native enabled
+        run: cargo test -p close-core --features platform-native --test sandbox_cases --test sandbox_tools -- --test-threads=1
+
+      - name: Sandbox policy unit tests with platform-native
+        run: cargo test -p close-core --features platform-native --lib sandbox -- --test-threads=1

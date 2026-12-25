@@ -1,0 +1,39 @@
+# Machine-readable copy of docs/RELEASE-FORMAT.md.
+#
+# The two lists below are separate on purpose:
+#   [assets]         what the bundlers really produce (build/targets.toml
+#                    bundle_output) - a human installs these by hand;
+#   [update_assets]  what the updater accepts - a ZIP of the .app or of the
+#                    portable directory, or the AppImage itself.
+#
+# v4.4.0: macOS now has a real update-asset producer. build.sh --with-dmg runs
+# scripts/build-macos-dmg.sh, which also calls scripts/package-macos-app-zip.sh
+# to write Close-Agent-<version>-macos-<arch>.zip beside the .dmg. Windows has
+# no portable-zip producer (build.ps1 emits only the NSIS .exe, a manual
+# download), and the Linux targets are verified = false in build/targets.toml:
+# build-linux-packages.sh can verify an AppImage but no Linux release asset is
+# published today. Those rows say so instead of pretending an update exists.
+[repo]
+owner = "dhs98800-droid"
+name = "close-agent-releases"
+tag_pattern = "v{version}"
+manifest_url = "https://github.com/dhs98800-droid/close-agent-releases/releases/latest/download/latest.json"
+
+# Manual installers (the artifact scan in build.sh prints these).
+[assets]
+macos-aarch64 = "Close-Agent-{version}-macos-aarch64.dmg"
+macos-x86_64 = "Close-Agent-{version}-macos-x86_64.dmg"
+windows-x86_64 = "Close-Agent-{version}-windows-x64-setup.exe"
+linux-x86_64 = "Close-Agent-{version}-linux-x86_64.AppImage"
+
+# Auto-update units. "kind" must be one of update.rs KINDS; release-manifest.py
+# refuses anything else and skips a .dmg / .exe / .deb on purpose.
+[update_assets]
+macos-aarch64 = { asset = "Close-Agent-{version}-macos-aarch64.zip", kind = "app-bundle-zip", produced_by = "scripts/build-macos-dmg.sh -> scripts/package-macos-app-zip.sh" }
+macos-x86_64 = { asset = "Close-Agent-{version}-macos-x86_64.zip", kind = "app-bundle-zip", produced_by = "scripts/build-macos-dmg.sh -> scripts/package-macos-app-zip.sh" }
+windows-x86_64 = { asset = "Close-Agent-{version}-windows-x64.zip", kind = "portable-zip", produced_by = "none yet (build.ps1 emits only the NSIS .exe manual installer)" }
+linux-x86_64 = { asset = "Close-Agent-{version}-linux-x86_64.AppImage", kind = "appimage", produced_by = "scripts/build-linux-packages.sh (target verified=false; no published asset yet)" }
+
+[manifest]
+asset_name = "latest.json"
+required_fields = ["version", "published_at", "notes_url", "platforms"]

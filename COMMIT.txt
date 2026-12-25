@@ -1,0 +1,10 @@
+﻿Close Agent source package
+version : 4.4.0
+baseline: 4.3.0
+built   : 2026-12-24
+note    : Source-neutral archive; no Git commit ID is claimed for this package.
+          The version above is the workspace version ([workspace.package] in
+          Cargo.toml); it is asserted equal to CORE_VERSION and to
+          close-app/tauri.conf.json by close-core's version tests, so a bump that
+          misses one of the three turns the suite red. Dependencies are empty by
+          design: see BUILD.md section 2.
