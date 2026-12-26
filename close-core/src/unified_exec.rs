@@ -1570,7 +1570,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn cwd_is_honoured() {
         let dir = tempfile::Builder::new()

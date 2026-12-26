@@ -499,7 +499,6 @@ mod tests {
 
     /// The reported bug: a project directory called `boot/` was refused as a
     /// system directory, because `/boot/` was matched ANYWHERE on every path.
-    #[cfg(unix)]
     #[test]
     fn a_project_directory_named_boot_or_efi_is_editable() {
         for p in [
@@ -558,9 +557,7 @@ mod v312_p2c_tests {
             refusal(Path::new(r"\\fileserver\share\Windows\System32\config")),
             Some(PathRefusal::SystemDirectory)
         );
-        // A plain project directory called boot/ stays editable. The POSIX
-        // spelling of a relative project path only exists on a POSIX host.
-        #[cfg(unix)]
+        // A plain POSIX project directory called boot/ stays editable.
         assert!(!is_refused(Path::new("src/boot/loader.rs")));
     }
 }

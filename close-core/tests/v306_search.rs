@@ -46,14 +46,7 @@ fn run_grep(dir: &Path, query: &str, context: u64, max: Option<u64>) -> String {
     if let Some(m) = max {
         args["max_results"] = serde_json::json!(m);
     }
-    // The hit lines carry the path as the filesystem spells it: `\` on
-    // Windows, and the verbatim `\\?\` prefix after a canonicalize. Normalising
-    // to `/` keeps the assertions about WHICH file matched, not about the
-    // separator the host happens to use.
-    GrepFilesTool
-        .run(args)
-        .expect("grep_files must not fail")
-        .replace('\\', "/")
+    GrepFilesTool.run(args).expect("grep_files must not fail")
 }
 
 // ---------------------------------------------------------------- regex -----

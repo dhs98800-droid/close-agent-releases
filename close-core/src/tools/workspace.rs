@@ -94,10 +94,7 @@ impl Tool for WorkspaceOpenTool {
         ToolSpec {
             name: "workspace_open".into(),
             // v1.0.125 (P2-1): purpose first, within the 200-char wire summary.
-            description: "Show a page, file, folder, URL or terminal in the workspace panel. \
-                The panel is on the right side; the message flow narrows, nothing is covered, \
-                and the user can interact with what you open. Use it when a task produces \
-                something the user should LOOK AT; do not use it for files you only read yourself."
+            description: "Show a page, file or URL in the workspace panel. The panel is on the right; the user can interact with what you open. Use it when a task produces something the user should LOOK AT; do not use it for files you only read yourself."
                 .into(),
             parameters: object_schema(
                 vec![],
@@ -158,13 +155,7 @@ impl Tool for WorkspaceActTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "workspace_act".into(),
-            description: "Perform one real interaction in the embedded browser. \
-                Actions include click / type / scroll / drag / key / select / navigate. \
-                Target an element by `ref` from workspace_read, a CSS `selector`, or viewport `x`/`y`, \
-                or drive the page with navigate / back / forward / reload / zoom. A visible virtual pointer performs each \
-                step in front of the user, and the tool returns the page state afterwards so you can \
-                verify the action really worked. Never use it to pay, delete or submit something \
-                irreversible without asking the user first."
+            description: "Drive the embedded browser with one interaction."
                 .into(),
             parameters: object_schema(
                 vec!["action"],
@@ -277,11 +268,7 @@ impl Tool for WorkspaceReadTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "workspace_read".into(),
-            description: "Read the embedded workspace state. \
-                Returns visible text, interactive elements (with the refs workspace_act needs) \
-                and page script errors. This is your verification channel for the built-in \
-                browser — call it after an action instead of assuming it worked. \
-                `what=text` returns more visible text, `what=elements` returns only the element list."
+            description: "Read the embedded page state. Returns visible text, interactive elements (with the refs workspace_act needs) and page script errors. This is your verification channel for the built-in browser — call it after an action instead of assuming it worked. `what=text` returns more visible text, `what=elements` returns only the element list."
                 .into(),
             parameters: object_schema(
                 vec![],

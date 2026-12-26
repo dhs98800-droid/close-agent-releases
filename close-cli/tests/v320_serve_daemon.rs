@@ -81,7 +81,7 @@ intercept = "off"
 judge_enabled = false
 sandbox = "danger"
 "#,
-            cache = cache.display().to_string().replace('\\', "\\\\")
+            cache = cache.display()
         );
         std::fs::write(self.home.join("config.toml"), cfg).unwrap();
     }

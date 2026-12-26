@@ -22,8 +22,8 @@ impl Tool for CargoExecTool {
         ToolSpec {
             name: "cargo_exec".into(),
             description: "Run a Rust project via cargo (run/test/build). Default 300s timeout. \
-                Streams build/test output live so progress is visible while it runs. \
-                Large output is truncated to a temp file and its path returned."
+ Streams build/test output live so progress is visible while it runs. \
+ Large output is truncated to a temp file and its path returned."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["command"],

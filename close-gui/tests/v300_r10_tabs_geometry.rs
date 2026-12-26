@@ -39,10 +39,6 @@ fn chrome() -> PathBuf {
         "/usr/bin/google-chrome",
         "/usr/bin/chromium",
         "/usr/bin/chromium-browser",
-        // The Windows runner image ships Chrome and Edge in these two places.
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     ];
     for c in candidates {
         if Path::new(c).exists() {

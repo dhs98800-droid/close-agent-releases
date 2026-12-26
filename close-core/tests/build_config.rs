@@ -505,51 +505,7 @@ fn every_lock_digest_agrees_with_the_manifest() {
         );
         checked += 1;
     }
-    // A neutral source package ships every lock with url/sha256 emptied
-    // (scripts/package-source.sh) and scripts/verify-source-package.py refuses
-    // a package that keeps one, so that tree has no pin to compare. The vacuity
-    // guard therefore only fires when the tree does pin something somewhere: a
-    // lock that carries a digest the manifest no longer knows about means the
-    // pin moved out of the manifest, which is what this test exists to catch.
-    assert!(
-        checked > 0 || !any_lock_carries_a_digest(),
-        "no lock carries a digest while the tree pins one - the agreement this test checks is vacuous"
-    );
-}
-
-/// True when at least one `build/runtime-lock/*.json` pins a digest.
-///
-/// The manifest is the pin; the locks are resolved per-target answers that a
-/// neutral source package empties wholesale. When nothing anywhere carries a
-/// digest there is nothing to disagree about.
-fn any_lock_carries_a_digest() -> bool {
-    let dir = repo().join("build/runtime-lock");
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(_) => return false,
-    };
-    for entry in entries.filter_map(|e| e.ok()) {
-        if entry.path().extension().and_then(|s| s.to_str()) != Some("json") {
-            continue;
-        }
-        let raw = match std::fs::read_to_string(entry.path()) {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-        let doc: serde_json::Value = match serde_json::from_str(&raw) {
-            Ok(d) => d,
-            Err(_) => continue,
-        };
-        if let Some(resources) = doc["resources"].as_array() {
-            if resources
-                .iter()
-                .any(|r| !r["sha256"].as_str().unwrap_or("").is_empty())
-            {
-                return true;
-            }
-        }
-    }
-    false
+    assert!(checked > 0, "no lock carries a digest - the agreement this test checks is vacuous");
 }
 /// A lock file left behind for a target that was renamed or removed is worse
 /// than no lock: `build.sh` would read a resolved answer for a platform it no

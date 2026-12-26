@@ -86,8 +86,8 @@ pub fn build_summary_prompt(conversation: &str, previous_summary: Option<&str>) 
 /// prompt/parser drift becomes a test failure instead of a production bug.
 pub const DONE_CONTRACT: &str = "
 TERMINATION CONTRACT:
-- The LAST non-empty line of your reply is exactly [DONE], alone, with no earlier [DONE].
-- [DONE] means complete and verified; otherwise keep working. Cannot finish -> [FAILED]. Blocked -> [BLOCKED].";
+- The LAST non-empty line of your reply is exactly [DONE], alone; no earlier [DONE].
+- [DONE] = complete and verified; else keep working. Cannot finish -> [FAILED]. Blocked -> [BLOCKED].";
 
 /// v1.0.104 (audit **C-09 / P3-3**): the maximum-steps wrap-up prompt.
 ///

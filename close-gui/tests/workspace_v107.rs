@@ -349,8 +349,6 @@ async fn api_requires_the_api_token() {
 // Terminal stream
 // ---------------------------------------------------------------------------
 
-#[cfg(unix)]
-
 #[tokio::test]
 async fn exec_streams_real_output_and_the_exit_code() {
     let dir = temp_dir("exec");
@@ -374,8 +372,6 @@ async fn exec_streams_real_output_and_the_exit_code() {
     assert!(text.contains("oops"), "stderr missing: {text}");
     assert!(text.contains("\"code\":3"), "exit code missing: {text}");
 }
-
-#[cfg(unix)]
 
 #[tokio::test]
 async fn exec_output_is_capped_with_a_single_notice() {
@@ -419,8 +415,6 @@ async fn exec_output_is_capped_with_a_single_notice() {
     );
     assert!(text.contains("\"type\":\"exit\""), "the exit frame must still arrive");
 }
-
-#[cfg(unix)]
 
 #[tokio::test]
 async fn exec_without_cwd_uses_the_workspace_root_not_process_cwd() {

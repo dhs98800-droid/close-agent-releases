@@ -37,7 +37,6 @@ fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-#[cfg(unix)]
 #[test]
 fn doctor_json_reports_a_healthy_install() {
     let root = isolated("doctor-ok");

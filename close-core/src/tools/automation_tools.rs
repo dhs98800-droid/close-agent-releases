@@ -146,7 +146,7 @@ impl Tool for ScheduleCreateTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "schedule_create".into(),
-            description: "Create a durable scheduled task or reminder. It delivers a prompt to a session; at each occurrence the prompt arrives as a user message from the scheduler; after downtime only the latest missed occurrence is delivered. Returns the task id and next occurrence (UTC scheduledAt and scheduledAtLocal). Pass timing {kind: after|at|every|daily|weekly|cron|rrule,...} or an RFC 5545 rrule string; target defaults to this_session.".into(),
+            description: "Create a scheduled task or reminder. It delivers a prompt to a session; at each occurrence the prompt arrives as a user message from the scheduler; after downtime only the latest missed occurrence is delivered. Returns the task id and next occurrence (UTC scheduledAt and scheduledAtLocal). Pass timing {kind: after|at|every|daily|weekly|cron|rrule,...} or an RFC 5545 rrule string; target defaults to this_session.".into(),
             parameters: object_schema(
                 vec!["title", "prompt", "timing"],
                 json!({
@@ -208,7 +208,7 @@ impl Tool for ScheduleListTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "schedule_list".into(),
-            description: "List scheduled tasks. Host-wide, active first ordered by scheduledAt; optional active filter and pagination.".into(),
+            description: "List scheduled tasks.".into(),
             parameters: object_schema(
                 vec![],
                 json!({
@@ -242,7 +242,7 @@ impl Tool for ScheduleViewTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "schedule_view".into(),
-            description: "View one scheduled task. Reading by id never activates its target session.".into(),
+            description: "Show one scheduled task.".into(),
             parameters: object_schema(vec!["id"], json!({ "id": str_param("Task id returned by schedule_create or schedule_list.") })),
         }
     }
@@ -261,7 +261,7 @@ impl Tool for ScheduleEditTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "schedule_edit".into(),
-            description: "Edit, pause, resume or delete a scheduled task. Only create or modify scheduled tasks at the user's explicit request. update applies the provided fields (at least one of title, prompt, timing/rrule, target, active); active=false pauses, active=true resumes only when a future occurrence exists. delete removes the task.".into(),
+            description: "Edit or delete a scheduled task. Only create or modify scheduled tasks at the user's explicit request. update applies the provided fields (at least one of title, prompt, timing/rrule, target, active); active=false pauses, active=true resumes only when a future occurrence exists. delete removes the task.".into(),
             parameters: object_schema(
                 vec!["id", "action"],
                 json!({
@@ -359,7 +359,7 @@ impl Tool for GetGoalTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "get_goal".into(),
-            description: "Read the current session goal. Returns the id and revision that update_goal requires.".into(),
+            description: "Read the current goal and revision. Returns the id and revision that update_goal requires.".into(),
             parameters: object_schema(vec![], json!({})),
         }
     }
@@ -378,7 +378,7 @@ impl Tool for CreateGoalTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "create_goal".into(),
-            description: "Create a durable goal with automatic continuation rounds. Use it when the direct human request is a long-running objective, even if the user did not say goal; not for single-turn work.".into(),
+            description: "Create a durable goal. Use it when the direct human request is a long-running objective, even if the user did not say goal; not for single-turn work.".into(),
             parameters: object_schema(
                 vec!["objective"],
                 json!({
@@ -406,7 +406,7 @@ impl Tool for UpdateGoalTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "update_goal".into(),
-            description: "Edit, pause, resume, complete or block the current goal. Actions: edit, pause, resume, complete, blocked. Use goal_id and revision from get_goal. Mark complete only when the objective is actually achieved. Mark blocked only after the same blocking condition persists for at least 3 consecutive goal rounds and give a concrete blocked_reason.".into(),
+            description: "Edit, pause, resume, complete or block the goal.".into(),
             parameters: object_schema(
                 vec!["goal_id", "revision", "action"],
                 json!({
@@ -513,7 +513,7 @@ impl Tool for TeamTaskCreateTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "team_task_create".into(),
-            description: "Create a shared team task. One unowned pending task on the Team board; use blocked_by task ids to order work and write_scopes (workspace-relative prefixes) to record advisory file ownership.".into(),
+            description: "Create a shared team task.".into(),
             parameters: object_schema(
                 vec!["subject", "description"],
                 json!({
@@ -542,7 +542,7 @@ impl Tool for TeamTaskListTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "team_task_list".into(),
-            description: "List shared team tasks. Includes readiness, owner, revision, blockers and write-scope warnings.".into(),
+            description: "List shared team tasks.".into(),
             parameters: object_schema(
                 vec![],
                 json!({
@@ -577,7 +577,7 @@ impl Tool for TeamTaskGetTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "team_task_get".into(),
-            description: "Read one shared team task. Get its complete latest value before changing or executing it.".into(),
+            description: "Read one shared team task.".into(),
             parameters: object_schema(vec!["task_id"], json!({ "task_id": str_param("Shared task id.") })),
         }
     }
@@ -595,7 +595,7 @@ impl Tool for TeamTaskUpdateTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "team_task_update".into(),
-            description: "Compare-and-set a shared team task action. Use the latest revision from team_task_get or team_task_list. Workflow: list, get, claim with the current revision, perform the work, then complete. Task readiness never starts an owner; send a message when another agent must act.".into(),
+            description: "Edit a shared team task through a compare-and-set action.".into(),
             parameters: object_schema(
                 vec!["task_id", "expected_revision", "action"],
                 json!({
@@ -691,7 +691,7 @@ impl Tool for WorkflowTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "workflow".into(),
-            description: "Run a workflow definition that fans out subagents. Named or inline DAG of agent/tool/shell/script/map steps returning its final JSON value. Use ONLY when the user explicitly asks for a workflow or large multi-agent orchestration; for one or two delegations prefer spawn_agent. Steps read {{args.x}}, {{item}} and {{steps.<id>}}; run_in_background returns an owned job id immediately.".into(),
+            description: "Run a workflow DAG of subagents. Named or inline DAG of agent/tool/shell/script/map steps returning its final JSON value. Use ONLY when the user explicitly asks for a workflow or large multi-agent orchestration; for one or two delegations prefer spawn_agent. Steps read {{args.x}}, {{item}} and {{steps.<id>}}; run_in_background returns an owned job id immediately.".into(),
             parameters: object_schema(
                 vec!["definition"],
                 json!({
@@ -854,7 +854,7 @@ impl Tool for RalphTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "ralph".into(),
-            description: "Run a fresh-agent Ralph loop toward an objective. Each round starts a new child with no conversation seed and receives only the previous bounded structured handoff; the shared workspace is the durable memory. Use ONLY when the direct human explicitly asks for a Ralph loop or fresh-agent iterative execution. Completion and blockers are worker reports, not independent verification.".into(),
+            description: "Run a fresh-agent loop. Each round starts a new child with no conversation seed and receives only the previous bounded structured handoff; the shared workspace is the durable memory. Use ONLY when the direct human explicitly asks for a Ralph loop or fresh-agent iterative execution. Completion and blockers are worker reports, not independent verification.".into(),
             parameters: object_schema(
                 vec!["objective"],
                 json!({

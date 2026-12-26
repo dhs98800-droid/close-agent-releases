@@ -182,18 +182,16 @@ impl Tool for ReadMediaTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "read_media".into(),
-            description: "Read a local video or audio file as multimodal content you can inspect. \
-                This tool never opens a player, a preview window or any foreground window. \
-                Pass paths to local video files (.mp4, .mov, .webm, .mkv, .avi, ...) or audio \
-                files (.mp3, .wav, .m4a, .ogg, .flac, ...). Video is sampled into evenly spaced \
-                JPEG frames when ffmpeg/ffprobe are installed, and those frames are attached to \
-                your next request as image content; on the Gemini wire raw video can be attached \
-                inline when ffmpeg is missing. Audio is attached as an input_audio content part \
-                on the OpenAI-compatible wire (wav and mp3 directly; other containers require \
-                ffmpeg to transcode) or as inlineData on the Gemini wire. The Anthropic Messages \
-                wire cannot carry audio or video. If a required local runtime is missing, the \
-                result says what could not be attached and why. This tool is available only when \
-                the active model declares video or audio support."
+            description: "Read local video or audio as multimodal content you can inspect. \
+ Pass local video (.mp4, .mov, .webm, .mkv, .avi) or audio (.mp3, .wav, .m4a, \
+ .ogg, .flac) paths. Video is sampled into evenly spaced JPEG frames when \
+ ffmpeg/ffprobe are installed, and those frames attach to your next request as \
+ image content; audio attaches as an input-audio part on chat-completions wires \
+ or inline data on native inline-data wires. If a runtime is missing or the wire \
+ cannot carry the media, the result says what was NOT attached and why. The tool \
+ result always states truthfully whether the media was attached. Available only \
+ when the active model declares video or audio support. For images and text use \
+ read_file."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["path"],

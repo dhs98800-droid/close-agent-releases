@@ -133,7 +133,7 @@ intercept = "off"
 judge_enabled = false
 sandbox = "workspace"
 "#,
-        cache = cache.display().to_string().replace('\\', "\\\\")
+        cache = cache.display()
     );
     std::fs::write(home.join("config.toml"), cfg).unwrap();
 }

@@ -733,16 +733,7 @@ fn all_tasks_run_without_explicit_cap() {
 /// macOS) and the assertions compare paths literally.
 fn git_repo(commit: bool) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
-    // git reports `C:/...`; canonicalize returns `\\?\C:\...` on Windows, and
-    // the two spellings would never compare equal.
-    let root = {
-        let c = dir.path().canonicalize().expect("canonicalize tempdir");
-        let t = c.to_string_lossy().to_string();
-        match t.strip_prefix(r"\\?\") {
-            Some(rest) => PathBuf::from(rest),
-            None => c,
-        }
-    };
+    let root = dir.path().canonicalize().expect("canonicalize tempdir");
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
             .args(args)

@@ -123,7 +123,7 @@ impl Tool for DocumentReadTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "document_read".into(),
-            description: "Read a document and return its text or structured JSON. Does not modify it; supports docx, xlsx, pptx, pdf, odt, ods, odp, md, txt, csv and html.".into(),
+            description: "Read a document's text or JSON. Does not modify it; supports docx, xlsx, pptx, pdf, odt, ods, odp, md, txt, csv and html.".into(),
             parameters: object_schema(
                 vec!["input"],
                 serde_json::json!({
@@ -212,7 +212,7 @@ impl Tool for DocumentCreateTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "document_create".into(),
-            description: "Create a new document file from structured content or Markdown. Formats: docx, xlsx, pptx, pdf, md, html, txt, csv, json; content may be blocks, sheets, slides or markdown/CSV.".into(),
+            description: "Create a document file. Formats: docx, xlsx, pptx, pdf, md, html, txt, csv, json; content may be blocks, sheets, slides or markdown/CSV.".into(),
             parameters: object_schema(
                 vec!["format", "path"],
                 serde_json::json!({
@@ -297,7 +297,7 @@ impl Tool for DocumentConvertTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "document_convert".into(),
-            description: "Create a converted copy of a document in another format. Supported: docx/pdf/txt/md/html; xlsx/csv/pdf/md/html; pptx/pdf/md/html. Returns a temporary file to copy with the shell; input is not modified.".into(),
+            description: "Create a converted copy of a document. Supported: docx/pdf/txt/md/html; xlsx/csv/pdf/md/html; pptx/pdf/md/html. Returns a temporary file to copy with the shell; input is not modified.".into(),
             parameters: object_schema(
                 vec!["input", "format"],
                 serde_json::json!({
@@ -386,7 +386,7 @@ impl Tool for DocumentRenderTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "document_render".into(),
-            description: "Render document pages, slides or worksheet areas as PNG images. Returns saved_path and image lines you can view. Built-in preview renderer; renderer libreoffice/poppler use installed binaries.".into(),
+            description: "Render document pages to PNG. Returns saved_path and image lines you can view. Built-in preview renderer; renderer libreoffice/poppler use installed binaries.".into(),
             parameters: object_schema(
                 vec!["input"],
                 serde_json::json!({
@@ -536,7 +536,7 @@ impl Tool for DocumentRecalculateTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "document_recalculate".into(),
-            description: "Recompute spreadsheet formulas and return a temporary workbook. Copy it with the shell; the input is not modified.".into(),
+            description: "Recalculate spreadsheet formulas. Copy it with the shell; the input is not modified.".into(),
             parameters: object_schema(
                 vec!["input", "format"],
                 serde_json::json!({

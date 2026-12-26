@@ -1035,11 +1035,11 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "close-abi"
-version = "4.4.0"
+version = "4.5.0"
 
 [[package]]
 name = "close-app"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "anyhow",
  "close-core",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "close-app-server"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1064,7 +1064,7 @@ dependencies = [
 
 [[package]]
 name = "close-cli"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "close-core"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1137,7 +1137,7 @@ dependencies = [
 
 [[package]]
 name = "close-dist"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "anyhow",
  "close-runtime",
@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "close-gui"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1180,7 +1180,7 @@ dependencies = [
 
 [[package]]
 name = "close-lsp"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "close-mcp"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1208,7 +1208,7 @@ dependencies = [
 
 [[package]]
 name = "close-microkernel"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1229,7 +1229,7 @@ dependencies = [
 
 [[package]]
 name = "close-plugins"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1252,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "close-runtime"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "anyhow",
  "close-abi",
@@ -3064,7 +3064,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hello-plugin"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "wasmtime",
 ]

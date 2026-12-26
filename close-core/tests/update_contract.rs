@@ -808,8 +808,6 @@ fn plan_for(kind: PackageKind, tmp: &Path) -> InstallPlan {
     }
 }
 
-#[cfg(unix)]
-
 #[test]
 fn the_posix_helper_waits_probes_swaps_and_rolls_back() {
     let tmp = tempfile::tempdir().expect("tmp");
@@ -833,8 +831,6 @@ fn the_posix_helper_waits_probes_swaps_and_rolls_back() {
     assert!(!s.contains(".toml"), "the helper must not touch config files");
     assert!(!s.contains("api_key"), "the helper must not touch keys");
 }
-
-#[cfg(unix)]
 
 #[test]
 fn the_appimage_helper_replaces_the_file_and_keeps_it_executable() {
@@ -933,10 +929,6 @@ fn service_with(tmp: &Path, bytes: &[u8], kind: &str) -> (Arc<Service>, Arc<Fake
     (svc, t, app)
 }
 
-// v4.4.0: a .app install tree is not Linux's shape (an AppImage is a FILE,
-// see native_kind()), so these four plan/stage tests are unix-macOS/Windows.
-#[cfg(not(target_os = "linux"))]
-#[cfg(unix)]
 #[test]
 fn the_service_walks_the_contract_and_stages_inside_the_install_volume() {
     let tmp = tempfile::tempdir().expect("tmp");
@@ -1200,9 +1192,6 @@ fn the_helper_rolls_back_when_the_new_build_never_reports_health() {
     assert!(!plan.staging_root().exists(), "a rollback also cleans the staging copy");
 }
 
-// v4.4.0: a .app install tree is not Linux's shape (an AppImage is a FILE,
-// see native_kind()), so these four plan/stage tests are unix-macOS/Windows.
-#[cfg(not(target_os = "linux"))]
 #[test]
 fn a_build_that_is_not_an_install_tree_refuses_to_install_itself() {
     // `cargo tauri dev` / a standalone `close-gui` runs from a plain directory:
@@ -1224,9 +1213,6 @@ fn a_build_that_is_not_an_install_tree_refuses_to_install_itself() {
 
 /// v3.1.2 (P2-14): planning must NOT report the helper as started — the
 /// state machine only reaches Relaunching after spawn_helper really succeeded.
-// v4.4.0: a .app install tree is not Linux's shape (an AppImage is a FILE,
-// see native_kind()), so these four plan/stage tests are unix-macOS/Windows.
-#[cfg(not(target_os = "linux"))]
 #[test]
 fn p2_14_prepare_install_does_not_advance_to_relaunching_before_the_helper_is_spawned() {
     let tmp = tempfile::tempdir().expect("tmp");
@@ -1247,9 +1233,6 @@ fn p2_14_prepare_install_does_not_advance_to_relaunching_before_the_helper_is_sp
 
 /// v3.1.2 (P2-14): a failed hand-over must leave the busy state so the next
 /// check / retry is not blocked for the rest of the process.
-// v4.4.0: a .app install tree is not Linux's shape (an AppImage is a FILE,
-// see native_kind()), so these four plan/stage tests are unix-macOS/Windows.
-#[cfg(not(target_os = "linux"))]
 #[test]
 fn p2_14_failed_handover_leaves_the_busy_state_and_allows_a_new_check() {
     let tmp = tempfile::tempdir().expect("tmp");

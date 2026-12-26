@@ -676,8 +676,6 @@ fn bg_stop_does_not_report_an_idle_waiter_for_a_finished_proc_job() {
 // #18 workspace api_exec timeout — kill the whole process tree
 // ===========================================================================
 
-#[cfg(unix)]
-
 #[tokio::test]
 async fn workspace_exec_timeout_kills_descendant_processes() {
     init_env();

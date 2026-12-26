@@ -1,11 +1,6 @@
 //! The handshake's revision check, driven against real child processes that
 //! answer `@initialize` incorrectly.
 
-// The fixtures are POSIX shell scripts (/bin/sh -c): the transport
-// these exercise only exists at a real process boundary, and there is no
-// equivalent scripted server on a host without a POSIX shell.
-#![cfg(unix)]
-
 use close_mcp::client::{McpClient, StdioTransport, PROTOCOL_VERSION};
 use close_mcp::session::ServerTimeouts;
 

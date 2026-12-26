@@ -433,11 +433,7 @@ impl Tool for GrepFilesTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "grep_files".into(),
-            description: "Search file contents. The query is a REGEX (Rust syntax): \
-                'fn \\w+\\(', 'Foo|Bar', '^import'. .gitignore (including nested ones, a \
-                parent directory's, and .ignore files) decides what is skipped, so build \
-                output the repository ignores is not searched and a directory it does not \
-                ignore is. Returns matching lines with file:line and surrounding context."
+            description: "Search file contents by regex. The query is a REGEX (Rust syntax): 'fn \\w+\\(', 'Foo|Bar', '^import'. .gitignore (including nested ones, a parent directory's, and .ignore files) decides what is skipped, so build output the repository ignores is not searched and a directory it does not ignore is. Returns matching lines with file:line and surrounding context."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["query"],
@@ -616,10 +612,7 @@ impl Tool for FindSymbolTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "find_symbol".into(),
-            description: "Find where a symbol is defined across the codebase. \
-                Covers functions, classes, structs, traits and constants; returns file:line \
-                for definition sites. Use this instead of grep when you need the declaration \
-                of a name before editing it."
+            description: "Find a symbol's definition. Covers functions, classes, structs, traits and constants; returns file:line for definition sites. Use this instead of grep when you need the declaration of a name before editing it."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["symbol"],
@@ -716,9 +709,7 @@ impl Tool for FindReferencesTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "find_references".into(),
-            description: "Find where a symbol is used across the codebase. Covers imports, calls, \
-                field accesses and type annotations; returns file:line for every usage site. \
-                Use this BEFORE modifying a function/class to know the blast radius."
+            description: "Find a symbol's usages. Covers imports, calls, field accesses and type annotations; returns file:line for every usage site. Use this BEFORE modifying a function/class to know the blast radius."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["symbol"],

@@ -18,8 +18,8 @@ impl Tool for PythonExecTool {
         ToolSpec {
             name: "python_exec".into(),
             description: "Execute a Python code snippet or script on the user's machine. \
-                Use to check the Python environment (e.g. import sys; print(sys.version)), \
-                run calculations, process data, or verify installed packages."
+ Use to check the Python environment (e.g. import sys; print(sys.version)), \
+ run calculations, process data, or verify installed packages."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["code"],

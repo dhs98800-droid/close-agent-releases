@@ -73,7 +73,6 @@ fn shell_command_touching_close_data_is_blocked() {
 }
 
 // Same bypass, reached through `~` instead of an absolute path.
-#[cfg(unix)]
 #[test]
 fn tilde_command_touching_close_data_is_blocked() {
     let _guard = crate::test_support::lock_env();

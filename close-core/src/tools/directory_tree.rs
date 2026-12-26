@@ -14,8 +14,8 @@ impl Tool for DirectoryTreeTool {
         ToolSpec {
             name: "directory_tree".into(),
             description: "Generate a tree view of a directory structure. Shows subdirectories \
-                and files with sizes in a compact format. Useful for understanding project \
-                layout and locating files at a glance."
+ and files with sizes in a compact format. Useful for understanding project \
+ layout and locating files at a glance."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["path"],

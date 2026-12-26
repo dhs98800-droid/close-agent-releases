@@ -822,17 +822,8 @@ pub fn bwrap_profile_args(policy: &Policy) -> Vec<String> {
     if policy.mode() == SandboxMode::Workspace {
         args.push("--tmpfs".to_string());
         args.push("/tmp".to_string());
-        // v4.4.0: the same writable set the landlock backend grants — the
-        // workspace, the additional roots and the host temp dir. Binding only
-        // the workspace left TMPDIR read-only inside the sandbox (the root is
-        // --ro-bind'ed), so a `cargo test` child died with EROFS creating its
-        // temporary directory. /tmp is the tmpfs above.
-        let tmp_root = canonical_path(Path::new("/tmp"));
-        if let Ok(roots) = writable_roots(policy) {
+        if let Ok(roots) = workspace_writable_roots(policy) {
             for root in roots {
-                if root == tmp_root {
-                    continue;
-                }
                 let s = root.to_string_lossy().to_string();
                 args.push("--bind".to_string());
                 args.push(s.clone());

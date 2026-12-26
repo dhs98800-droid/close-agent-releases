@@ -106,8 +106,6 @@ fn run(def: &WorkflowDefinition, host: &RuntimeWorkflowHost, cwd: &str, session:
     workflow::execute_definition(def, &Value::Null, &opts, host).unwrap()
 }
 
-#[cfg(unix)]
-
 #[test]
 fn workflow_shell_runs_in_the_workflow_workspace() {
     init_env();
@@ -130,8 +128,6 @@ fn workflow_shell_runs_in_the_workflow_workspace() {
         "shell step must run in the workflow workspace, got {out:?}"
     );
 }
-
-#[cfg(unix)]
 
 #[test]
 fn workflow_shell_chaining_keeps_stdout_lines_that_look_like_envelope_markers() {
@@ -210,8 +206,6 @@ fn workflow_shell_step_is_refused_by_tool_guard_deny() {
     assert!(err.contains("TOOL_GUARD_DENIED"), "expected guard deny, got {err}");
     assert!(!ws.path().join("marker.txt").exists(), "denied shell must not run");
 }
-
-#[cfg(unix)]
 
 #[test]
 fn workflow_tool_step_is_refused_by_tool_guard_and_writes_are_journaled() {

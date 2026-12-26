@@ -22,26 +22,13 @@ impl Tool for ShowImageTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "show_image".into(),
-            description: "Render a local image so the USER sees it; the call alone only fills \
-                the tool card — copy the returned \"image: ![](/abs/path)\" line into your \
-                answer where the figure belongs. \
-                This is a LAYOUT tool: it changes what the user sees and returns \
-                only text. It does NOT show the image to you — you cannot read, \
-                inspect or analyse a picture by calling it. Use it for screenshots, \
-                charts and diagrams you produced, when the image itself is part of \
-                what you are delivering. \
-                \
-                To LOOK at a picture yourself: call `read_file` on it (an image file \
-                is attached to your context as multimodal content automatically), or \
-                call `screenshot` again — a fresh screenshot is attached the same way. \
-                Never call show_image in order to find out what an image contains. \
-                \
-                Placement: this tool call finishes before your answer is written, so \
-                the position of the call does not control layout. The returned line \
-                `image: ![caption](/abs/path.png#w=N)` does: copy it into your answer \
-                at the point the figure belongs. Images placed between two paragraphs \
-                render between them, clamped to the text column; consecutive images \
-                become one collage."
+            description: "Render an image for the USER; copy the returned paste line into your answer. \
+ This is a layout tool for the user's view: it returns text, not a picture to inspect. \
+ Use it for screenshots, charts and diagrams you produced when the image is part of \
+ what you deliver. To look at a picture yourself call `read_file` on its path; the \
+ tool result states truthfully whether it was attached. Placement: copy the returned \
+ `image: ![caption](/abs/path.png#w=N)` line into your answer where the figure belongs; \
+ consecutive images render as one collage."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["paths"],

@@ -15,9 +15,9 @@ impl Tool for JsonQueryTool {
         ToolSpec {
             name: "json_query".into(),
             description: "Read/query JSON without Python. Provide `path` (a .json file) or \
-                `json` (inline text), plus a dot path like $.users[0].name or $.items[*].id \
-                (RFC 6901 pointers such as /users/0/name also work). Actions: get (default), \
-                keys, length, type, pretty. Read-only; edit JSON with the file tools."
+ `json` (inline text), plus a dot path like $.users[0].name or $.items[*].id \
+ (RFC 6901 pointers such as /users/0/name also work). Actions: get (default), \
+ keys, length, type, pretty. Read-only; edit JSON with the file tools."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec![],

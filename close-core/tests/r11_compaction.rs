@@ -133,7 +133,6 @@ fn compactions(events: &[serde_json::Value]) -> Vec<&serde_json::Value> {
         .collect()
 }
 
-#[cfg(unix)]
 #[test]
 fn two_hundred_steps_compact_at_least_twice_and_keep_progress_and_files() {
     let run = drive(200, 8_192, 150, "long");

@@ -220,21 +220,8 @@ fn clicking_the_button_in_the_reported_state_cancels() {
     )
     .expect("write harness");
 
-    // Node has neither `load` nor `print` (both are JavaScriptCore builtins the
-    // harness is written against), so it runs behind a two-line shim instead.
-    let entry = if kind == "node" {
-        let shim = "const fs=require('fs'),vm=require('vm');\n\
-global.load=(p)=>vm.runInThisContext(fs.readFileSync(p,'utf8'),{filename:p});\n\
-global.print=(...a)=>console.log(...a);\n\
-require('./composer_stop.harness.js');\n";
-        std::fs::write(dir.join("run_harness.js"), shim).expect("write node shim");
-        "run_harness.js"
-    } else {
-        "composer_stop.harness.js"
-    };
-
     let out = Command::new(&program)
-        .arg(entry)
+        .arg("composer_stop.harness.js")
         .current_dir(&dir)
         .output()
         .unwrap_or_else(|e| panic!("cannot run {kind}: {e}"));

@@ -286,7 +286,7 @@ fn workflow_cli_runs_shell_definition_and_records_run() {
     assert_eq!(saved["name"], "echo-flow");
 
     let ran = run_json(&e, &["workflow", "run", "echo-flow", "--session", "wf-cli-session", "--json"]);
-    assert_eq!(ran["status"], "completed", "{ran}");
+    assert_eq!(ran["status"], "completed");
     assert_eq!(ran["agents_started"], 0);
     let result = ran["result"].as_str().unwrap_or("");
     assert!(result.contains("hello-flow"), "result: {ran}");

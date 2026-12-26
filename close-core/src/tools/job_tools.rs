@@ -18,7 +18,7 @@ impl Tool for JobListTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "job_list".into(),
-            description: "List your background jobs with ids, kinds and statuses. Includes running and finished jobs.".into(),
+            description: "List background jobs. Includes running and finished jobs.".into(),
             parameters: object_schema(Vec::<&str>::new(), serde_json::json!({})),
         }
     }
@@ -60,7 +60,7 @@ impl Tool for JobOutputTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "job_output".into(),
-            description: "Read a background job's output. Starts at the last offset; optionally wait for the job to finish.".into(),
+            description: "Read a job's output. Starts at the last offset; optionally wait for the job to finish.".into(),
             parameters: object_schema(
                 vec!["job_id"],
                 serde_json::json!({
@@ -112,7 +112,7 @@ impl Tool for JobKillTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "job_kill".into(),
-            description: "Stop a running background job and request its cancellation.".into(),
+            description: "Stop a background job.".into(),
             parameters: object_schema(
                 vec!["job_id"],
                 serde_json::json!({

@@ -1088,8 +1088,6 @@ fn app_with_escalation(
     (state.clone(), router(state), token)
 }
 
-#[cfg(unix)]
-
 #[tokio::test]
 async fn sandbox_escalation_approval_binds_to_the_real_call_and_executes() {
     let _serial = SERIAL.lock().await;

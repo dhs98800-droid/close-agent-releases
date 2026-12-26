@@ -17,6 +17,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     env:
+      CLOSE_CODE_HOME: ${{ runner.temp }}/close-e2e/home
+      CLOSE_CODE_DATA_DIR: ${{ runner.temp }}/close-e2e/data
       CARGO_BUILD_JOBS: "2"
       NO_COLOR: "1"
     steps:
@@ -36,12 +38,7 @@ jobs:
 
       - name: Prepare isolated data dirs
         shell: bash
-        run: |
-          # runner.* is not in scope in a job-level env block; export it here so
-          # every later step inherits the same isolated home/data pair.
-          echo "CLOSE_CODE_HOME=$RUNNER_TEMP/close-e2e/home" >> "$GITHUB_ENV"
-          echo "CLOSE_CODE_DATA_DIR=$RUNNER_TEMP/close-e2e/data" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/close-e2e/home" "$RUNNER_TEMP/close-e2e/data"
+        run: mkdir -p "$CLOSE_CODE_HOME" "$CLOSE_CODE_DATA_DIR"
 
       - name: CLI end-to-end suites
         run: cargo test -p close-cli --test launch_contract --test v320_cli_i18n --test style_contract --test g07_tui_commands --test tui_scenarios --test v300_cli_parity --test g07_tool_surface_parity -- --test-threads=1

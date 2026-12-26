@@ -62,14 +62,7 @@ impl Tool for RunShellTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "run_shell".into(),
-            description: "Run a shell command and capture stdout/stderr. \
-                It runs in a working directory; commands include npm/pytest/go/tsc/make/git/python \
-                and others; the timeout \
-                defaults to [tools] default_tool_timeout_secs (120s) and may be raised up to \
-                [tools] max_tool_timeout_secs (3600s); on timeout the process tree is killed and \
-                the CALL fails (the turn continues). Optional stdin, per-command env vars, and \
-                live streaming. Use this to run tests, linters, type-checkers and builds that are \
-                not python/cargo."
+            description: "Run a shell command. It runs in a working directory; commands include npm/pytest/go/tsc/make/git/python and others; the timeout defaults to [tools] default_tool_timeout_secs (120s) and may be raised up to [tools] max_tool_timeout_secs (3600s); on timeout the process tree is killed and the CALL fails (the turn continues). Optional stdin, per-command env vars, and live streaming. Use this to run tests, linters, type-checkers and builds that are not python/cargo."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["command"],
@@ -942,19 +935,12 @@ mod v312_p2c_tests {
         let blocker = dir.path().join("not_a_dir");
         std::fs::write(&blocker, b"x").unwrap();
         let prev = std::env::var_os("TMPDIR");
-        // std::env::temp_dir() reads TMP, then TEMP, on Windows.
-        let prev_tmp = std::env::var_os("TMP");
         std::env::set_var("TMPDIR", &blocker);
-        std::env::set_var("TMP", &blocker);
         let big = "x\n".repeat(3000);
         let (summary, path) = truncate_output(&big);
         match prev {
             Some(v) => std::env::set_var("TMPDIR", v),
             None => std::env::remove_var("TMPDIR"),
-        }
-        match prev_tmp {
-            Some(v) => std::env::set_var("TMP", v),
-            None => std::env::remove_var("TMP"),
         }
         assert!(path.is_none(), "a failed write must not hand back a path: {path:?}");
         assert!(

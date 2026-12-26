@@ -4,18 +4,18 @@ impl Tool for SpawnAgentTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "spawn_agent".into(),
-            description: "Spawn sub-agents to handle independent sub-tasks concurrently. \
-                USE THIS for large-directory exploration, multi-file research, API \
-                auditing, and any independent, well-scoped, self-contained sub-tasks \
-                (explore a directory, research an API, audit a file, draft a design) \
-                so you keep your own context focused. Launch SEVERAL in ONE message \
-                to run in PARALLEL — they execute concurrently and return when all complete. \
-                Returns a concise summary for each; sub-agents may also write report files. \
-                A sub-agent may itself spawn one further level (max depth 2). \
-                When ONE call dispatches two or more sub-tasks inside a git repository, \
-                each sub-agent runs in its own git worktree (own branch, own cwd) so \
-                parallel edits cannot collide; the worktree is kept for inspection \
-                unless worktree_cleanup is set."
+            description: "Spawn parallel sub-agents for subtasks. \
+ USE THIS for large-directory exploration, multi-file research, API \
+ auditing, and any independent, well-scoped, self-contained sub-tasks \
+ (explore a directory, research an API, audit a file, draft a design) \
+ so you keep your own context focused. Launch SEVERAL in ONE message \
+ to run in PARALLEL — they execute concurrently and return when all complete. \
+ Returns a concise summary for each; sub-agents may also write report files. \
+ A sub-agent may itself spawn one further level (max depth 2). \
+ When ONE call dispatches two or more sub-tasks inside a git repository, \
+ each sub-agent runs in its own git worktree (own branch, own cwd) so \
+ parallel edits cannot collide; the worktree is kept for inspection \
+ unless worktree_cleanup is set."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["tasks"],

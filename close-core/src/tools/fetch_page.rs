@@ -36,10 +36,7 @@ impl Tool for FetchPageTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "fetch_page".into(),
-            description: "Fetch a single URL and return its status, title and readable text. \
-                Use this to verify a locally served page (e.g. http://127.0.0.1:PORT/index.html) returns 200 \
-                and contains the expected markers. Also supports JSON/REST calls: method, headers, body/json, \
-                timeout_secs. Args: url (required)."
+            description: "Fetch a URL's status, title and text. Use this to verify a locally served page (e.g. http://127.0.0.1:PORT/index.html) returns 200 and contains the expected markers. Also supports JSON/REST calls: method, headers, body/json, timeout_secs. Args: url (required)."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["url"],

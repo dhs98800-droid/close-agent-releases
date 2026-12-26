@@ -67,14 +67,6 @@ fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).to_string()
 }
 
-
-/// TOML basic strings need their backslashes escaped: a Windows temp path is
-/// full of them, and an unescaped one is a parse error ("invalid unicode
-/// 8-digit hex code") that drops the whole config.
-fn toml_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
 #[test]
 fn auth_set_stores_a_keyring_reference_and_provider_resolves_it() {
     let ctx = Ctx::new("set");
@@ -134,7 +126,7 @@ auto_load = false
 intercept = "off"
 judge_enabled = false
 "#,
-        toml_escape(&cache.display().to_string())
+        cache.display()
     );
     std::fs::write(ctx.home.join("config.toml"), cfg).unwrap();
     let ask = ctx.run(&["ask", "--steps", "1", "use stored key"]);

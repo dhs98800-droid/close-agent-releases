@@ -14,9 +14,7 @@ impl Tool for ConsultAdvisorTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "consult_advisor".into(),
-            description: "Ask the ADVISOR model to review your plan or risky choice. \
-                It cannot see files or run tools, so pass what it needs in context. Use it when a \
-                bug resists two fixes, two designs compete, or you are unsure the task is done."
+            description: "Ask the ADVISOR model to review a plan. It cannot see files or run tools, so pass what it needs in context. Use it when a bug resists two fixes, two designs compete, or you are unsure the task is done."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["question"],

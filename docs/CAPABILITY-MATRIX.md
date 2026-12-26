@@ -1,6 +1,6 @@
-# Capability coverage — what this tree actually has (4.4.x)
+# Capability coverage — what this tree actually has (4.5.x)
 
-This page lists the **local** CLI/TUI/desktop capabilities Close Agent **4.4.x** actually ships. It is
+This page lists the **local** CLI/TUI/desktop capabilities Close Agent **4.5.x** actually ships. It is
 a status table, not a benchmark: a checked capability is one that exists in code and is reachable
 from the product (GUI, CLI, API or MCP/SDK surface). Entries that are narrower than the full local
 surface say so in the Notes column; capabilities that do not exist are listed under **Missing / gaps** instead of
@@ -10,7 +10,7 @@ Status legend: **Implemented** = reachable end-to-end; **Partial** = mechanism e
 expected surface or entry point is missing; **Missing** = no implementation. Evidence paths
 are relative to the repository root.
 
-| # | Local capability | Status | Our evidence (4.4.x) | Notes / gap |
+| # | Local capability | Status | Our evidence (4.5.x) | Notes / gap |
 |---|---|---|---|---|
 | 1 | Interactive terminal UI | Implemented | `close-cli/src/tui/` (ratatui + crossterm): sessions, composer, panes, approvals, ask mode, automation panel, help overlay, 33 slash commands with Tab completion/help/error suggestions | 33 commands include `/provider`, `/plan`, `/search`, `/compact`, `/changes`, `/automation`, `/steer`, `/inject`, `/followup`, `/jobs`, `/export`, `/workspace`, `/mcp`, `/usage`, `/doctor`; not remappable |
 | 2 | Non-interactive exec | Implemented | `close ask` (`close-cli/src/main.rs`): one-shot turn with `--steps --provider/--profile --trace --wire --base-url --model --reasoning --session/--session-id` plus automation flags `--json --output-schema -C/--cd --sandbox --permission-mode --approval-policy --add-dir`; tests `close-cli/tests/v320_ask_automation.rs` | A one-shot `close ask` process exits after its turn, so `bg_*` jobs do not survive across processes |
@@ -53,7 +53,7 @@ separately so the core score is not inflated by extras.
 
 ## Missing / gaps (tracked for the next releases)
 
-These are **not** implemented in 4.4.x and must not be described as available.
+These are **not** implemented in 4.5.x and must not be described as available.
 They stay visible as tracked roadmap items; where marked **good first issue**
 they are scoped for new contributors.
 
@@ -115,7 +115,7 @@ they are scoped for new contributors.
   settings-json / hooks-json hook parsers and the external `app-server` / `stream-json` sub-agent
   protocol adapters are independent implementations kept only for generic interoperation.
 
-## Portability status (4.4.x)
+## Portability status (4.5.x)
 
 - `winreg` removed; GPU detection uses cross-platform `sysinfo`.
 - `libc` is a normal cross-platform dependency of `close-core` (workspace dependency, no

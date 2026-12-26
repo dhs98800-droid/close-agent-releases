@@ -326,7 +326,7 @@ fn absolute_paths_are_refused() {
             "*** End Patch",
         ]);
         let err = run_tool(&p).unwrap_err().to_string();
-        assert!(err.contains("absolute") && err.contains("path"), "{err}");
+        assert!(err.contains("absolute path"), "{err}");
         assert!(!abs.exists(), "an absolute path must never be written");
     });
 }

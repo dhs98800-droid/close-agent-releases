@@ -237,13 +237,7 @@ mod tests {
             "the size must come from the workspace file, got {p:?}"
         );
         assert_eq!(p.affected_count, 1);
-        // The target is joined with the host separator; compare the spelling
-        // with `/` on both sides instead of pinning the separator.
-        let got: Vec<String> = p.targets.iter().map(|t| t.replace('\\', "/")).collect();
-        assert_eq!(
-            got,
-            vec![format!("{}/seed.txt", ws.to_string_lossy().replace('\\', "/"))]
-        );
+        assert_eq!(p.targets, vec![format!("{}/seed.txt", ws.to_string_lossy())]);
         let _ = std::fs::remove_dir_all(&ws);
     }
     #[test]

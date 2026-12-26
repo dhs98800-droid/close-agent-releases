@@ -1,6 +1,6 @@
-# Close Agent — User Manual (4.4.x)
+# Close Agent — User Manual (4.5.x)
 
-> **Version**: 4.4.x (exact build version: `close --version`)
+> **Version**: 4.5.x (exact build version: `close --version`)
 > **Audience**: end users of the desktop GUI, terminal TUI and `close` CLI
 > **Scope**: what this build actually does. Known gaps are listed in [§13](#13-known-limits-and-gaps); the capability matrix lives in [CAPABILITY-MATRIX.md](./CAPABILITY-MATRIX.md).
 

@@ -51,16 +51,7 @@ fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).to_string()
 }
 
-
-/// TOML basic strings need their backslashes escaped: a Windows temp path is
-/// full of them, and an unescaped one is a parse error ("invalid unicode
-/// 8-digit hex code") that drops the whole config.
-fn toml_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
 fn config_for(base_url: &str, cache: &str, extra: &str) -> String {
-    let cache = toml_escape(cache);
     format!(
         r#"providers = []
 
@@ -458,7 +449,7 @@ judge_enabled = false
 sandbox = "workspace"
 "#,
         gw_root = gw_root,
-        cache = toml_escape(&cache.display().to_string())
+        cache = cache.display()
     );
     std::fs::write(home.join("config.toml"), cfg).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_close"));

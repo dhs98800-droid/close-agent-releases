@@ -395,7 +395,12 @@ impl ToolRegistry {
                 // The replacement is not registered here (partial registry):
                 // the hidden tool's own body is still the right answer.
                 (None, Some(t)) => (t, name, args),
-                (None, None) => return Err(anyhow::anyhow!("Tool not found: {}", name)),
+                (None, None) => {
+                    return Err(anyhow::anyhow!(
+                        "Tool not found: {}. Call `tool_help` with no arguments to list the visible tools, or with `query` to search by capability.",
+                        name
+                    ))
+                }
             }
         };
 
@@ -445,9 +450,21 @@ fn run_prepared_tool(
     // v1.0.96: run the tool body off any Tokio runtime thread.
     // Several tools use `reqwest::blocking`; dropping its private runtime inside
     // an async context panics. One guard here covers GUI, MCP, sub-agents, CLI.
+    // v4.5.0: keep a copy of the arguments for wrong-tool guidance after a
+    // failed call. Cheap (a small JSON object) and only read on the error path.
+    let guidance_args = args.clone();
     let result = crate::util::off_runtime(|| tool.run_with_progress(args, on_progress));
     let duration_ms = start.elapsed().as_millis() as u64;
-    let output = result.unwrap_or_else(|e| format!("{}{e}", TOOL_ERROR_PREFIX));
+    let mut output = result.unwrap_or_else(|e| format!("{}{e}", TOOL_ERROR_PREFIX));
+    if output.starts_with(TOOL_ERROR_PREFIX) {
+        let err_text = output.trim_start_matches(TOOL_ERROR_PREFIX).to_string();
+        if let Some(hint) = crate::tool_guidance::guidance_for(effective, &guidance_args, &err_text) {
+            if !output.contains("[guidance]") {
+                output.push_str("\n[guidance] ");
+                output.push_str(&hint);
+            }
+        }
+    }
     let status_json = tool.reports_status_json();
     let success = !tool_output_reports_failure_for(effective, &output, status_json);
     ToolResult {

@@ -639,7 +639,6 @@ mod tests {
 mod v311_p1_tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn p1_38_run_tests_drains_large_output_instead_of_blocking_to_timeout() {
         let dir = tempfile::tempdir().unwrap();

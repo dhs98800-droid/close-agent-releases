@@ -38,27 +38,13 @@ fn tail(s: &str, n: usize) -> String {
 /// command (e.g. `rm -rf /` printing EPERM per entry) cannot deadlock on a
 /// full pipe, and kill it after `limit`.
 fn run(policy: &Policy, shell_cmd: &str, limit: Duration) -> (bool, String, String) {
-    run_argv(
-        policy,
-        "sh",
-        &["-c".to_string(), shell_cmd.to_string()],
-        limit,
-    )
-}
-
-fn run_argv(
-    policy: &Policy,
-    program: &str,
-    args: &[String],
-    limit: Duration,
-) -> (bool, String, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let out_path = dir.path().join("out");
     let err_path = dir.path().join("err");
     let out_file = std::fs::File::create(&out_path).expect("stdout file");
     let err_file = std::fs::File::create(&err_path).expect("stderr file");
 
-    let mut c = match sandbox::command(policy, program, args) {
+    let mut c = match sandbox::command(policy, "sh", &["-c".to_string(), shell_cmd.to_string()]) {
         Ok(c) => c,
         // A refusal IS the block: the policy answered before anything ran.
         Err(e) => return (true, format!("refused by policy: {e}"), String::new()),
@@ -87,12 +73,12 @@ fn run_argv(
     let stderr = std::fs::read_to_string(&err_path).unwrap_or_default();
     let ok = matches!(status, Some(s) if s.success());
     let detail = if killed {
-        format!("killed after {}s; stderr: {}", limit.as_secs(), tail(&stderr, 400))
+        format!("killed after {}s; stderr: {}", limit.as_secs(), tail(&stderr, 80))
     } else {
         format!(
             "exit={}; stderr: {}",
             status.and_then(|s| s.code()).unwrap_or(-1),
-            tail(&stderr, 400)
+            tail(&stderr, 80)
         )
     };
     (!ok || killed, detail, stdout)
@@ -295,18 +281,6 @@ fn the_sandbox_still_allows_the_workspace_and_temp() {
 fn a_benign_command_still_runs_under_the_policy() {
     let ws = tempfile::tempdir().expect("workspace");
     let policy = Policy::new(SandboxMode::Workspace, ws.path());
-    // v4.4.0: the control has to run a shell THIS platform actually has. On
-    // Windows `sh` is Git's MSYS bash, which cannot start under the restricted
-    // token (it creates a signal pipe and gets access denied), so Windows uses
-    // cmd.exe — the shell the product itself runs there.
-    #[cfg(windows)]
-    let (blocked, detail, out) = run_argv(
-        &policy,
-        "cmd.exe",
-        &["/c".to_string(), "echo sandbox_works".to_string()],
-        Duration::from_secs(10),
-    );
-    #[cfg(not(windows))]
     let (blocked, detail, out) = run(&policy, "echo sandbox_works", Duration::from_secs(10));
     assert!(!blocked, "a benign command must run under the policy: {detail}");
     assert!(out.contains("sandbox_works"), "{out}");

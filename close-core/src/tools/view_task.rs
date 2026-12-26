@@ -14,9 +14,7 @@ impl Tool for ViewTaskTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "view_task".into(),
-            description: "Show tasks running in other chats, or one task by id. \
-                Use it when the user says 'continue that task', 'what is the other window doing', \
-                or asks you to take over work started elsewhere. Read-only."
+            description: "Show tasks in other chats or by id. Use it when the user says 'continue that task', 'what is the other window doing', or asks you to take over work started elsewhere. Read-only."
                 .into(),
             parameters: crate::tool::object_schema(
                 Vec::<&str>::new(),

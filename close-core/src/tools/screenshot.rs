@@ -21,24 +21,14 @@ impl Tool for ScreenshotTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "screenshot".into(),
-            description: "Attach an image file that already exists on disk and hand it to YOU \
-                (the model) so you can actually look at it. This is how you SEE a picture's \
-                contents. \
-                 \
-                 SCREEN CAPTURE IS DISABLED in this build: there is no way to grab the screen, \
-                 a window or a region, and no `source`/`app`/`window_id`/`display`/`area`/\
-                 `save_to`/`max_dimension` parameters exist. Never call this tool expecting a \
-                 fresh capture, and never tell the user you took a screenshot. \
-                 \
-                 The file is validated (path policy, size cap, magic bytes) and its bytes are \
-                 attached to your next request. `read_file` on an image file does the same; \
-                 use whichever reads better. This is the ONLY way to see what a picture \
-                 contains - `show_image` renders to the USER and never to you. \
-                 \
-                 The result carries `saved_path:` plus a ready-to-use \
-                 `image: ![caption](/abs/path)` line. Copy that line into your answer at the \
-                 point the figure belongs: its position in your prose decides where the \
-                 picture appears, and consecutive images become one collage."
+            description: "Attach an existing image file so you can inspect it when vision is enabled. \
+ Screen capture is disabled in this build: there is no way to grab the screen, a window \
+ or a region, and no capture parameters exist. Never call this tool expecting a fresh \
+ capture, and never tell the user you took a screenshot. The file is validated by \
+ path policy, size cap and magic bytes; `read_file` on an image does the same job \
+ and its result states whether the image was attached. The result carries \
+ `saved_path:` and a paste-ready `image: ![caption](/abs/path)` line to copy into \
+ your answer where the figure belongs."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["path"],

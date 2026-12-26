@@ -13,12 +13,12 @@ impl Tool for BrowserTool {
         ToolSpec {
             name: "browser".into(),
             description: "Drive a real headless browser; snapshot() returns refs (e12@s3) for \
-                click/type, valid only for that snapshot; wait_for/console/network inspect the live \
-                page. Actions: navigate(url), eval(js), click(selector|ref), type(ref,text), \
-                scroll(dy), screenshot(), state(), snapshot(), wait_for (selector|text|url|\
-                network_idle), console(), network(). A ref from an older snapshot is REFUSED with a \
-                readable error, never silently re-pointed at another element; console/network \
-                return captured page errors and request/response records (404s included)."
+ click/type, valid only for that snapshot; wait_for/console/network inspect the live \
+ page. Actions: navigate(url), eval(js), click(selector|ref), type(ref,text), \
+ scroll(dy), screenshot(), state(), snapshot(), wait_for (selector|text|url|\
+ network_idle), console(), network(). A ref from an older snapshot is REFUSED with a \
+ readable error, never silently re-pointed at another element; console/network \
+ return captured page errors and request/response records (404s included)."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["action"],

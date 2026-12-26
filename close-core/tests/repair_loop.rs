@@ -105,8 +105,6 @@ fn a_syntax_broken_patch_is_rolled_back() {
     );
 }
 
-#[cfg(unix)]
-
 #[test]
 fn the_loop_fixes_a_real_failing_test_in_one_round() {
     let _serial = serial();
@@ -133,7 +131,6 @@ fn the_loop_fixes_a_real_failing_test_in_one_round() {
 
 /// The same failure twice means "not converging": the loop must stop rather
 /// than spend a third round on an idea that already failed.
-#[cfg(unix)]
 #[test]
 fn a_repeated_failure_stops_the_loop_early() {
     let _serial = serial();
@@ -165,7 +162,6 @@ fn a_repeated_failure_stops_the_loop_early() {
 
 /// A model that keeps producing NEW failures gets exactly three rounds, then a
 /// report — never a fourth round, never an infinite loop.
-#[cfg(unix)]
 #[test]
 fn the_hard_cap_is_three_rounds_and_then_it_reports() {
     let _serial = serial();

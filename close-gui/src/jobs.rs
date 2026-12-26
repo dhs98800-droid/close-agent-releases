@@ -1211,16 +1211,15 @@ fn run_proc_job(sh: JobShared, handle: Arc<JobHandle>, opts: JobOpts) {
             }
             match on_deadline.as_str() {
                 "kill" => {
+                    // v1.0.123: kill only THIS job's processes, never every
+                    // registered child (other sessions/jobs keep running).
+                    close_core::process_registry::request_cancel_task(&task);
+                    close_core::process_registry::kill_processes_for_task(&task);
                     // v3.0.11 (audit C3): terminal status through the same
                     // compare-and-swap as finish_job, so a concurrent stop/
                     // completion is never overwritten and never double-notified.
                     let killed_summary =
                         format!("deadline {secs}s reached; process tree killed");
-                    // v4.4.0: claim the terminal row BEFORE signalling. The
-                    // signal makes run_shell report "cancelled" within its poll
-                    // interval, and the proc runner then races this update with
-                    // "canceled" — the deadline outcome must not depend on
-                    // which thread reached the row first.
                     let marked = state
                         .db
                         .bg_set_terminal_if_active(
@@ -1232,10 +1231,6 @@ fn run_proc_job(sh: JobShared, handle: Arc<JobHandle>, opts: JobOpts) {
                             None,
                         )
                         .unwrap_or(false);
-                    // v1.0.123: kill only THIS job's processes, never every
-                    // registered child (other sessions/jobs keep running).
-                    close_core::process_registry::request_cancel_task(&task);
-                    close_core::process_registry::kill_processes_for_task(&task);
                     if marked {
                         let _ = reap_and_notify(&state, &h.id);
                     }

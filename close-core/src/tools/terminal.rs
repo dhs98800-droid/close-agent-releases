@@ -44,7 +44,7 @@ impl Tool for TerminalOpenTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "terminal_open".into(),
-            description: "Create a persistent, owner-isolated terminal session. It survives tool calls; use type \"shell\" for shell or REPL state.".into(),
+            description: "Start a persistent terminal session.".into(),
             parameters: object_schema(
                 vec!["type"],
                 serde_json::json!({
@@ -95,7 +95,7 @@ impl Tool for TerminalSendTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "terminal_send".into(),
-            description: "Send text to a persistent terminal and wait for its response. By default submits Enter and waits for a prompt, idle, timeout, or exit; background mode returns a job id for job_output/job_kill.".into(),
+            description: "Send text to a persistent terminal. By default submits Enter and waits for a prompt, idle, timeout, or exit; background mode returns a job id for job_output/job_kill.".into(),
             parameters: object_schema(
                 vec!["sessionId", "text"],
                 serde_json::json!({
@@ -152,7 +152,7 @@ impl Tool for TerminalReadTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "terminal_read".into(),
-            description: "Read retained output from a persistent terminal. Returns a bounded page without sending input.".into(),
+            description: "Read persistent terminal output. Returns a bounded page without sending input.".into(),
             parameters: object_schema(
                 vec!["sessionId"],
                 serde_json::json!({
@@ -195,7 +195,7 @@ impl Tool for TerminalSignalTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "terminal_signal".into(),
-            description: "Send an allowed signal (SIGINT, SIGTERM, SIGTSTP, SIGHUP) to a terminal's foreground group. SIGKILL is rejected; use terminal_close.".into(),
+            description: "Send a signal to a terminal's foreground process.".into(),
             parameters: object_schema(
                 vec!["sessionId", "signal"],
                 serde_json::json!({
@@ -236,7 +236,7 @@ impl Tool for TerminalCloseTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "terminal_close".into(),
-            description: "Stop and close one persistent terminal. Waits until its process tree is gone.".into(),
+            description: "Stop and close a persistent terminal.".into(),
             parameters: object_schema(
                 vec!["sessionId"],
                 serde_json::json!({ "sessionId": str_param("Terminal session id.") }),
@@ -271,7 +271,7 @@ impl Tool for TerminalListTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "terminal_list".into(),
-            description: "List persistent terminal sessions owned by the current agent.".into(),
+            description: "List persistent terminals.".into(),
             parameters: object_schema(Vec::<&str>::new(), serde_json::json!({})),
         }
     }

@@ -170,7 +170,7 @@ builtin_paths = []
 user_paths = []
 auto_load = false
 "#,
-        token_file.display().to_string().replace('\\', "\\\\")
+        token_file.display()
     );
     let cfg_path = dir.join("config.toml");
     std::fs::write(&cfg_path, raw).unwrap();

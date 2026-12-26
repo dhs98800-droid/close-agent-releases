@@ -12,8 +12,7 @@ impl Tool for DeleteFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "delete_file".into(),
-            description: "Delete a file or empty folder. The item is moved to the trash \
-                (NOT permanently deleted) and can be undone. Prefer this over python for deletes."
+            description: "Delete a file or empty folder; it moves to the trash and can be undone."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["path"],

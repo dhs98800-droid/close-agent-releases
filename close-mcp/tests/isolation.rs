@@ -18,8 +18,6 @@ fn mock_exe() -> String {
     env!("CARGO_BIN_EXE_close-mcp-mock").to_string()
 }
 
-// The mute server is `/bin/cat` and the broken one a POSIX path.
-#[cfg(unix)]
 #[test]
 fn a_broken_server_and_a_mute_one_do_not_stop_a_working_one() {
     let mut servers = BTreeMap::new();

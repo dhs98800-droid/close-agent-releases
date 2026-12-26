@@ -24,14 +24,7 @@ impl crate::tool::Tool for ToolHelpTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "tool_help".to_string(),
-            description: "Show full documentation for one or more tools. Returns what the tool \
-                          does, every parameter, which are required, and the exact JSON schema. \
-                          Call this before using a tool you have not used in this session, and \
-                          whenever a tool call failed because of its arguments. With no arguments \
-                          it lists every tool with a one-line summary; with `query` it searches \
-                          tool names and descriptions. A name that does not resolve exactly, or a \
-                          query with no substring hit, still answers with up to 5 capability-level \
-                          candidates instead of a dead end."
+            description: "Show tool documentation and schemas. Returns what the tool does, its parameters, which are required, and the exact JSON schema. Call it before using an unfamiliar tool and after an argument error. With no arguments it lists every visible tool; with `query` it searches names and descriptions; a miss returns up to 5 capability candidates."
                 .to_string(),
             parameters: serde_json::json!({
                 "type": "object",

@@ -25,13 +25,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    env:
-      # Two link jobs at once: rust-lld was killed by a bus error when cargo
-      # linked every test binary on the 7 GB ubuntu runner in parallel. Debug
-      # info is off so each link needs far less memory (tests do not read it).
-      CARGO_BUILD_JOBS: "2"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
 
@@ -62,49 +55,9 @@ jobs:
           mkdir -p close-app/resources/python
           [ -f close-app/resources/python/python.exe ] || touch close-app/resources/python/python.exe
           [ -f target/release/close.exe ] || { mkdir -p target/release; touch target/release/close.exe; }
-          # tauri-build refuses a bundle.resources path that does not exist, and
-          # the source package ships build-info.json excluded. A zero-byte file is
-          # a hard error in close-app/build.rs, so stage a non-empty placeholder.
-          BI=close-app/resources/build-info.json
-          if [ ! -s "$BI" ]; then
-            printf '{"version":"0.0.0-ci","git_hash":"ci","git_dirty":"clean","built_at":"1970-01-01T00:00:00Z","built_by":"ci-placeholder","target":"ci"}\n' > "$BI"
-          fi
-
-      # bwrap (the Linux sandbox runner) mounts an EMPTY tmpfs over /tmp, so a
-      # tool that writes its scratch file there cannot read it back inside the
-      # sandbox. The runner temp is read-only-bound into the sandbox, so point
-      # TMPDIR at it instead of the default.
-      - name: Keep scratch files out of the sandbox's empty /tmp
-        if: runner.os == 'Linux'
-        shell: bash
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-
-      # The workspace links ~100 test binaries. On the 14 GB ubuntu runner /
-      # filled up 20 minutes in ("No space left on device" from rustc, then the
-      # linker died on a bus error). The debug settings above already shrink the
-      # artifacts; the preinstalled SDKs this workspace never touches free the
-      # rest.
-      - name: Free disk space (the workspace build needs it)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL || true
-          sudo apt-get clean
-          df -h /
-
-      - name: Add swap (the Linux linker needs the headroom)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          sudo fallocate -l 4G /mnt/swapfile || sudo dd if=/dev/zero of=/mnt/swapfile bs=1M count=4096
-          sudo chmod 600 /mnt/swapfile
-          sudo mkswap /mnt/swapfile
-          sudo swapon /mnt/swapfile
-          free -h
 
       - name: cargo test --workspace
-        run: cargo test --workspace --no-fail-fast -- --test-threads=1
+        run: cargo test --workspace -- --test-threads=1
 
       - name: "Clippy (advisory: warnings, never blocks)"
         run: cargo clippy --workspace --all-targets -- -W clippy::unwrap_used -W clippy::expect_used
@@ -132,19 +85,6 @@ jobs:
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
             librsvg2-dev patchelf pkg-config
-
-      # close-app is part of the workspace and its build script asks tauri-build
-      # to validate bundle.resources; the source package ships build-info.json
-      # excluded, so stage the same placeholder the test job uses.
-      - name: Prepare resource dirs (placeholder)
-        shell: bash
-        run: |
-          mkdir -p close-app/resources/python
-          [ -f close-app/resources/python/python.exe ] || touch close-app/resources/python/python.exe
-          BI=close-app/resources/build-info.json
-          if [ ! -s "$BI" ]; then
-            printf '{"version":"0.0.0-ci","git_hash":"ci","git_dirty":"clean","built_at":"1970-01-01T00:00:00Z","built_by":"ci-placeholder","target":"ci"}\n' > "$BI"
-          fi
 
       - name: cargo check --workspace
         run: cargo check --workspace --all-targets

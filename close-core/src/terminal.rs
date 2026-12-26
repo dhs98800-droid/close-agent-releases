@@ -1036,7 +1036,6 @@ mod tests {
         dir
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_session_keeps_shell_state_across_calls_and_reads_scrollback() {
         let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1082,7 +1081,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_signal_reaches_the_shell_and_sigkill_is_rejected() {
         let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());

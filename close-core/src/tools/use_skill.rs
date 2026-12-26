@@ -50,11 +50,7 @@ impl Tool for UseSkillTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "use_skill".into(),
-            description: "Load an installed skill's full procedure before starting a matching task. \
-                Call this BEFORE planning or acting whenever the request matches an AVAILABLE \
-                SKILLS entry (including by its trigger words in English or Chinese) or the user \
-                names a skill. Returns the body and supporting files; omit name to list skills. \
-                A catalog summary is not the procedure: never guess its steps."
+            description: "Read a skill's full procedure before acting. Call this BEFORE planning or acting whenever the request matches an AVAILABLE SKILLS entry (including by its trigger words in English or Chinese) or the user names a skill. Returns the body and supporting files; omit name to list skills. A catalog summary is not the procedure: never guess its steps."
                 .into(),
             parameters: crate::tool::object_schema(
                 Vec::<&str>::new(),

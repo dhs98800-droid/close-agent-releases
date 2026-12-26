@@ -2812,7 +2812,6 @@ mod tests {
         assert!(!host_is_private("1.1.1.1"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn path_outside_roots_is_refused() {
         let roots = vec![PathBuf::from("/tmp")];
@@ -2986,7 +2985,6 @@ mod tests {
     /// text channel reachable; these are the credential locations the reviewer
     /// proved were readable through /api/workspace/text. content_denied now
     /// rejects them, and api_meta/api_text run the same gate as /d/.
-    #[cfg(unix)]
     #[test]
     fn credential_paths_are_denied_in_the_text_channel() {
         for p in [

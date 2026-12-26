@@ -2,9 +2,9 @@
 
 > Copyright (c) 2026 Cognition Assembly. Dual-licensed under Apache-2.0 OR MIT.
 
-Close Agent is a local-first AI agent workbench for macOS, Windows and Linux (Linux is a declared target; see [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md)): a Tauri desktop GUI, a terminal TUI and a `close` CLI that share one conversation store, one tool registry and one change journal. It runs against any OpenAI-, Anthropic- or Gemini-compatible endpoint — local or self-hosted — and keeps sessions, file backups and undo history on your machine.
+Close Agent is a local-first AI agent workbench for macOS, Windows and Linux (Linux is a declared target; see [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md)): a Tauri desktop GUI, a terminal TUI and a `close` CLI that share one conversation store, one tool registry and one change journal. It runs against any chat-completions, native-messages or inline-data compatible endpoint — local or self-hosted — and keeps sessions, file backups and undo history on your machine.
 
-> **Version scope**: this page describes the **4.4.x** series. The exact version of a build is whatever `close --version` reports. Dated release records live in the `CHANGELOG-*.md` files and are historical documents; they are not rewritten when capabilities change.
+> **Version scope**: this page describes the **4.5.x** series. The exact version of a build is whatever `close --version` reports. Dated release records live in the `CHANGELOG-*.md` files and are historical documents; they are not rewritten when capabilities change.
 
 ## Install and first launch
 
@@ -56,7 +56,7 @@ Requires Rust stable and Tauri CLI 2 (`cargo install tauri-cli --version "^2"`).
 - **Search**: the GUI sidebar search box and `close session search` match both conversation titles and message bodies via SQLite FTS5 (`message_fts`, trigram). Results show grouped snippets, highlights and a target `message_id`; clicking a hit jumps to the message. `close session show <id> --at <message_id>` opens the matching window; short or FTS-syntax-heavy queries fall back to literal LIKE safely, and a missing/legacy index is rebuilt or reported as degraded.
 
 ### Agent loop, context and evidence
-- Evented turn loop over OpenAI, Anthropic and Gemini wires, with native thinking dialects detected per vendor/model and intensity tiers restricted to what the endpoint accepts.
+- Evented turn loop over chat-completions, native-messages and inline-data wires, with native thinking dialects detected per endpoint/model and intensity tiers restricted to what the endpoint accepts.
 - Context governance: 70/85/95 usage watermarks, a reduction ladder, `context_budget`, `context_checkpoint`, `new_context_window`, and task checklists via `todo_write` whose completion requires evidence in the plan ledger.
 - Turn outcomes (`done`, `needs_input`, `blocked`, `cancelled`, `failed`) carry the files, commands and notes the harness observed, plus a next-step hint on failure. A turn wall-clock cap (default 30 minutes) is configurable in **Settings → Safety**.
 - Cancel/steer and Stop are available in GUI, TUI and CLI; `close undo` reverts file changes.
@@ -255,7 +255,7 @@ Run `close <command> --help` for exact flags. Common commands:
 - [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md) — platform-specific boundaries
 - [docs/v3/INSTALL.md](./docs/v3/INSTALL.md) — install, keychain prompts, uninstall/rollback, known limits
 - [BUILD.md](./BUILD.md) — build prerequisites and runtime manifest
-- [CHANGELOG-4.4.0.md](./docs/CHANGELOG-4.4.0.md) — 4.4.0 prompt slimming (≥40% shorter model-visible system prompts and wire contracts), unified release/update configuration (dhs98800-droid/close-agent-releases), macOS app-bundle update asset, latest thinking-effort dialects, personal-path cleanup
+- [CHANGELOG-4.5.0.md](./docs/CHANGELOG-4.5.0.md) — 4.5.0 prompt slimming (≥40% shorter model-visible system prompts and wire contracts), unified release/update configuration (dhs98800-droid/close-agent-releases), macOS app-bundle update asset, latest thinking-effort dialects, personal-path cleanup
 - [CHANGELOG-4.3.1.md](./docs/CHANGELOG-4.3.1.md) — 4.3.1 CLI TUI fixes: thinking blocks follow each tool call in arrival order (live, close ask text output and session replay), tool row/payload ellipsis adapts to the live terminal width and resize on every platform
 - [CHANGELOG-4.3.0.md](./docs/CHANGELOG-4.3.0.md) — 4.3.0 GUI approval binds the real tool call, Close unified pause and openable task table, CLI/GUI thinking display and Markdown rendering, CLI hides GUI-only visualization tools, documentation cleanup and Cognition Assembly copyright
 - [CHANGELOG-4.2.2.md](./docs/CHANGELOG-4.2.2.md) — 4.2.2 cross-platform file drag-and-drop: native Tauri drop paths on Windows/macOS/Linux, folders/Unicode/Windows paths, HTML5 browser fallback, DMG delivery (no DMG ZIP)

@@ -26,7 +26,7 @@ pub use crate::plan_ledger::{list_for, set_for, TodoItem, TodoList, TodoStatus};
 /// manual). The FIRST sentence is unchanged from 3.0.5 on purpose: it is what
 /// the prompt's tool index shows, and the prompt-budget test counts it.
 pub fn description() -> String {
-    "Create and maintain a task checklist for the current task. Use it \
+    "Maintain the task checklist. Use it \
      proactively when the work has 3+ distinct steps: first create the checklist, \
      then mark each step in_progress when you start it and completed when it is \
      actually done (after verification, not before). Exactly one step should be \

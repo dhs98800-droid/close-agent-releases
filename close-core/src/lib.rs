@@ -4,7 +4,7 @@
 //! agent ReAct loop, compiler supervisor, and skill store.
 
 /// Core version
-pub const CORE_VERSION: &str = "4.4.0";
+pub const CORE_VERSION: &str = "4.5.0";
 
 /// Test-only helpers.
 #[cfg(test)]
@@ -89,6 +89,7 @@ pub mod credentials;
 pub mod tool;
 /// v3.2 guarded tool execution pipeline (allow/deny/ask + concurrency safety).
 pub mod tool_pipeline;
+pub mod tool_guidance;
 /// v3.2 per-tool-call execution context (owner/session/workspace/nested bridge).
 pub mod tool_ctx;
 /// v3.2 declared deliverables (present tool).

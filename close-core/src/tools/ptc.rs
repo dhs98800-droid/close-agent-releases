@@ -436,7 +436,7 @@ impl Tool for RunCodeTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "run_code".into(),
-            description: "Execute tools from a sandboxed JavaScript program. Call await tools.<name>(args), inspect(...values) to show output, tools.parallel([[name,args],...]) for concurrent safe calls. TypeScript annotations are accepted; only tools reach the machine (no fs/net/eval). Returns displayed output and the program result.".into(),
+            description: "Run JavaScript that calls tools. Call await tools.<name>(args), inspect(...values) to show output, tools.parallel([[name,args],...]) for concurrent safe calls. TypeScript annotations are accepted; only tools reach the machine (no fs/net/eval). Returns displayed output and the program result.".into(),
             parameters: object_schema(
                 vec!["code", "description"],
                 serde_json::json!({

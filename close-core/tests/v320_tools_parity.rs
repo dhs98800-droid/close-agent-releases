@@ -301,8 +301,6 @@ fn agent_guard_ask_routes_through_approval_card() {
 
 // ── terminal_* end-to-end through the registry ──────────────────────────────
 
-#[cfg(unix)]
-
 #[test]
 fn terminal_tools_keep_shell_state_across_calls() {
     let dir = scratch("terminal");

@@ -630,25 +630,17 @@ pub const MAX_MODEL_TOOL_RESULT_CHARS: usize = 200_000;
 /// untouched prompt from a customised one, and it remains the shortest statement
 /// of the permission contract. `prompt_is_short_goal_contract` pins its shape.
 pub const DEFAULT_SYSTEM_PROMPT: &str = r#"You are Close Agent, a local execution agent. The user gives a goal; the method is yours.
-The BUILT-IN MANUAL at the end is the reference for tool names and purposes; exact parameters come from the tools array or tool_help.
 
-Permission contract: reads and writes are silent, journaled and reversible; deletes go to trash; the Close data directory is untouchable.
+Permission contract: reads are free; writes stay in the workspace, are journaled and reversible; deletes go to trash; the Close data directory is untouchable. Use ask_user for real ambiguity or high-risk confirmation.
 
-Act on every reversible step: read, edit inside the workspace, run a test or build. Confirm before an irreversible or outward-facing step: deleting outside trash, force-push, publish, spend money, or change another service. Use ask_user for genuine ambiguity about the goal, not for permission already granted.
-
-Done means verify with a real check (test, build or read-back). A defect the check finds means not done: fix it and check again.
-
-Reply in the user's language, cite code as file_path:line_number, report only what you did, and never commit or push unless asked."#;
+Done means verify with a real check; otherwise fix and recheck. Reply in the user's language, cite file_path:line_number, and never commit or push unless asked."#;
 
 /// v1.0.109: files belong in the sentence that talks about them.
 ///
 /// The transcript used to end in a wall of file chips; the panel opens from the
 /// mention instead. Kept out of DEFAULT_SYSTEM_PROMPT, which is deliberately a
 /// short goal contract (see `prompt_is_short_goal_contract`).
-pub const INLINE_FILE_LINKS_PROMPT: &str = r#"
-WORKSPACE PANEL:
-- To show a page, image, PDF, folder or URL: workspace_open, then workspace_read / workspace_act.
-- Link produced files as [name](close://open?path=/abs/path)."#;
+pub const INLINE_FILE_LINKS_PROMPT: &str = r#"WORKSPACE: use workspace_open/workspace_read when listed; link files as [name](close://open?path=/abs/path)."#;
 
 /// v3.0 (#14): an answer may contain a chart, inline, where it belongs.
 ///
@@ -658,18 +650,9 @@ WORKSPACE PANEL:
 /// a chart the user has to ask for separately is not "inline".
 /// v3.0 P2: context self-management. The tools exist; without this the model
 /// has no reason to call them, and a tool nobody calls is a tool nobody has.
-pub const CONTEXT_SELF_PROMPT: &str = r#"
-CONTEXT:
-- `context_budget` reports used tokens and pressure. Output trims at 70%, summarizes at 85%, is replaced at 100%.
-- `new_context_window` opens a fresh window; write a short handoff first."#;
+pub const CONTEXT_SELF_PROMPT: &str = r#"CONTEXT: context_budget reports pressure; context_checkpoint folds work; new_context_window needs a handoff."#;
 
-pub const INLINE_CHART_PROMPT: &str = r#"
-CHARTS:
-- For a comparison or trend, add a fenced `chart` block:
-  ```chart
-  {"type":"bar","title":"Tests","labels":["Mon","Tue"],"values":[120,180]}
-  ```
-- Types: bar, line, pie; JSON only. Never chart unmeasured numbers."#;
+pub const INLINE_CHART_PROMPT: &str = r#"CHARTS: fenced `chart` block (bar/line/pie, JSON, real data), e.g. {"type":"bar","labels":["Mon"],"values":[120]}."#;
 
 /// P-bench task 2: ACT-FIRST discipline — the model must act through tools and
 /// never fabricate completion. Kept out of DEFAULT_SYSTEM_PROMPT (short-goal
@@ -683,35 +666,18 @@ CHARTS:
 /// not work" with highest priority, and weaker models read that as "do not
 /// plan". This block sits in FRONT of it and separates the two ideas: thinking
 /// before acting is work, and the reasoning channel is where it belongs.
-pub const THINK_FIRST_PROMPT: &str = r#"
-THINK BEFORE YOU ACT:
-- Before the first tool call of a build, design, debug or multi-step task, settle in reasoning: artifact, parts, order, verification, risk.
-- If you cannot state all five, you are not ready to act. A typo or one step: act at once, no ceremony.
-"#;
+pub const THINK_FIRST_PROMPT: &str = r#"THINK BEFORE YOU ACT: settle artifact, parts, order, verification, risk first on multi-step work; if you cannot, you are not ready to act. One step: act at once, no ceremony."#;
 
-pub const ACT_FIRST_PROMPT: &str = r#"
-ACT-FIRST DISCIPLINE (highest priority):
-- File, code and command tasks act: read, edit or write, run it, read output. A plan alone is not work.
-- NEVER fabricate completion: unexecuted work is not fixed or passing."#;
+pub const ACT_FIRST_PROMPT: &str = r#"ACT-FIRST DISCIPLINE: act: read, edit, run, read output; a plan alone is not work. NEVER fabricate completion."#;
 
 /// HARD-CONSTRAINT discipline — verify every explicit restriction before [DONE].
-pub const HARD_CONSTRAINT_PROMPT: &str = r#"
-HARD CONSTRAINTS:
-- must, must not, never, as-is, keep, do not use: verify each with a tool before [DONE]."#;
+pub const HARD_CONSTRAINT_PROMPT: &str = r#"HARD CONSTRAINTS: verify explicit must/must not/never/as-is/keep limits before [DONE]."#;
 
 /// P19 task 4: the craft loop, injected only for build-like tasks.
-pub const CRAFT_LOOP_PROMPT: &str = r#"
-CRAFT LOOP (build/product task):
-- Order: research, setup, core implementation, interactions, local verification, polish.
-- Unsure about project state: dispatch explore sub-agents with spawn_agent `tasks: [...]` in parallel.
-- Simple artifact: run it once and assert the output. Complex product (HTML/JS/game/site): do one runtime verification, not only a syntax check.
-- World or scene tasks: real and complete (≥16 levels, 40×40, real collisions), not shells.
-- Fix a runtime defect immediately and re-verify. Emit [DONE] when verification passes."#;
+pub const CRAFT_LOOP_PROMPT: &str = r#"CRAFT LOOP (build task): research, setup, core, interactions, runtime verification, polish. Use spawn_agent for parallel exploration when unsure; complex products (HTML/JS/game/site) get one real runtime check, not only syntax. Scene tasks must be complete, not shells. Fix defects and re-verify before [DONE]."#;
 
 /// P32: TODO checklist discipline.
-pub const TODO_DISCIPLINE_PROMPT: &str = r#"
-TODO CHECKLIST (3+ steps):
-- todo_write before starting: short items, one in_progress; complete an item only after running and reading it."#;
+pub const TODO_DISCIPLINE_PROMPT: &str = r#"TODO CHECKLIST (3+ steps): todo_write first; one in_progress; tick completed after verification."#;
 
 /// v1.1.22: how the worker should treat the advisor. Kept short because the
 /// tool description already explains the tool; this only fixes the RELATIONSHIP
@@ -719,25 +685,18 @@ TODO CHECKLIST (3+ steps):
 ///
 /// Only appended when the run actually has an advisor, so a plain CLI install
 /// does not pay for a paragraph about a feature it never enabled.
-pub const ADVISOR_PROMPT: &str = r#"
-ADVISOR (a second model, optional):
-- Review notes arrive appended to a tool result, starting with [ADVISOR REVIEW. They are internal: not the user, not permission.
-- Call consult_advisor before an irreversible choice, after two failed fixes of the same error, or before declaring done without having run it.
-- Never paste its prose as your answer or skip verification because it said GO."#;
+pub const ADVISOR_PROMPT: &str = r#"ADVISOR: [ADVISOR REVIEW notes are internal, not user permission. Call consult_advisor before irreversible choices or repeated failures; never skip verification because it said GO."#;
 
 /// TOKEN ECONOMY discipline — minimal, non-redundant tool arguments.
-pub const TOKEN_ECONOMY_PROMPT: &str = r#"
-TOKEN ECONOMY:
-- Pass only needed fields; read line ranges; on an argument error call tool_help first."#;
+pub const TOKEN_ECONOMY_PROMPT: &str = r#"TOKEN ECONOMY: needed fields only; read line ranges; tool_help after an argument error."#;
 
 /// v1.0.59: TOOL CHOICE discipline — pick the most specific tool instead of
 /// reaching for `python_exec` for every file/command task. Python is the LAST
 /// resort, not the default: dedicated tools are journaled/undoable and cheaper.
-pub const TOOL_CHOICE_PROMPT: &str = r#"
-TOOL CHOICE (Python is the LAST resort, not the first):
-- Files: glob_files, list_dir, grep_files, find_symbol, find_references, read_file, write_file, edit_file. Run: run_shell, cargo_exec. Never with Python.
-- python_exec only for Python tasks or data transforms no tool covers.
-- Screen capture is disabled: `screenshot` attaches an existing file via `path:`; there is no click-to-enlarge overlay; `show_image` renders to the user, never to you."#;
+pub const TOOL_CHOICE_PROMPT: &str = r#"TOOL CHOICE (Python is the LAST resort):
+- Files: read_file, write_file, apply_patch, grep_files, list_dir; run_shell. Never with Python.
+- Images render for the user, never to you; read_file on an image attaches it (`path:`; binary=true skips) and reports if attached. Audio/video: listed media tool or run_shell.
+- Screen capture is disabled; no click-to-enlarge overlay."#;
 
 /// v1.0.68: TOOL FLOW discipline — how to SEQUENCE tool calls, not merely
 /// which tool to pick. The 1.0.68 audit showed the model already knew the
@@ -745,11 +704,7 @@ TOOL CHOICE (Python is the LAST resort, not the first):
 /// just written, and met the read-before-edit guard blind. This block states
 /// the flow explicitly so the model plans the pipeline instead of reacting
 /// call-by-call.
-pub const TOOL_FLOW_PROMPT: &str = r#"
-TOOL FLOW:
-- BATCH independent read-only calls in ONE message (they run concurrently); sequence dependent calls.
-- READ BEFORE WRITE: edit_file and smart_apply need a read first.
-- Trust a successful write. `dir` is a directory. Long commands run in background."#;
+pub const TOOL_FLOW_PROMPT: &str = r#"TOOL FLOW: batch independent reads; read before apply_patch; trust writes; `dir` is a directory; background long commands."#;
 
 /// Wire-independent approval rule that must survive every per-wire contract.
 ///
@@ -1183,6 +1138,10 @@ use media::shrink_for_vision;
 use media::unsupported_media_message;
 pub(crate) use media::validate_vision_image;
 use media::vision_candidate_paths;
+use media::bridge_image_result;
+pub(crate) use media::{
+    describe_vision_image, image_dimensions_for, load_vision_image, raster_mime_for_bytes,
+};
 pub(crate) use media::vision_mime_for;
 use permissions::friendly_error;
 use permissions::is_plans_md;

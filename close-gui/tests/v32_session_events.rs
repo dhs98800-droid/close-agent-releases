@@ -510,8 +510,6 @@ fn crash_recovery_marks_unknown_outcome_and_never_replays() {
     );
 }
 
-#[cfg(unix)]
-
 #[test]
 fn recovery_does_not_touch_a_turn_owned_by_a_live_sibling_process() {
     let (_dir, path, db) = open_temp();

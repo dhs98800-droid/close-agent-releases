@@ -101,6 +101,38 @@ rsync -a \
   --exclude 'docs/*-1.0.*.md' \
   ./ "$STAGE/$NAME/"
 
+# ---- v4.5.0: public source archive documentation is English and vendor-name free ----
+# The repository keeps historical/translated notes, but a neutral public source
+# archive ships only English documentation with no competitor/vendor names
+# (runtime UI localization resources under close-gui/web/ are not documentation
+# and stay untouched). Required entry documents are kept and must pass the scan.
+python3 - "$STAGE/$NAME" <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+KEEP = {
+    "README.md", "CONTRIBUTING.md", "AGENT_ATLAS.md", "BUILD.md",
+    "docs/README.md", "docs/RELEASE-FORMAT.md", "docs/CHANGELOG-4.5.0.md",
+}
+CJK = re.compile(r"[\u3400-\u9fff]")
+BRAND = re.compile(r"Anthropic|Claude|OpenAI|Gemini|DeepSeek|Qwen|Kimi|GLM|Codex", re.I)
+removed = 0
+for p in list(root.rglob("*.md")) + list(root.rglob("*.yaml")):
+    rel = p.relative_to(root).as_posix()
+    if rel in KEEP:
+        s = p.read_text(encoding="utf-8")
+        if CJK.search(s) or BRAND.search(s):
+            raise SystemExit(f"required source doc is not English/vendor-free: {rel}")
+        continue
+    try:
+        s = p.read_text(encoding="utf-8")
+    except OSError:
+        continue
+    if p.name.endswith(".zh.md") or p.name.endswith(".i18n.yaml") or CJK.search(s) or BRAND.search(s):
+        p.unlink()
+        removed += 1
+print("pruned %d non-English or vendor-named doc(s) from the public source archive" % removed)
+PY
+
 # ---- v1.1.22/v3.0.10: no review prompt survives the prune -------------------
 # rsync matches patterns byte-for-byte, and the Chinese prefix differs in
 # Unicode normalisation between Finder/macOS (NFD) and this script (NFC).

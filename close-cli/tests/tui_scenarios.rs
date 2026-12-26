@@ -682,32 +682,7 @@ fn a_write_outside_the_workspace_is_refused_with_a_readable_reason() {
 
     assert!(!outside.exists(), "a refused write must leave no file behind");
     assert!(refusal.contains("sandbox: write to"), "{refusal}");
-    // Windows reports the canonical (verbatim) form of the path it refused, so
-    // accept either spelling of the same file.
-    let shown = outside.display().to_string();
-    let name = outside
-        .file_name()
-        .expect("file name")
-        .to_string_lossy()
-        .to_string();
-    let mut spellings = vec![shown.clone(), format!("\\\\?\\{shown}")];
-    if let Some(parent) = outside.parent() {
-        if let Ok(canonical) = std::fs::canonicalize(parent) {
-            spellings.push(
-                canonical
-                    .join(outside.file_name().expect("file name"))
-                    .display()
-                    .to_string(),
-            );
-        }
-    }
-    // Windows resolves "/System/x" against the current drive and reports the
-    // verbatim spelling of the result, which matches none of the spellings
-    // above; the refused file's own name still has to appear in the message.
-    assert!(
-        spellings.iter().any(|p| refusal.contains(p)) || refusal.contains(&name),
-        "{refusal}"
-    );
+    assert!(refusal.contains(&outside.display().to_string()), "{refusal}");
     assert!(refusal.contains("denied"), "{refusal}");
     assert!(
         refusal.contains("workspace mode writes only under"),
@@ -728,14 +703,7 @@ fn a_write_outside_the_workspace_is_refused_with_a_readable_reason() {
     must_contain(&f, &name);
     must_contain(&f, "失败");
     must_contain(&f, "sandbox: write to");
-    // The reason wraps at the frame width, and Windows' verbatim workspace
-    // path is long enough to move the break inside this phrase; join the
-    // frame back into one line before matching it.
-    let flat: String = f.iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ");
-    assert!(
-        flat.contains("workspace mode writes only under"),
-        "{flat}"
-    );
+    must_contain(&f, "workspace mode writes only under");
     must_contain(&f, "✗ ");
     snapshot("07-permission-denied", &f);
 }

@@ -138,7 +138,7 @@ impl Tool for GenerateImageTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "generate_image".into(),
-            description: "Create a picture, save it as a file and show it inline. Use it when the user asks you to draw, illustrate or generate an image. It calls the configured provider's /images/generations endpoint; if no endpoint or key is configured it says so and does NOT pretend to have made a picture.".into(),
+            description: "Generate an image from a prompt. Use it when the user asks you to draw, illustrate or generate an image. It calls the configured provider's /images/generations endpoint; if no endpoint or key is configured it says so and does NOT pretend to have made a picture.".into(),
             parameters: object_schema(
                 vec!["prompt"],
                 serde_json::json!({

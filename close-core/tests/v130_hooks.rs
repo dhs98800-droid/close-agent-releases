@@ -90,7 +90,6 @@ fn tool_text(msgs: &[ChatMessage]) -> String {
         .join("\n")
 }
 
-#[cfg(unix)]
 #[test]
 fn a_pre_tool_hook_can_veto_a_write() {
     let (second, ws) = run_with_hooks(

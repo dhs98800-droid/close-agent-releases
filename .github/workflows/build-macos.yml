@@ -29,7 +29,7 @@ on:
 jobs:
   build:
     name: macos-arm64-dmg
-    runs-on: macos-latest
+    runs-on: macos-14
     permissions:
       contents: write
 
@@ -45,26 +45,6 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
-
-      # close-app/resources/python/ is gitignored (the payload is staged at build
-      # time), so a fresh checkout has no such directory and tauri-build refuses
-      # to run at all. The staging step of the build replaces this placeholder
-      # with the real payload described by build/runtime-manifest.toml.
-      - name: Prepare resource dirs (placeholder)
-        shell: bash
-        run: |
-          mkdir -p close-app/resources/python
-          [ -f close-app/resources/python/python.exe ] || touch close-app/resources/python/python.exe
-          BI=close-app/resources/build-info.json
-          if [ ! -s "$BI" ]; then
-            printf '{"version":"0.0.0-ci","git_hash":"ci","git_dirty":"clean","built_at":"1970-01-01T00:00:00Z","built_by":"ci-placeholder","target":"ci"}\n' > "$BI"
-          fi
-
-      # The Tauri CLI is a prerequisite of the unified entry point: build.sh
-      # --check dies at [1/6] Toolchain without it, so the manifest gate below
-      # would report the wrong failure, and the bundle step needs it anyway.
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
 
       # Crash-surface lint: advisory on purpose, and named that way (CI-005).
       - name: "Clippy (advisory: warnings, never blocks)"
@@ -107,32 +87,13 @@ jobs:
           echo "::error::macos-aarch64 has unpinned required resources (${{ steps.pinned.outputs.unpinned }}). Pin them with scripts/generate-runtime-lock.py --pin name=path, commit build/runtime-lock/macos-aarch64.json, then re-run."
           exit 1
 
-      # The public tree is the neutral source package: scripts/package-source.sh
-      # empties every resolved url/sha256 in build/runtime-lock/*.json and
-      # scripts/verify-source-package.py refuses a package that keeps one. The
-      # digest that pins this payload lives in build/runtime-manifest.toml (it
-      # ships there); the fetch address is supplied here, on the release runner,
-      # exactly as a release machine fills the lock.
-      - name: Point the macos-aarch64 lock at the pinned upstream archive
-        if: steps.pinned.outputs.ok == '1'
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json, pathlib
-          p = pathlib.Path("build/runtime-lock/macos-aarch64.json")
-          doc = json.loads(p.read_text())
-          url = ("https://github.com/astral-sh/python-build-standalone/releases/download/"
-                 "20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only.tar.gz")
-          for r in doc["resources"]:
-              if r["name"] == "python":
-                  r["url"] = url
-          p.write_text(json.dumps(doc, indent=2) + "\n")
-          print("lock url set for python")
-          PY
-
       - name: Fetch pinned runtime resources
         if: steps.pinned.outputs.ok == '1'
         run: bash scripts/fetch-runtime-resources.sh --target macos-aarch64 --strict
+
+      - name: Install Tauri CLI
+        if: steps.pinned.outputs.ok == '1'
+        run: cargo install tauri-cli --version "^2" --locked
 
       # THE unified entry point, same arguments as a local build... plus the dmg
       # the artifact step uploads.

@@ -79,8 +79,6 @@ fn short_limits() -> Limits {
     Limits { default_secs: 2, ceiling_secs: 3600 }
 }
 
-#[cfg(unix)]
-
 #[test]
 fn a_sleep_that_outlives_the_tool_timeout_is_killed_and_fails_the_call() {
     let _serial = serial();
@@ -130,8 +128,6 @@ fn a_sleep_that_outlives_the_tool_timeout_is_killed_and_fails_the_call() {
     close_core::process_registry::reset_cancel();
 }
 
-#[cfg(unix)]
-
 #[test]
 fn the_default_comes_from_configuration_and_a_call_may_not_raise_it_past_the_ceiling() {
     let _serial = serial();
@@ -168,8 +164,6 @@ fn the_default_comes_from_configuration_and_a_call_may_not_raise_it_past_the_cei
     );
     close_core::process_registry::reset_cancel();
 }
-
-#[cfg(unix)]
 
 #[test]
 fn the_registry_reports_the_timeout_as_a_failed_call() {
@@ -263,8 +257,6 @@ mod turn {
         }
         "timeout".to_string()
     }
-
-    #[cfg(unix)]
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_turn_whose_tool_timed_out_still_answers() {

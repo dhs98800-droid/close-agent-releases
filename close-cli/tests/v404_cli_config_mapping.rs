@@ -78,7 +78,6 @@ fn config_for(
     tools_extra: &str,
     tail: &str,
 ) -> String {
-    let cache = cache.replace('\\', "\\\\");
     format!(
         r#"providers = []
 

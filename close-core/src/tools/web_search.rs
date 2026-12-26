@@ -114,11 +114,7 @@ impl Tool for WebSearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "web_search".into(),
-            description: "Search the web and/or fetch a webpage. \
-                Returns ranked results with title/url/snippet. \
-                Set 'source' to pick a source (hint: Chinese→baidu/sogou, English→bing/google/duckduckgo, encyclopedia→wikipedia). \
-                Set 'download':true to save a page to a temp file. \
-                Set 'url' to fetch a specific page directly."
+            description: "Search the web or fetch a page. Returns ranked results with title/url/snippet. Set 'source' to pick a source (hint: Chinese→baidu/sogou, English→bing/google/duckduckgo, encyclopedia→wikipedia). Set 'download':true to save a page to a temp file. Set 'url' to fetch a specific page directly."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["query"],
@@ -1452,10 +1448,7 @@ mod p2b_p2_tests {
         // and the file write fail on every platform (no chmod needed).
         std::fs::write(tmp.path().join("close_downloads"), b"blocker").expect("blocker");
         let prev = std::env::var_os("TMPDIR");
-        // std::env::temp_dir() reads TMP, then TEMP, on Windows.
-        let prev_tmp = std::env::var_os("TMP");
         std::env::set_var("TMPDIR", tmp.path());
-        std::env::set_var("TMP", tmp.path());
         let client = crate::net::blocking_builder_for("tool:web_search.download", &url)
             .timeout(Duration::from_secs(5))
             .build()
@@ -1468,10 +1461,6 @@ mod p2b_p2_tests {
         match prev {
             Some(v) => std::env::set_var("TMPDIR", v),
             None => std::env::remove_var("TMPDIR"),
-        }
-        match prev_tmp {
-            Some(v) => std::env::set_var("TMP", v),
-            None => std::env::remove_var("TMP"),
         }
         let _ = handle.join();
         let out = outcome.expect("render_results returns Ok with a failure line");

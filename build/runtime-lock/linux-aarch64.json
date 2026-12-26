@@ -1,7 +1,7 @@
 {
   "_comment": "Resolved runtime dependencies for this target. Empty url/sha256 mean NOT PINNED: allowed in the source ZIP, refused by a production build (CLOSE_REQUIRE_PINNED=1). Fill it with scripts/generate-runtime-lock.py once the artifacts exist.",
   "schema": 1,
-  "release": "4.4.0",
+  "release": "4.5.0",
   "target": "linux-aarch64",
   "runtime_dir": "linux-aarch64",
   "resources": [
@@ -19,7 +19,7 @@
     },
     {
       "name": "close-cli",
-      "version": "4.4.0",
+      "version": "4.5.0",
       "kind": "auto",
       "url": "",
       "sha256": "",
@@ -31,7 +31,7 @@
     },
     {
       "name": "close-mcp",
-      "version": "4.4.0",
+      "version": "4.5.0",
       "kind": "auto",
       "url": "",
       "sha256": "",

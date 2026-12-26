@@ -54,7 +54,7 @@ intercept = "off"
 judge_enabled = false
 sandbox = "workspace"
 "#,
-        cache.display().to_string().replace('\\', "\\\\")
+        cache.display()
     )
 }
 

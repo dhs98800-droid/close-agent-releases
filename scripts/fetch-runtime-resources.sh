@@ -296,10 +296,6 @@ verify_staged() {  # name, dest, target_os
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     m="$(magic_of "$f")"
-    # A `#!` script (magic 2321, the CPython tarball ships its entry points
-    # with the execute bit set) makes no claim about the platform it runs on,
-    # so it is not an architecture check: only container images are.
-    case "$m" in 2321*) continue ;; esac
     container_ok "$m" "$os" || {
       printf '  %sFAIL%s %s: %s is not a %s executable (magic %s)\n' \
         "$RED" "$OFF" "$nm" "$(basename "$f")" "$os" "$m"

@@ -2,8 +2,8 @@
 
 A local-first AI agent platform written in Rust. Single-binary desktop (Tauri) + CLI; no remote dependency unless a model endpoint is configured.
 
-> **Version**: v4.4.0 (unified across all workspace crates)
-> **Status**: every crate is at v4.4.0. This number is checked by
+> **Version**: v4.5.0 (unified across all workspace crates)
+> **Status**: every crate is at v4.5.0. This number is checked by
 > `version_tests::architecture_doc_states_the_current_version` in
 > `close-core/src/lib.rs`, so the document stays in sync with the code.
 
@@ -166,7 +166,7 @@ bash build.sh            # macOS / Linux
 
 | Invariant | Where it's enforced |
 |---|---|
-| Every workspace crate is at the root workspace version (4.4.0 at this release) | `Cargo.toml` files + `version_tests::architecture_doc_states_the_current_version` |
+| Every workspace crate is at the root workspace version (4.5.0 at this release) | `Cargo.toml` files + `version_tests::architecture_doc_states_the_current_version` |
 | `register_builtins` loads persisted self-evolved tools | `close-core/src/tools/mod.rs` `register_builtins` |
 | Every file change is journaled before commit | `close-core/src/tools/` (`apply_patch`, `write_file`, `edit_file`, `delete_file`, ...) |
 | `delete_file` always writes a manifest (uses the `untracked` bucket when no task) | `close-core/src/tools/delete_file.rs` |

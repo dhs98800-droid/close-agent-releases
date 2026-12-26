@@ -492,7 +492,6 @@ fn agent_private_state_is_refused() {
 /// regression in the CALL SITE (naive starts_with, or skipping a root that
 /// does not exist) has to turn this red — the earlier version only tested
 /// the pure helper and stayed green when the call site was reverted.
-#[cfg(unix)]
 #[test]
 fn the_private_state_call_site_resolves_both_sides() {
     let base = std::env::temp_dir().join(format!("close-asset-call-{}", std::process::id()));
@@ -525,7 +524,6 @@ fn the_private_state_call_site_resolves_both_sides() {
 /// v1.1.4: the root used to be canonicalized while the path was not, so a
 /// data directory behind a symlink never matched. Build the asymmetry
 /// directly, without touching the process-global data dir.
-#[cfg(unix)]
 #[test]
 fn a_path_reached_through_a_symlink_still_matches_its_root() {
     let base = std::env::temp_dir().join(format!("close-asset-sym-{}", std::process::id()));

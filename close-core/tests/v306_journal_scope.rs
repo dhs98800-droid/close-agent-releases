@@ -298,8 +298,6 @@ fn apply_patch_on_a_file_in_a_subdirectory_is_recorded_and_settles_done() {
 // D-02a: run_shell writes in a subdirectory -> undo restores exactly that.
 // ===========================================================================
 
-#[cfg(unix)]
-
 #[test]
 fn run_shell_creating_a_file_in_a_subdirectory_is_undone_exactly() {
     let _g = serial();
@@ -368,7 +366,6 @@ fn run_shell_creating_a_file_in_a_subdirectory_is_undone_exactly() {
 /// the behaviour cannot change silently: it records the file, undo removes it,
 /// and the summary NAMES what was removed on observed provenance so the user can
 /// see it and restore it from trash if it was not the command doing.
-#[cfg(unix)]
 #[test]
 fn a_foreign_file_created_in_the_command_directory_is_reported() {
     let _g = serial();
@@ -421,8 +418,6 @@ fn a_foreign_file_created_in_the_command_directory_is_reported() {
 // ===========================================================================
 // D-02b: a file produced ELSEWHERE in the root must survive undo.
 // ===========================================================================
-
-#[cfg(unix)]
 
 #[test]
 fn undo_never_deletes_a_root_file_the_command_did_not_create() {

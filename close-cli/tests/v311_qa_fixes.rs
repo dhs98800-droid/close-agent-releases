@@ -1,10 +1,6 @@
 //! v3.1.1 QA blockers for the CLI/TUI: PTY behaviour for cancel/terminal restore
 //! and tool-row persistence. The pty driver lives in tui_pty_qa.py so this test
 //! exercises the shipped binary in a real pseudo-terminal.
-//!
-//! v4.4.0: the driver opens a real PTY with Python's `pty`/`fcntl`, neither of
-//! which exists on Windows, so the suite is unix-only.
-#![cfg(unix)]
 
 use std::path::PathBuf;
 use std::process::Command;

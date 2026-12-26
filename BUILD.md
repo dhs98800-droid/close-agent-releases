@@ -38,7 +38,7 @@ and print the exact `name` + file to edit.
 
 > **If you read only one section of this document, read this one.**
 >
-> 中文速查表（要填哪些依賴、要改哪個檔案哪一行）：`docs/DEPENDENCIES.md`。
+> Dependency quick reference: `docs/DEPENDENCIES.md`.
 
 ### 2.1 Build toolchain (installed on the machine, not in the ZIP)
 
@@ -504,21 +504,21 @@ To get exact counts, stage a HuggingFace-format `tokenizer.json` at:
 tokenizers/<family>/tokenizer.json
 ```
 
-`<family>` is matched against the model id (anything containing `deepseek` uses
-`deepseek/`). The app searches, in order: `$CLOSE_TOKENIZER_DIR`, the config
+`<family>` is matched against the model id (anything containing `the pinned model family` uses
+`the pinned model family/`). The app searches, in order: `$CLOSE_TOKENIZER_DIR`, the config
 root, the data root, and the app bundle's `Resources/tokenizers`.
 
-The manifest already pins the DeepSeek one:
+The manifest already pins one tokenizer vocabulary:
 
 ```toml
 [[runtime]]
-name = "tokenizer-deepseek"
+name = "tokenizer-vocabulary"
 target = "*"                      # every platform
-source = "url:https://huggingface.co/deepseek-ai/DeepSeek-V3/resolve/main/tokenizer.json"
+source = "url:<pinned vocabulary source in build/runtime-manifest.toml>"
 sha256 = "621ac2e32d0dba658404412318818aaa8ce8cda492e59830109d8da6b517fb41"
 size = 7847652
 required = false                  # an optimisation, never a build gate
-dest = "tokenizers/deepseek"
+dest = "tokenizers/<family>"
 ```
 
 `scripts/fetch-runtime-resources.sh` (or `.ps1`) downloads and verifies it;
@@ -526,8 +526,7 @@ dest = "tokenizers/deepseek"
 same bytes under the same digest.
 
 Adding another vendor is one `[[runtime]]` entry plus a directory — no code
-change. The count for a non-DeepSeek vocabulary is exact for that vendor and a
-close approximation elsewhere.
+change. The count is exact for the installed vocabulary and a close approximation elsewhere.
 
 ---
 

@@ -10,7 +10,7 @@ impl Tool for GlobFilesTool {
         ToolSpec {
             name: "glob_files".into(),
             description: "Find files by glob pattern (e.g. '**/*.rs', 'src/*.js'). Returns matching \
-                file paths. Prefer this for multi-file lookups."
+ file paths. Prefer this for multi-file lookups."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["pattern"],

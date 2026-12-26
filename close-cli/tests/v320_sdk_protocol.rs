@@ -96,14 +96,6 @@ fn base_env() -> (Vec<(String, String)>, PathBuf) {
     (env, cwd)
 }
 
-
-/// TOML basic strings need their backslashes escaped: a Windows temp path is
-/// full of them, and an unescaped one is a parse error ("invalid unicode
-/// 8-digit hex code") that drops the whole config.
-fn toml_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
 #[test]
 fn sdk_handshake_query_prompt_cwd_resume_and_shutdown() {
     let (env, cwd) = base_env();
@@ -337,7 +329,7 @@ intercept = "smart"
 judge_enabled = false
 sandbox = "workspace"
 "#,
-        toml_escape(&cache.display().to_string())
+        cache.display()
     );
     std::fs::write(home.join("config.toml"), cfg).unwrap();
     let victim = cwd.join("victim.txt");

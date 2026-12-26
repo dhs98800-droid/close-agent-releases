@@ -3,9 +3,7 @@ use super::resolve_asset_path;
 /// v1.0.87: the three path shapes that actually reach /api/asset.
 #[test]
 fn asset_path_resolution_handles_the_three_shapes() {
-    // Absolute: untouched. The POSIX spelling only exists on a POSIX host;
-    // Windows resolves it against the current drive.
-    #[cfg(unix)]
+    // Absolute: untouched.
     assert_eq!(resolve_asset_path("/tmp/a.png"), "/tmp/a.png");
 
     // Tilde: expanded to $HOME, never left starting with '~'.

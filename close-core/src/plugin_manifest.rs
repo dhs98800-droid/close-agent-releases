@@ -522,10 +522,7 @@ mod v312_p2c_tests {
         let err = load(&d).expect_err("empty skill path must be rejected");
         assert!(err.contains("relative"), "{err}");
 
-        write_manifest(&format!(
-            "\"{}\"",
-            outside.display().to_string().replace('\\', "\\\\")
-        ));
+        write_manifest(&format!("\"{}\"", outside.display()));
         let err = load(&d).expect_err("absolute skill path must be rejected");
         assert!(err.contains("relative"), "{err}");
 

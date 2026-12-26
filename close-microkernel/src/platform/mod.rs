@@ -253,7 +253,6 @@ mod tests {
     /// KRN-016 regression: `wait` called `child.wait()` before draining the
     /// pipes. A child that writes more than the OS pipe buffer (~64 KiB) blocks
     /// on write forever while the parent blocks on wait: a deadlock.
-    #[cfg(unix)]
     #[test]
     fn process_wait_reads_large_output_without_deadlocking() {
         let p = DefaultPlatform.process();

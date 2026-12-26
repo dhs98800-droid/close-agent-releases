@@ -83,7 +83,7 @@ Set `source = "dir:/absolute/path/to/python"` or `"url:https://…tar.gz"`.
 [[runtime]]
 name = "close-cli"
 target = "macos-aarch64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -94,7 +94,7 @@ notes = "Compiled by this build (crate close-cli, binary name `close`)."
 [[runtime]]
 name = "close-mcp"
 target = "macos-aarch64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -124,7 +124,7 @@ python-build-standalone (astral-sh): pick the
 [[runtime]]
 name = "close-cli"
 target = "macos-x86_64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -135,7 +135,7 @@ notes = "Compiled by this build (crate close-cli, binary name `close`)."
 [[runtime]]
 name = "close-mcp"
 target = "macos-x86_64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -148,9 +148,9 @@ notes = "Compiled by this build (crate close-mcp, binary name `close-mcp`)."
 name = "python"
 target = "windows-x86_64"
 version = "3.12"
-# Fetched from: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-x86_64-pc-windows-msvc-install_only.tar.gz
+# Fetched from: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-x86_64-pc-windows-msvc-shared-install_only.tar.gz
 source = "FILL-ME"
-sha256 = "67d952ecde2c1e0b8d1ccc2912944e44399a7b6d67e5d23184d63c8ae6e8f4fa"
+sha256 = ""
 required = true
 license = "PSF-2.0"
 dest = "python"
@@ -186,7 +186,7 @@ Without it the online installer fetches WebView2 itself
 [[runtime]]
 name = "close-cli"
 target = "windows-x86_64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -197,7 +197,7 @@ notes = "Compiled by this build (binary `close.exe`)."
 [[runtime]]
 name = "close-mcp"
 target = "windows-x86_64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -226,7 +226,7 @@ musl: the deb/AppImage assumptions in tauri.linux.conf.json are glibc ones.
 [[runtime]]
 name = "close-cli"
 target = "linux-x86_64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -237,7 +237,7 @@ notes = "Compiled by this build (binaries `close` / `close-mcp`)."
 [[runtime]]
 name = "close-mcp"
 target = "linux-x86_64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -267,7 +267,7 @@ aarch64 before you ship.
 [[runtime]]
 name = "close-cli"
 target = "linux-aarch64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -278,7 +278,7 @@ notes = "Compiled by this build (binaries `close` / `close-mcp`)."
 [[runtime]]
 name = "close-mcp"
 target = "linux-aarch64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -323,7 +323,7 @@ installer downloads the correct architecture itself.
 [[runtime]]
 name = "close-cli"
 target = "windows-aarch64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -334,7 +334,7 @@ notes = "Compiled by this build (binary `close.exe`)."
 [[runtime]]
 name = "close-mcp"
 target = "windows-aarch64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -367,7 +367,7 @@ extensions degrade, and the settings panel must say so.
 [[runtime]]
 name = "close-cli"
 target = "harmonyos-arm64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = true
@@ -383,7 +383,7 @@ build/harmonyos.md §2.
 [[runtime]]
 name = "close-mcp"
 target = "harmonyos-arm64"
-version = "4.4.0"
+version = "4.5.0"
 source = "bundled"
 sha256 = ""
 required = false

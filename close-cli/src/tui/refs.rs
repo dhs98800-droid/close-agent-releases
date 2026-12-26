@@ -493,10 +493,7 @@ mod tests {
             let (out, n) = expand_refs("read @config.txt", &dir.to_string_lossy(), 1000);
             assert_eq!(n, 1, "the reference must resolve on every run: {out}");
             let chosen = injected_path(&out);
-            // Windows spells the separator `\` (and may add a \\?\ prefix),
-            // so compare on a normalised form; the winner is the same directory.
-            let normalised = chosen.replace('\\', "/");
-            assert!(normalised.ends_with("/a/config.txt"), "wrong file: {chosen}");
+            assert!(chosen.ends_with("/a/config.txt"), "wrong file: {chosen}");
             match &first {
                 None => first = Some((chosen, out)),
                 Some((prev_path, prev_out)) => {

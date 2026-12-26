@@ -13,11 +13,7 @@ impl Tool for WriteFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "write_file".into(),
-            description: "Write text content to a file of any type. \
-                Any text type is accepted (.txt, .md, .csv, .json, .xml, source code and more). \
-                Creates it if missing, overwrites if present. Changes are tracked \
-                and can be undone. Optional: `append:true` to add to the end, `encoding` = \"utf-8\" \
-                (default) or \"gbk\". Prefer this over python for file writes."
+            description: "Write a text file (create or overwrite). Any text type is accepted (.txt, .md, .csv, .json, .xml, source code and more). Creates it if missing, overwrites if present. Changes are tracked and can be undone. Optional: `append:true` to add to the end, `encoding` = \"utf-8\" (default) or \"gbk\". Prefer this over python for file writes."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["path", "content"],

@@ -13,9 +13,9 @@ impl Tool for CalcTool {
         ToolSpec {
             name: "calc".into(),
             description: "Evaluate a mathematical expression safely (no Python needed). \
-                Supports + - * / % ^, parentheses, pi/e, and sqrt/abs/round/floor/ceil/\
-                sin/cos/tan/log/ln/min/max. Use this for arithmetic, percentages, \
-                unit conversions expressed as a formula, etc."
+ Supports + - * / % ^, parentheses, pi/e, and sqrt/abs/round/floor/ceil/\
+ sin/cos/tan/log/ln/min/max. Use this for arithmetic, percentages, \
+ unit conversions expressed as a formula, etc."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["expression"],

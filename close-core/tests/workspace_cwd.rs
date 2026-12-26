@@ -43,8 +43,6 @@ fn canon(p: &std::path::Path) -> String {
         .to_string()
 }
 
-#[cfg(unix)]
-
 #[test]
 fn shell_without_dir_runs_in_the_configured_workspace() {
     with_workspace(|ws| {
@@ -58,8 +56,6 @@ fn shell_without_dir_runs_in_the_configured_workspace() {
         );
     });
 }
-
-#[cfg(unix)]
 
 #[test]
 fn shell_relative_dir_is_joined_to_the_workspace() {

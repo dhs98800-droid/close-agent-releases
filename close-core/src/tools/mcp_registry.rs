@@ -331,7 +331,7 @@ pub fn register_mcp_tools(
         }
         let description = meta.description.trim();
         let description = if description.is_empty() {
-            format!("MCP tool '{raw}' exposed by server '{server_name}'.")
+            format!("MCP tool '{raw}' from server '{server_name}'; call tool_help on '{name}' for its schema.")
         } else {
             description.to_string()
         };

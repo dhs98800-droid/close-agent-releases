@@ -383,8 +383,6 @@ mod tests {
         }
     }
 
-    // The fixture is `/bin/cat`; no POSIX path exists on Windows.
-    #[cfg(unix)]
     #[test]
     fn teardown_is_idempotent_and_reports_a_kill() {
         // `cat` echoes stdin, so it stays alive until killed.

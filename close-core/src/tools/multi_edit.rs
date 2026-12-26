@@ -30,8 +30,8 @@ impl Tool for MultiEditTool {
         ToolSpec {
             name: "multi_edit".into(),
             description: "Apply several exact-string edits to ONE file in a single call, \
-                all-or-nothing. Read the file first (read_file). Each `old` must be unique in the \
-                current text, or pass replace_all. Cheaper than calling edit_file once per hunk."
+ all-or-nothing. Read the file first (read_file). Each `old` must be unique in the \
+ current text, or pass replace_all. Cheaper than calling edit_file once per hunk."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["path", "edits"],

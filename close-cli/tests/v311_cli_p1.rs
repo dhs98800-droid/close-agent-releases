@@ -63,7 +63,6 @@ fn stderr(o: &Output) -> String {
 }
 
 fn config_with_model(base_url: &str, cache: &str) -> String {
-    let cache = cache.replace('\\', "\\\\");
     format!(
         r#"providers = []
 

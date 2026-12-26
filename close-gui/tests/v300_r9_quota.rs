@@ -67,8 +67,6 @@ fn fixture(root: &Path) {
     make_file(&root.join("close.db"), 20 * KB, Duration::from_secs(2));
 }
 
-#[cfg(unix)]
-
 #[test]
 fn the_sweep_gets_under_the_ceiling_and_says_what_it_deleted() {
     let root = std::env::temp_dir().join(format!("close_r9_quota_{}", std::process::id()));
@@ -128,8 +126,6 @@ fn the_sweep_gets_under_the_ceiling_and_says_what_it_deleted() {
     assert!(summary.contains("最早删掉的是"), "{summary}");
     let _ = std::fs::remove_dir_all(&root);
 }
-
-#[cfg(unix)]
 
 #[test]
 fn a_journal_older_than_its_keep_window_goes_even_under_the_ceiling() {

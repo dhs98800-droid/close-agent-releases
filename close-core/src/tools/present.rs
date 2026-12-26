@@ -19,7 +19,7 @@ impl Tool for PresentTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "present".into(),
-            description: "Return existing files as final deliverables for the user. Call it once files are final; use it for separate files such as Office documents, spreadsheets and slide decks. The user opens the current files; contents are not copied.".into(),
+            description: "Return files as final deliverables. Call it once files are final; use it for separate files such as Office documents, spreadsheets and slide decks. The user opens the current files; contents are not copied.".into(),
             parameters: object_schema(
                 vec!["files"],
                 serde_json::json!({

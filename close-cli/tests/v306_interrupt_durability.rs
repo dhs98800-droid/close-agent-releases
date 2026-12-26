@@ -221,10 +221,7 @@ fn an_interrupted_turn_keeps_its_user_message_tool_results_and_partial_answer() 
         home.join("config.toml"),
         CONFIG
             .replace("{base_url}", &format!("http://127.0.0.1:{port}"))
-            .replace(
-                "{cache}",
-                &data.join("cache").display().to_string().replace('\\', "\\\\"),
-            ),
+            .replace("{cache}", &data.join("cache").display().to_string()),
     )
     .expect("config");
 

@@ -1179,12 +1179,6 @@ mod tests {
             .add(entry("a", MemoryScope::Global, "alpha").with_updated_ms(1_000))
             .expect("add");
         let before = store.get("a").expect("entry");
-        // v4.4.0: touch() stamps now_ms(); on a fast machine that can land in
-        // the same millisecond the entry already carries, so let the clock tick
-        // first instead of asserting on a timer race.
-        while now_ms() <= before.updated_ms {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
         assert!(store.touch("a").expect("touch"));
         let after = store.get("a").expect("entry");
         assert_eq!(after.hits, before.hits + 1);

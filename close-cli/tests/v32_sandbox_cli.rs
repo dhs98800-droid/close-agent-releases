@@ -124,10 +124,6 @@ fn sandbox_show_reports_honest_capability_backend_and_enforcement() {
     assert!(text.contains("capability: kernel") && text.contains(concat!("runner:    seat", "belt")), "{text}");
 }
 
-// `close sandbox check` runs its command through `sh -c`; on Windows that
-// resolves to Git's MSYS bash, which cannot start under the restricted token.
-#[cfg(unix)]
-
 #[test]
 fn sandbox_check_reports_policy_refusal_allow_and_kernel_denial() {
     let env = Env::new("check");

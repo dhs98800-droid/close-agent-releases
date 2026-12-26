@@ -8,9 +8,7 @@ impl Tool for ListDirTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "list_dir".into(),
-            description: "List a directory's files and subdirectories. \
-                Files carry sizes; directories are listed first, then files alphabetically. \
-                Useful for exploring project structure before searching."
+            description: "List a directory. Files carry sizes; directories are listed first, then files alphabetically. Useful for exploring project structure before searching."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["dir"],
@@ -192,7 +190,6 @@ mod tests {
     /// counted, not mentioned. The header then said "1 entry" for a directory
     /// holding two, which is the same silent hole T-P2-38 closed for ignored
     /// build directories. Every entry is now listed and counted.
-    #[cfg(unix)]
     #[test]
     fn an_entry_that_is_neither_a_file_nor_a_directory_is_listed_not_dropped() {
         let dir = std::env::temp_dir()

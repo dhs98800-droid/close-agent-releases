@@ -90,11 +90,7 @@ fn automation_overview_help_and_sections_exist() {
     for needle in ["schedules", "goals", "team", "workflows", "webhooks", "List scheduled tasks"] {
         assert!(out.contains(needle), "automation help missing {needle:?}: {out}");
     }
-    // argv[0] is `close` on a POSIX host and `close.exe` on Windows.
-    assert!(
-        out.contains("Usage: close") && out.contains("automation"),
-        "automation help must be scoped: {out}"
-    );
+    assert!(out.contains("Usage: close automation"), "automation help must be scoped: {out}");
 
     // zh copy uses the same words as the GUI Automation drawer / TUI panel.
     let (ok, zh, stderr) = run_env(&e, &["automation"], &[("CLOSE_LANG", "zh")]);

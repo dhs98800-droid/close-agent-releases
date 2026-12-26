@@ -1,6 +1,6 @@
 [package]
 name = "hello-plugin"
-version = "4.4.0"
+version = "4.5.0"
 edition = "2021"
 description = "Minimal wasmtime plugin example for Close Agent (L2)"
 publish = false

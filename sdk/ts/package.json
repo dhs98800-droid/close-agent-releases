@@ -1,6 +1,6 @@
 {
   "name": "@close-agent/sdk",
-  "version": "4.4.0",
+  "version": "4.5.0",
   "description": "TypeScript SDK for Close Agent (the close sdk JSON-RPC runtime)",
   "type": "module",
   "main": "./dist/index.js",

@@ -879,7 +879,6 @@ mod tests {
         assert_eq!(merged.ran, 3);
     }
 
-    #[cfg(unix)]
     #[test]
     fn run_point_executes_matching_hooks_and_short_circuits_on_deny() {
         let dir = std::env::temp_dir().join(format!("close-compat-{}-{}", std::process::id(), crate::task_ledger::now_ms()));
@@ -925,7 +924,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
     #[test]
     fn context_hook_stdout_becomes_additional_context() {
         let dir = std::env::temp_dir().join(format!("close-compat2-{}-{}", std::process::id(), crate::task_ledger::now_ms()));

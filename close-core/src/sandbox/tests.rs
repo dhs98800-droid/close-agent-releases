@@ -288,13 +288,7 @@ fn an_absolute_redirect_is_refused() {
 #[test]
 fn a_plain_command_is_accepted_and_runs_in_the_workspace() {
     let (_d, policy) = ws_policy();
-    // The platform's own shell: on Windows `sh` is Git's MSYS bash, which
-    // cannot start under the restricted token.
-    #[cfg(not(windows))]
     let mut c = command(&policy, "sh", &["-c".to_string(), "pwd".to_string()])
-        .expect("a plain command must be allowed");
-    #[cfg(windows)]
-    let mut c = command(&policy, "cmd.exe", &["/C".to_string(), "cd".to_string()])
         .expect("a plain command must be allowed");
     c.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -634,7 +628,6 @@ fn a_heredoc_is_refused_with_a_clear_reason() {
     assert!(err.contains("heredoc"), "{err}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_mutating_command_cannot_be_aimed_outside_the_workspace() {
     let (_d, policy) = ws_policy();
@@ -687,15 +680,9 @@ fn the_snapshot_skips_build_and_vcs_trees() {
     std::fs::write(root.join("target/junk.bin"), "x").unwrap();
     std::fs::write(root.join("node_modules/pkg/i.js"), "x").unwrap();
     let (files, truncated) = collect_workspace_files(root, 1000);
-    // Windows spells the separator "\\": compare one spelling on every host.
     let names: Vec<String> = files
         .iter()
-        .map(|f| {
-            f.strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/")
-        })
+        .map(|f| f.strip_prefix(root).unwrap().to_string_lossy().to_string())
         .collect();
     assert!(names.contains(&"src/main.rs".to_string()), "{names:?}");
     assert!(!names.iter().any(|n| n.starts_with("target")), "{names:?}");

@@ -15,8 +15,6 @@ use close_core::tools::smart_apply::SmartApplyTool;
 use close_core::tools::smart_test::SmartTestTool;
 use serde_json::json;
 
-#[cfg(unix)]
-
 #[test]
 fn v313_smart_test_counts_a_real_passing_test_summary() {
     let res = SmartTestTool.run(json!({
@@ -40,8 +38,6 @@ fn v313_smart_test_counts_a_real_passing_test_summary() {
     let text = fix.expect("fix mode must accept a passing run").to_string();
     assert!(text.contains("nothing to fix"), "{text}");
 }
-
-#[cfg(unix)]
 
 #[test]
 fn v313_smart_test_still_rejects_an_exit_zero_run_with_zero_tests() {

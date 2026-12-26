@@ -151,10 +151,6 @@ fn a_capped_walk_is_marked_incomplete() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// The attestation compares the file mtime against the walk's start stamp; a
-// coarser filesystem clock on the runner reads as "written before the walk".
-#[cfg(unix)]
-
 #[test]
 fn a_creation_is_attested_only_against_a_complete_baseline() {
     let _g = crate::test_support::lock_env();

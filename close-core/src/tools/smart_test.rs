@@ -21,7 +21,7 @@ impl Tool for SmartTestTool {
             // v1.0.125 (P2-1): the first sentence must fit the 200-char wire
             // summary; it used to be cut mid-parenthesis ("(...").
             description: "Run tests (mode=run), generate compilable test skeletons (generate), parse real failures (fix), or measure coverage (analyze). \
-                Coverage uses cargo-llvm-cov / cargo-tarpaulin; generate writes real files; analyze errors if neither tool is installed."
+ Coverage uses cargo-llvm-cov / cargo-tarpaulin; generate writes real files; analyze errors if neither tool is installed."
                 .into(),
             parameters: json!({
                 "type": "object",

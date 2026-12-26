@@ -33,12 +33,7 @@ impl Tool for ReadFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "read_file".into(),
-            description: "Read a local file. Returns text content (or base64 if binary=true). \
-                Reads ANY text file (.txt/.md/.csv/.json/.xml/source code, …) AND extracts text from \
-                PDF, DOCX, XLSX, PPTX and RTF. Supports optional line ranges (start_line/end_line). \
-                Any readable path is allowed except system-critical areas and secret files (.env / .env.*). \
-                Pass keyword or pattern to get only the matching lines (with context_lines around them) \
-                instead of the whole file."
+            description: "Read text or attach a raster image. Reads any text file (.txt/.md/.csv/.json/.xml/source code) and extracts text from PDF, DOCX, XLSX, PPTX and RTF; supports start_line/end_line, keyword/pattern filters and binary=true for base64. For raster images (png/jpeg/gif/webp/bmp/avif) it returns metadata and the tool result states truthfully whether the image was attached to your request; with vision disabled the image is NOT attached. It cannot read audio/video as text: use read_media when it is listed in your tools, otherwise run_shell (file, ffprobe/ffmpeg). For archives/binaries use run_shell (file, head -c, xxd, unzip -l). Secret files (.env/.env.*) and system directories are refused."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["path"],
@@ -79,7 +74,12 @@ impl Tool for ReadFileTool {
         // the SESSION workspace, not the directory the app was launched in.
         let path = crate::sandbox::tool_path(&crate::journal::resolve_plans_path(raw_path));
         let canonical = path.canonicalize()
-            .map_err(|_| anyhow::anyhow!("read_file: path not found: {raw_path}"))?;
+            .map_err(|_| anyhow::anyhow!("read_file: path not found: {raw_path}. Check the path with list_dir or run_shell (ls)."))?;
+        if canonical.is_dir() {
+            return Err(anyhow::anyhow!(
+                "read_file reads files, not directories: {raw_path} is a directory. Use `list_dir` on it to list its entries."
+            ));
+        }
 
         let refusal = policy_refusal(&canonical);
 
@@ -143,9 +143,47 @@ impl Tool for ReadFileTool {
                     partial_note
                 ));
             }
+            // v4.5.0: a raster image is a first-class read: return its metadata.
+            // The agent's image bridge attaches the bytes to the next request
+            // when vision is enabled and rewrites this result with the real
+            // attachment outcome (attached vs NOT attached + reason). The text
+            // never claims the model can see pixels by itself.
+            if let Some(raster_mime) = crate::agent::raster_mime_for_bytes(&bytes) {
+                let dims = crate::agent::image_dimensions_for(&canonical, &bytes);
+                let mut out = format!(
+                    "path: {}\nmedia_kind: image\nmedia_path: {}\nmedia_mime: {}\nsize_bytes: {}\n",
+                    canonical.display(),
+                    canonical.display(),
+                    raster_mime,
+                    bytes.len()
+                );
+                if let Some((w, h)) = dims {
+                    out.push_str(&format!("image_width: {w}\nimage_height: {h}\n"));
+                }
+                out.push_str(
+                    "note: raster image content is not text; the tool message states whether the image was attached to your request. Do not expect visual details in this text.\n",
+                );
+                return Ok(out);
+            }
             if is_binary(&bytes) {
+                let ext = ext.to_ascii_lowercase();
+                let media_ext = matches!(
+                    ext.as_str(),
+                    "mp3" | "wav" | "m4a" | "ogg" | "flac" | "aac" | "opus"
+                        | "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v"
+                );
+                if media_ext {
+                    let hint = if crate::tool_guidance::visible_now("read_media") {
+                        "Use `read_media` (listed in your tools; its result reports whether the media was attached), or `run_shell` (file, ffprobe/ffmpeg) for metadata; tell the user when you cannot view it."
+                    } else {
+                        "Use `run_shell` (file, ffprobe/ffmpeg) for metadata (no media reader is visible on this run's tool surface), and tell the user when you cannot view it."
+                    };
+                    return Err(anyhow::anyhow!(
+                        "read_file cannot read audio/video as text: {name_for_kind} is a media file. {hint}"
+                    ));
+                }
                 return Err(anyhow::anyhow!(
-                    "binary file not supported by read_file; use screenshot/vision path instead"
+                    "read_file cannot decode binary file {name_for_kind} as text. Use `run_shell` (file, head -c 4096, xxd, unzip -l, tar -tf) to inspect it, or pass binary=true to get base64."
                 ));
             }
             // P20 task 1: mark read so edit_file can enforce read-before-edit.
@@ -619,8 +657,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_binary_file_with_clear_error() {
-        // A PNG signature should be rejected with the vision guidance message.
+    fn image_file_returns_metadata_instead_of_the_old_binary_error() {
+        // v4.5.0: a raster image is handled by the image bridge, not refused
+        // with the old misleading "binary file not supported" message.
         let dir = std::env::current_dir().unwrap().join(format!("close_bin_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("img.png");
@@ -630,12 +669,28 @@ mod tests {
 
         let t = ReadFileTool;
         let r = t.run(serde_json::json!({"path": f.to_string_lossy()}));
-        let err = r.err().map(|e| e.to_string()).unwrap_or_default();
-        assert!(
-            err.contains("binary file not supported by read_file; use screenshot/vision path instead"),
-            "unexpected error: {err}"
-        );
+        let out = r.expect("an image read must return metadata, not an error");
+        assert!(out.contains("media_kind: image"), "{out}");
+        assert!(out.contains("media_mime: image/png"), "{out}");
+        assert!(out.contains("size_bytes:"), "{out}");
+        assert!(!out.contains("you can SEE"), "must not claim the model can see it: {out}");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn unknown_binary_file_error_points_to_run_shell() {
+        let dir = std::env::temp_dir().join(format!("close_bin_guidance_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("archive.bin");
+        std::fs::write(&f, [0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x14, 0x00]).unwrap();
+        let err = ReadFileTool
+            .run(serde_json::json!({"path": f.to_string_lossy()}))
+            .expect_err("binary archive is not text")
+            .to_string();
+        assert!(err.contains("run_shell"), "must name the visible alternative: {err}");
+        assert!(!err.contains("screenshot") && !err.contains("show_image"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

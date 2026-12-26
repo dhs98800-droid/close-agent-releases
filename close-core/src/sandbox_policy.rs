@@ -379,41 +379,14 @@ pub fn resolve_current(
 mod tests {
     use super::*;
 
-    // The policy requires absolute paths, and "/work/proj" is not one on
-    // Windows: the tests name the same tree the way their host does.
-    #[cfg(not(windows))]
-    const WS: &str = "/work/proj";
-    #[cfg(windows)]
-    const WS: &str = r"C:\work\proj";
-    #[cfg(not(windows))]
-    const FB: &str = "/fallback";
-    #[cfg(windows)]
-    const FB: &str = r"C:\fallback";
-    #[cfg(not(windows))]
-    const DS: &str = "/data/shared";
-    #[cfg(windows)]
-    const DS: &str = r"C:\data\shared";
-    #[cfg(not(windows))]
-    const DSO: &str = "/data/session-only";
-    #[cfg(windows)]
-    const DSO: &str = r"C:\data\session-only";
-    #[cfg(not(windows))]
-    const DD: &str = "/data/dup";
-    #[cfg(windows)]
-    const DD: &str = r"C:\data\dup";
-    #[cfg(not(windows))]
-    const CTX: &str = "/work/ctx";
-    #[cfg(windows)]
-    const CTX: &str = r"C:\work\ctx";
-
     fn req() -> PolicyRequest {
         PolicyRequest {
             session_id: Some("sess-a".into()),
             mode: None,
-            session_cwd: Some(WS.into()),
+            session_cwd: Some("/work/proj".into()),
             default_mode: SandboxMode::Workspace,
-            fallback_root: FB.into(),
-            configured_additional_roots: vec![DS.into()],
+            fallback_root: "/fallback".into(),
+            configured_additional_roots: vec!["/data/shared".into()],
         }
     }
 
@@ -440,12 +413,12 @@ mod tests {
     fn session_cwd_becomes_the_boundary_and_fallback_applies_agentless() {
         clear_all_sessions();
         let p = resolve(&req()).unwrap();
-        assert_eq!(p.workspace_root, WS);
+        assert_eq!(p.workspace_root, "/work/proj");
         let mut agentless = req();
         agentless.session_id = None;
         agentless.session_cwd = None;
         let p = resolve(&agentless).unwrap();
-        assert_eq!(p.workspace_root, FB);
+        assert_eq!(p.workspace_root, "/fallback");
         assert_eq!(p.session_id, None);
     }
 
@@ -469,37 +442,37 @@ mod tests {
     #[test]
     fn configured_and_session_roots_are_snapshotted_together_unchanged() {
         clear_all_sessions();
-        let grant = WritableRootGrant::register("sess-a", DSO).unwrap();
+        let grant = WritableRootGrant::register("sess-a", "/data/session-only").unwrap();
         let p = resolve(&req()).unwrap();
         assert_eq!(
             p.additional_writable_roots,
-            Some(vec![DS.to_string(), DSO.to_string()])
+            Some(vec!["/data/shared".to_string(), "/data/session-only".to_string()])
         );
         // Existing resolved policy keeps its snapshot after disposal.
         drop(grant);
         let after = resolve(&req()).unwrap();
-        assert_eq!(after.additional_writable_roots, Some(vec![DS.to_string()]));
-        assert_eq!(p.additional_writable_roots, Some(vec![DS.to_string(), DSO.to_string()]));
+        assert_eq!(after.additional_writable_roots, Some(vec!["/data/shared".to_string()]));
+        assert_eq!(p.additional_writable_roots, Some(vec!["/data/shared".to_string(), "/data/session-only".to_string()]));
         clear_all_sessions();
     }
 
     #[test]
     fn grants_are_per_session_and_duplicates_collapse() {
         clear_all_sessions();
-        let g1 = WritableRootGrant::register("sess-a", DD).unwrap();
-        let g2 = WritableRootGrant::register("sess-a", DD).unwrap();
-        assert_eq!(session_writable_roots("sess-a"), vec![DD, DD]);
+        let g1 = WritableRootGrant::register("sess-a", "/data/dup").unwrap();
+        let g2 = WritableRootGrant::register("sess-a", "/data/dup").unwrap();
+        assert_eq!(session_writable_roots("sess-a"), vec!["/data/dup", "/data/dup"]);
         drop(g1);
-        assert_eq!(session_writable_roots("sess-a"), vec![DD]);
+        assert_eq!(session_writable_roots("sess-a"), vec!["/data/dup"]);
         assert!(session_writable_roots("sess-b").is_empty());
-        let g3 = WritableRootGrant::register("sess-b", DD).unwrap();
+        let g3 = WritableRootGrant::register("sess-b", "/data/dup").unwrap();
         drop(g2);
         assert!(session_writable_roots("sess-a").is_empty());
-        assert_eq!(session_writable_roots("sess-b"), vec![DD]);
+        assert_eq!(session_writable_roots("sess-b"), vec!["/data/dup"]);
         drop(g3);
         let mut r = req();
-        r.configured_additional_roots = vec![DD.into(), DD.into()];
-        assert_eq!(resolve(&r).unwrap().additional_writable_roots, Some(vec![DD.to_string()]));
+        r.configured_additional_roots = vec!["/a".into(), "/a".into()];
+        assert_eq!(resolve(&r).unwrap().additional_writable_roots, Some(vec!["/a".to_string()]));
         clear_all_sessions();
     }
 
@@ -559,17 +532,15 @@ mod tests {
         {
             let _g = CallContextGuard::install(CallContext {
                 session_id: Some("ctx-s".into()),
-                cwd: Some(CTX.into()),
+                cwd: Some("/work/ctx".into()),
                 ..Default::default()
             });
-            let p = resolve_current(SandboxMode::Workspace, PathBuf::from(FB), vec![]).unwrap();
+            let p = resolve_current(SandboxMode::Workspace, PathBuf::from("/fallback"), vec![]).unwrap();
             assert_eq!(p.mode(), SandboxMode::ReadOnly);
-            // Windows hands back the verbatim (\\?\C:\...) spelling of the same
-            // directory, so compare the path the two spellings share.
-            assert_eq!(p.workspace().to_string_lossy().trim_start_matches(r"\\?\"), CTX);
+            assert_eq!(p.workspace(), PathBuf::from("/work/ctx").as_path());
             assert_eq!(p.session_id(), Some("ctx-s"));
         }
-        let p = resolve_current(SandboxMode::Workspace, PathBuf::from(FB), vec![]).unwrap();
+        let p = resolve_current(SandboxMode::Workspace, PathBuf::from("/fallback"), vec![]).unwrap();
         assert_eq!(p.mode(), SandboxMode::Workspace);
         clear_all_sessions();
     }

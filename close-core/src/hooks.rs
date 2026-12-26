@@ -596,7 +596,6 @@ mod tests {
         assert!(!matcher_hits("git_*", "read_file"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn exit_2_vetoes_a_pre_tool_call_and_explains_why() {
         let d = ws("block");
@@ -685,7 +684,6 @@ mod tests {
 
     /// A hook that prints more than a pipe buffer must not be killed as
     /// "timed out", and its output must arrive.
-    #[cfg(unix)]
     #[test]
     fn a_chatty_hook_is_drained_not_killed() {
         let d = ws("drain");
@@ -725,7 +723,6 @@ mod tests {
 
     /// A hook that takes 1.2s with NO timeout_secs must finish: before the fix it
     /// was killed at 1s.
-    #[cfg(unix)]
     #[test]
     fn a_default_hook_may_run_longer_than_one_second() {
         let d = ws("default-timeout");
@@ -764,7 +761,6 @@ mod tests {
 
     /// ...and the surviving veto still vetoes: the fix is about parsing, not
     /// about weakening the guard.
-    #[cfg(unix)]
     #[test]
     fn the_surviving_veto_still_blocks() {
         let d = ws("survivor");

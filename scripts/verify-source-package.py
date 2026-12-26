@@ -557,6 +557,27 @@ def main():
                 if match.group(1) not in placeholders:
                     fail(problems, f"personal absolute path found in {name}: {match.group(0)}")
 
+    # v4.5.0: public documentation inside the source archive must be English
+    # and free of competitor/vendor names. Runtime UI localization resources are
+    # not documentation and are excluded from this scan.
+    CJK = re.compile(r"[\u3400-\u9fff]")
+    BRAND = re.compile(r"Anthropic|Claude|OpenAI|Gemini|DeepSeek|Qwen|Kimi|GLM|Codex", re.I)
+    doc_count = 0
+    with zipfile.ZipFile(archive) as zf_docs:
+        for name in names:
+            if not name.endswith(".md"):
+                continue
+            rel = name.split("/", 1)[1] if root else name
+            if rel.startswith("close-gui/web/"):
+                continue
+            text = zf_docs.read(name).decode("utf-8", errors="replace")
+            doc_count += 1
+            if CJK.search(text):
+                fail(problems, f"non-English text in public source doc: {name}")
+            m = BRAND.search(text)
+            if m:
+                fail(problems, f"vendor/competitor name in public source doc: {name}: {m.group(0)}")
+
     gate1_arms = len(gate1_evidence)
     report = {
         "archive": str(archive),
@@ -571,6 +592,7 @@ def main():
         "gate1_allowlisted": len(allow1),
         "gate2_legacy_sandbox_hits": gate2_hits,
         "gate2_allowlisted": 0,
+        "public_docs_scanned": doc_count,
         "problems": problems,
         "passed": not problems,
     }

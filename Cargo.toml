@@ -22,7 +22,7 @@ members = [
 exclude = ["tools/sfx"]
 
 [workspace.package]
-version = "4.4.0"
+version = "4.5.0"
 edition = "2021"
 authors = ["Cognition Assembly"]
 license = "MIT OR Apache-2.0"

@@ -334,8 +334,6 @@ fn p1_41_file_session_is_isolated_between_concurrent_sessions() {
 // P1-34: a cargo filter that runs zero tests is not PASSED
 // ---------------------------------------------------------------------------
 
-#[cfg(unix)]
-
 #[test]
 fn p1_34_zero_tests_exit_zero_is_not_a_passing_test_run() {
     let res = SmartTestTool.run(json!({
@@ -357,8 +355,6 @@ fn p1_34_zero_tests_exit_zero_is_not_a_passing_test_run() {
 // ---------------------------------------------------------------------------
 
 static REPAIR_ENV: Mutex<()> = Mutex::new(());
-
-#[cfg(unix)]
 
 #[test]
 fn p1_37_repair_verifies_the_last_round_and_reports_fixed() {

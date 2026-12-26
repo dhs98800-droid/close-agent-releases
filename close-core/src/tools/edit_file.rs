@@ -22,9 +22,9 @@ impl Tool for EditFileTool {
         ToolSpec {
             name: "edit_file".into(),
             description: "Edit a file by exact string replacement. You MUST read the file first \
-                (read_file) to understand its content. The old_text must be UNIQUE in the file, or \
-                include surrounding context lines to make it unique; alternatively set \
-                replace_all=true to replace every occurrence."
+ (read_file) to understand its content. The old_text must be UNIQUE in the file, or \
+ include surrounding context lines to make it unique; alternatively set \
+ replace_all=true to replace every occurrence."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["path", "old_text", "new_text"],

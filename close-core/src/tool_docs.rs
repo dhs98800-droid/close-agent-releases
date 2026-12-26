@@ -524,9 +524,8 @@ fn render_index(specs: &[ToolSpec]) -> String {
     // the wire), which left the model with bare names for the most important
     // tools and no idea what a background job actually did.
     let mut out = String::from(
-        "Only `tool_help` carries a schema in this request. Every tool is listed below with a \
-one-line purpose; call `tool_help` with its NAME to load the exact parameters, then call \
-the tool. Use `query` only when you do not know the name. A looked-up schema stays \
+        "Only `tool_help` carries a schema in this request. Each row is name + purpose; call \
+`tool_help` with a NAME for exact parameters, or `query` to search. A looked-up schema stays \
 available for this task.\n\n",
     );
     for s in specs {

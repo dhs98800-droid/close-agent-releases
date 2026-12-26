@@ -33,6 +33,135 @@ pub(super) fn paste_lines_from_result(result: &str) -> Vec<String> {
         .collect()
 }
 
+/// v4.5.0: truthful image bridge message.
+///
+/// The old bridge replaced every image tool result with one boilerplate line
+/// saying "the image has been attached ... you can SEE it directly. Do not call
+/// read_file". That lied when vision was disabled or the file could not be read,
+/// hid the tool\'s metadata (name/mime/size/dimensions), and left the model
+/// doubting what was in its context. This function reports the real outcome per
+/// image: the attachment ordinal plus citable metadata when bytes were queued,
+/// or NOT attached with the concrete reason (vision disabled, per-turn cap,
+/// unreadable) and a visible next step when they were not.
+pub(super) fn bridge_image_result(
+    tool: &str,
+    result: &str,
+    candidates: &[String],
+    legacy_img: Option<ImageData>,
+    paste_lines: Vec<String>,
+    vision_enabled: bool,
+    pending_vision: &mut Vec<crate::provider::VisionContent>,
+) -> Option<String> {
+    if candidates.is_empty() && legacy_img.is_none() {
+        return None;
+    }
+    let mut attached: Vec<String> = Vec::new();
+    let mut not_attached: Vec<String> = Vec::new();
+    let dims_txt = |w: Option<u32>, h: Option<u32>| match (w, h) {
+        (Some(w), Some(h)) => format!("{w}x{h}"),
+        _ => "unknown".to_string(),
+    };
+    if let Some(img) = legacy_img {
+        let meta = match img.path.as_deref() {
+            Some(p) => {
+                let d = describe_vision_image(p);
+                format!(
+                    "file: {}; path: {}; mime: {}; dimensions: {}; size: {} bytes",
+                    d.file_name,
+                    d.path,
+                    d.mime,
+                    dims_txt(d.width, d.height),
+                    d.bytes
+                )
+            }
+            None => format!("inline image payload; mime: {}", img.mime),
+        };
+        if !vision_enabled {
+            not_attached.push(format!(
+                "{tool}: {meta} was NOT attached: vision is disabled for this model (config: vision_enabled=false), so you cannot see it. Use `run_shell` (file, sips -g pixelWidth -g pixelHeight, local OCR if installed) to inspect it without vision, or ask the user to enable vision in model settings."
+            ));
+        } else if pending_vision.len() >= VISION_MAX_PER_TURN {
+            not_attached.push(format!(
+                "{tool}: {meta} was NOT attached: this turn already carries the maximum of {cap} media attachments. Continue in a follow-up turn.",
+                cap = VISION_MAX_PER_TURN
+            ));
+        } else {
+            pending_vision.push(crate::provider::VisionContent {
+                mime: img.mime.clone(),
+                base64: img.base64,
+                offloaded: false,
+            });
+            let n = pending_vision.len();
+            attached.push(format!("attachment #{n}: {meta}"));
+        }
+    }
+    for cand in candidates {
+        let info = describe_vision_image(cand);
+        let meta = format!(
+            "file: {}; path: {}; mime: {}; dimensions: {}; size: {} bytes",
+            info.file_name,
+            info.path,
+            info.mime,
+            dims_txt(info.width, info.height),
+            info.bytes
+        );
+        if !vision_enabled {
+            not_attached.push(format!(
+                "{tool}: {meta} was NOT attached: vision is disabled for this model (config: vision_enabled=false), so you cannot see it. Use `run_shell` (file, sips -g pixelWidth -g pixelHeight, local OCR if installed) to inspect it without vision, or ask the user to enable vision in model settings."
+            ));
+            continue;
+        }
+        match load_vision_image(cand) {
+            Ok(img) => {
+                if pending_vision.len() >= VISION_MAX_PER_TURN {
+                    not_attached.push(format!(
+                        "{tool}: {meta} was NOT attached: this turn already carries the maximum of {cap} media attachments. Continue in a follow-up turn.",
+                        cap = VISION_MAX_PER_TURN
+                    ));
+                    continue;
+                }
+                pending_vision.push(crate::provider::VisionContent {
+                    mime: img.mime.clone(),
+                    base64: img.base64,
+                    offloaded: false,
+                });
+                let n = pending_vision.len();
+                attached.push(format!("attachment #{n}: {meta}"));
+            }
+            Err(reason) => {
+                not_attached.push(format!(
+                    "{tool}: {meta} was NOT attached: {reason}. Do not retry this tool to see it; inspect the file with `run_shell` (file) or `read_file` with binary=true."
+                ));
+            }
+        }
+    }
+    let mut out = String::new();
+    if !attached.is_empty() {
+        out.push_str(&format!(
+            "[image attached] {tool}: {n} image(s) are included in this request as multimodal image content.\n{lines}\nThe image bytes themselves are attached alongside this conversation, not described in text; use the file name and metadata above when you refer to them (e.g. attachment #1). Do not call read_file or show_image again for the same image in this turn.",
+            n = attached.len(),
+            lines = attached.join("\n")
+        ));
+    }
+    if !not_attached.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str("[image NOT attached] ");
+        out.push_str(&not_attached.join("\n"));
+    }
+    // `show_image` returns paste-ready figure lines; the bridge above replaces
+    // the whole result, so carry those lines over exactly once.
+    if !paste_lines.is_empty() {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&paste_lines.join("\n"));
+    }
+    let _ = result;
+    Some(out)
+}
+
 /// Candidate local image paths a tool result points at, in priority order.
 pub(super) fn vision_candidate_paths(
     tool: &str,
@@ -53,6 +182,7 @@ pub(super) fn vision_candidate_paths(
     // trusted from the tools that actually emit it as a rendering instruction.
     let emits_markdown = matches!(tool, "screenshot" | "browser" | "show_image");
     let mut out: Vec<String> = Vec::new();
+    let mut declared: Vec<String> = Vec::new();
     let mut push = |raw: &str| {
         let p = raw.trim().trim_matches('"').to_string();
         if p.is_empty() || out.len() >= 4 {
@@ -65,6 +195,12 @@ pub(super) fn vision_candidate_paths(
 
     for line in result.lines() {
         let t = line.trim();
+        if tool == "read_file" {
+            if let Some(rest) = t.strip_prefix("media_path:") {
+                declared.push(rest.trim().to_string());
+                push(rest);
+            }
+        }
         if let Some(rest) = t.strip_prefix("saved_path:") {
             push(rest);
         }
@@ -83,9 +219,11 @@ pub(super) fn vision_candidate_paths(
         }
     }
 
-    // `read_file` on a picture is a legitimate way to look at one: use the path
-    // the model asked for rather than whatever the text result contains.
-    if tool == "read_file" {
+    // `read_file` on a picture is a legitimate way to look at one. When the
+    // image result declared its canonical `media_path:` that path is the one
+    // used; otherwise fall back to the requested path (older transcripts and
+    // image tools that emit `saved_path:`).
+    if tool == "read_file" && declared.is_empty() {
         if let Some(p) = args.get("path").and_then(|v| v.as_str()) {
             push(p);
         }
@@ -94,7 +232,7 @@ pub(super) fn vision_candidate_paths(
     out.retain(|p| {
         !p.starts_with("http://") && !p.starts_with("https://") && !p.starts_with("/api/")
     });
-    out.retain(|p| vision_mime_for(p).is_some());
+    out.retain(|p| vision_mime_for(p).is_some() || declared.iter().any(|d| d == p));
     out
 }
 
@@ -129,7 +267,6 @@ pub(crate) fn expand_home(path: &str) -> std::path::PathBuf {
 pub(crate) fn validate_vision_image(
     path: &str,
 ) -> Result<(std::path::PathBuf, &'static str), String> {
-    let mime = vision_mime_for(path).ok_or_else(|| format!("unsupported image type: {path}"))?;
     let full = expand_home(path);
     let canonical = crate::path_policy::resolve_real(&full);
     if let Some(r) = crate::path_policy::refusal(&canonical) {
@@ -148,23 +285,87 @@ pub(crate) fn validate_vision_image(
             meta.len()
         ));
     }
-    // The magic bytes are authoritative: an extension can lie, and a JPEG named
-    // `.png` must not be rejected, nor a text file named `.png` accepted.
+    // v4.5.0: the magic bytes are authoritative for BOTH acceptance and MIME:
+    // an extension can lie, and a JPEG named `.png` (or an image with no
+    // extension) must still be classified by what the bytes actually are.
     let bytes = std::fs::read(&canonical).map_err(|e| format!("cannot read {path}: {e}"))?;
-    if !looks_like_image(&bytes) {
-        return Err(format!(
-            "not a recognised raster image (magic bytes did not match): {path}"
-        ));
-    }
+    let mime = raster_mime_for_bytes(&bytes).ok_or_else(|| {
+        format!("not a recognised raster image (magic bytes did not match): {path}")
+    })?;
     Ok((canonical, mime))
 }
 
+/// One image ready to attach, with the metadata the model message cites.
+pub(crate) struct VisionImage {
+    pub canonical: std::path::PathBuf,
+    pub mime: String,
+    pub base64: String,
+    pub bytes: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// Read and prepare one image for the next request, keeping its metadata.
+pub(crate) fn load_vision_image(path: &str) -> Result<VisionImage, String> {
+    let (canonical, mime) = validate_vision_image(path)?;
+    let raw = std::fs::read(&canonical).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let dims = image_dimensions_for(&canonical, &raw);
+    let bytes = raw.len() as u64;
+    let mime_s = mime.to_string();
+    let (mime_out, bytes_out) =
+        shrink_for_vision(&raw, &mime_s).unwrap_or((mime_s.clone(), raw));
+    Ok(VisionImage {
+        canonical,
+        mime: mime_out,
+        base64: crate::tools::read_file::base64_encode(&bytes_out),
+        bytes,
+        width: dims.map(|d| d.0),
+        height: dims.map(|d| d.1),
+    })
+}
+
+/// Metadata-only description used when the image cannot be attached (vision
+/// disabled or unreadable): never claims the model can see it.
+pub(crate) struct VisionImageInfo {
+    pub path: String,
+    pub file_name: String,
+    pub mime: String,
+    pub bytes: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+pub(crate) fn describe_vision_image(path: &str) -> VisionImageInfo {
+    let full = expand_home(path);
+    let canonical = crate::path_policy::resolve_real(&full);
+    let file_name = canonical
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string());
+    let meta = std::fs::metadata(&canonical).ok();
+    let bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let raw = std::fs::read(&canonical).ok();
+    let mime = raw
+        .as_deref()
+        .and_then(raster_mime_for_bytes)
+        .or_else(|| vision_mime_for(path))
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let dims = raw
+        .as_deref()
+        .and_then(|b| image_dimensions_for(&canonical, b));
+    VisionImageInfo {
+        path: canonical.display().to_string(),
+        file_name,
+        mime,
+        bytes,
+        width: dims.map(|d| d.0),
+        height: dims.map(|d| d.1),
+    }
+}
+
 pub(super) fn read_image_for_vision(path: &str) -> Option<(String, String)> {
-    let (canonical, mime) = validate_vision_image(path).ok()?;
-    let bytes = std::fs::read(&canonical).ok()?;
-    let mime = mime.to_string();
-    let (mime, bytes) = shrink_for_vision(&bytes, &mime).unwrap_or((mime, bytes));
-    Some((mime, crate::tools::read_file::base64_encode(&bytes)))
+    load_vision_image(path).ok().map(|img| (img.mime, img.base64))
 }
 
 pub(super) fn parse_read_media_result(result: &str) -> Option<ReadMediaToolResult> {
@@ -355,7 +556,7 @@ pub(super) fn bridge_read_media_result(
                             }
                             pending_vision.push(crate::provider::VisionContent::audio(mime.clone(), base64));
                             Some(format!(
-                                "{meta_prefix}[media result] The audio at {path} ({mime}) has been attached to this message as multimodal content (inlineData on the Gemini wire); you can inspect it directly. Do not call {tool} again for the same audio in this turn."
+                                "{meta_prefix}[media result] The audio at {path} ({mime}) has been attached to this message as multimodal content (inlineData on the Gemini wire); inspect it from the attached content. Do not call {tool} again for the same audio in this turn."
                             ))
                         }
                         Err(e) => Some(format!(
@@ -391,7 +592,7 @@ pub(super) fn bridge_read_media_result(
                             }
                             pending_vision.push(crate::provider::VisionContent::audio(mime.clone(), base64));
                             Some(format!(
-                                "{meta_prefix}[media result] The audio at {path} ({mime}) has been attached to this message as multimodal content (input_audio on the OpenAI-compatible wire); you can inspect it directly. Do not call {tool} again for the same audio in this turn."
+                                "{meta_prefix}[media result] The audio at {path} ({mime}) has been attached to this message as multimodal content (input_audio on the OpenAI-compatible wire); inspect it from the attached content. Do not call {tool} again for the same audio in this turn."
                             ))
                         }
                         Err(e) => Some(format!(
@@ -450,7 +651,7 @@ pub(super) fn bridge_read_media_result(
                     String::new()
                 };
                 return Some(format!(
-                    "{meta_prefix}[media result] {attached} frame(s) from the video at {path} were attached to this message as image content, in presentation order (earliest to latest); you can SEE them directly. The metadata above describes the source video.{limit_note} Do not call {tool} again for the same video in this turn."
+                    "{meta_prefix}[media result] {attached} frame(s) from the video at {path} were attached to this message as image content, in presentation order (earliest to latest); inspect them from the attached frames. The metadata above describes the source video.{limit_note} Do not call {tool} again for the same video in this turn."
                 ));
             }
             let wire_l = wire.trim().to_ascii_lowercase();
@@ -573,18 +774,56 @@ pub(super) fn shrink_for_vision(bytes: &[u8], mime: &str) -> Option<(String, Vec
 
 /// Leading signatures of the raster formats `vision_mime_for` accepts.
 pub(crate) fn looks_like_image(b: &[u8]) -> bool {
+    raster_mime_for_bytes(b).is_some()
+}
+
+/// Authoritative raster MIME from the file\'s magic bytes (v4.5.0).
+/// An extension can lie; the bytes decide whether a file is a raster image.
+pub(crate) fn raster_mime_for_bytes(b: &[u8]) -> Option<&'static str> {
     if b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
-        return true; // webp
+        return Some("image/webp");
     }
     if b.len() >= 12 && &b[4..8] == b"ftyp" {
         let brand = &b[8..12];
-        return brand == b"avif" || brand == b"avis" || brand == b"heic" || brand == b"heif";
+        if matches!(
+            brand,
+            b"avif" | b"avis" | b"mif1" | b"msf1" | b"heic" | b"heif"
+        ) {
+            return Some("image/avif");
+        }
     }
-    b.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) // png
-        || b.starts_with(&[0xff, 0xd8, 0xff])                       // jpeg
-        || b.starts_with(b"GIF87a")
-        || b.starts_with(b"GIF89a")
-        || b.starts_with(&[0x42, 0x4d]) // bmp
+    if b.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return Some("image/png");
+    }
+    if b.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Some("image/jpeg");
+    }
+    if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if b.starts_with(&[0x42, 0x4d]) {
+        return Some("image/bmp");
+    }
+    None
+}
+
+/// Dimensions from the header when the decoder can read them.
+pub(crate) fn image_dimensions_for(
+    path: &std::path::Path,
+    bytes: &[u8],
+) -> Option<(u32, u32)> {
+    if let Ok((w, h)) = image::image_dimensions(path) {
+        return Some((w, h));
+    }
+    // Minimal PNG header fallback (tests may use a signature + IHDR only).
+    if bytes.len() >= 24 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        if w > 0 && h > 0 {
+            return Some((w, h));
+        }
+    }
+    None
 }
 
 pub(super) fn parse_image_data(result: &str) -> Option<ImageData> {

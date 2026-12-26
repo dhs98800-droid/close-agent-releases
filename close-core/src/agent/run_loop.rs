@@ -10,6 +10,11 @@ impl Agent {
         mut messages: Vec<ChatMessage>,
         initial_vision: Option<crate::provider::VisionContent>,
     ) -> anyhow::Result<AgentOutcome> {
+        // v4.5.0: wrong-tool guidance must only recommend capability-gated
+        // `read_media` when this run's model declares audio/video input.
+        crate::tool_guidance::set_media_input_enabled(
+            self.config.video_enabled || self.config.audio_enabled,
+        );
         // v1.1.22: give the consult_advisor tool THIS run's advisor. Installed
         // before any tool can run and restored on drop, so two threads (two
         // conversations) cannot see each other's advisor.
@@ -3207,100 +3212,44 @@ impl Agent {
                         // v1.0.87: vision over paths (see read_image_for_vision). The legacy
                         // `[IMAGE_DATA]` marker is still honoured for older transcripts and
                         // for plugins that emit it.
-                        let legacy_img = parse_image_data(&result.1);
-                        let candidates =
-                            vision_candidate_paths(&call.name, &call.arguments, &result.1);
+                        //
+                        // v4.5.0: truthful image bridge. `binary=true` is an explicit
+                        // request for base64 text, so it is not hijacked into an image
+                        // attachment. Every other image result reports per-image status:
+                        // attached (with citable metadata and attachment ordinal) or NOT
+                        // attached (with the concrete reason and a visible next step).
+                        let binary_read = call.name == "read_file"
+                            && call
+                                .arguments
+                                .get("binary")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                        let legacy_img = if binary_read {
+                            None
+                        } else {
+                            parse_image_data(&result.1)
+                        };
+                        let candidates = if binary_read {
+                            Vec::new()
+                        } else {
+                            vision_candidate_paths(&call.name, &call.arguments, &result.1)
+                        };
                         if legacy_img.is_some() || !candidates.is_empty() {
-                            // Prefer a real path; a legacy payload may still carry one.
-                            let shown = candidates
-                                .first()
-                                .cloned()
-                                .or_else(|| legacy_img.as_ref().and_then(|i| i.path.clone()))
-                                .unwrap_or_default();
-                            let mut attached = false;
-                            let mut over_cap = false;
-                            if self.config.vision_enabled {
-                                if let Some(img) = legacy_img {
-                                    if pending_vision.len() < VISION_MAX_PER_TURN {
-                                        pending_vision.push(crate::provider::VisionContent {
-                                            mime: img.mime,
-                                            base64: img.base64,
-                                            offloaded: false,
-                                        });
-                                        attached = true;
-                                    } else {
-                                        over_cap = true;
-                                    }
-                                } else {
-                                    // Every candidate, not just the first: the old `break`
-                                    // dropped a second picture produced by the same call.
-                                    for cand in &candidates {
-                                        if pending_vision.len() >= VISION_MAX_PER_TURN {
-                                            over_cap = true;
-                                            break;
-                                        }
-                                        if let Some((mime, base64)) = read_image_for_vision(cand) {
-                                            pending_vision.push(crate::provider::VisionContent {
-                                                mime,
-                                                base64,
-                                                offloaded: false,
-                                            });
-                                            attached = true;
-                                        }
-                                    }
-                                }
-                            }
-                            user_result = if attached {
-                                format!(
-                                "[tool result] {tool} — the image has been attached to this message as \
-                                 multimodal content: you can SEE it directly. Do not call read_file on \
-                                 the file and do not call show_image to look at it.",
-                                tool = call.name
-                            )
-                            } else if self.config.vision_enabled && over_cap {
-                                format!(
-                                "[tool result] {tool} produced an image at {shown} but it was NOT \
-                                 attached: this turn already carries the maximum of {cap} images. \
-                                 The file is fine - look at it in a follow-up turn, or attach fewer \
-                                 images at a time.",
-                                tool = call.name,
-                                cap = VISION_MAX_PER_TURN
-                            )
-                            } else if self.config.vision_enabled {
-                                format!(
-                                "[tool result] {tool} produced an image at {shown} but the file could \
-                                 not be read (moved, empty, or larger than 8 MiB). The user can still \
-                                 see it in the transcript. Do not retry this to see it, and do not \
-                                 call show_image — that tool shows pictures to the USER.",
-                                tool = call.name
-                            )
+                            let paste_lines = if call.name == "show_image" {
+                                paste_lines_from_result(&result.1)
                             } else {
-                                format!(
-                                "[tool result] {tool} produced an image, but this model has vision \
-                                 disabled so you cannot view it. Do not call show_image to look at it \
-                                 (that tool renders pictures for the USER). Path: {shown}",
-                                tool = call.name
-                            )
+                                Vec::new()
                             };
-
-                            // `show_image` exists to hand the model a line it can paste
-                            // into its answer — that is how a figure gets a position.
-                            // The replacement above swaps the WHOLE result for a
-                            // boilerplate note, which silently ate that line, so the model
-                            // could never place the picture even though the tool had
-                            // returned the instruction. Carry the lines over — but ONLY
-                            // here, inside the branch that actually replaced the result:
-                            // a result that was NOT replaced (an `.svg`, whose MIME the
-                            // vision layer refuses) still carries its own lines, and
-                            // appending again would show every figure twice.
-                            if call.name == "show_image" {
-                                // Up to four figures, matching the candidate cap above; a
-                                // fifth image is still rendered for the user but has no
-                                // line in the model's copy of the result.
-                                for line in paste_lines_from_result(&result.1) {
-                                    user_result.push('\n');
-                                    user_result.push_str(&line);
-                                }
+                            if let Some(replaced) = bridge_image_result(
+                                &call.name,
+                                &result.1,
+                                &candidates,
+                                legacy_img,
+                                paste_lines,
+                                self.config.vision_enabled,
+                                &mut pending_vision,
+                            ) {
+                                user_result = replaced;
                             }
                         }
 

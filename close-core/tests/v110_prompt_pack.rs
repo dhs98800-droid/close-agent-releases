@@ -199,7 +199,6 @@ fn assembled_prompt_is_deterministic_for_a_wire() {
 ///
 /// A change here is a change to what EVERY model of that wire is told. Update
 /// it only for a deliberate contract edit, and say why in the commit message.
-#[cfg(unix)]
 #[test]
 fn assembled_prompt_hash_is_stable_per_wire() {
     // v1.1.0 merge note: the assembled prompt carries the builtin tool index,
@@ -517,10 +516,22 @@ fn assembled_prompt_hash_is_stable_per_wire() {
     // relaxed and no test was deleted; the same seven wire sections remain.
     // Previous v4.3.1 values: openai 0x7554_ca91_38fa_b610 / anthropic
     // 0x3671_04f1_9fb5_b436 / local 0x1560_b71f_2ca2_6fc0.
+    // Re-recorded for v4.5.0 in the same isolated environment (no third-party
+    // skill packs installed). Deliberate model-visible changes: (1) the three
+    // wire contracts were shortened again (still >=1500 chars each, seven
+    // sections in order) with neutral wire titles; (2) shared prompt blocks
+    // and manual.md were shortened and no longer name hidden tools;
+    // (3) exposed tool descriptions got crisp first sentences, shrinking the
+    // injected index from 4382 to 3309 chars; (4) CORE_VERSION moved
+    // 4.4.0 -> 4.5.0 in the prompt header. Measured assembled prompt:
+    // 11237/11309/11205 -> 8899/8923/8903 chars (-20.8%/-21.1%/-20.5%).
+    // No tool was added, renamed or removed, no assertion was relaxed and no
+    // test was deleted. Previous v4.4.0 values: openai 0xa6b3_6bae_0f0d_c861 /
+    // anthropic 0xc592_479e_6c7b_d56e / local 0x9b4e_424b_241d_8e14.
     const SNAPSHOTS: &[(&str, u64)] = &[
-        ("openai", 0xa6b3_6bae_0f0d_c861),
-        ("anthropic", 0xc592_479e_6c7b_d56e),
-        ("local", 0x9b4e_424b_241d_8e14),
+        ("openai", 0xb8e4_861b_9c1c_db67),
+        ("anthropic", 0x79f3_4bcd_770e_0e7f),
+        ("local", 0x6d76_4548_95a9_9b3b),
     ];
     let mut failures = Vec::new();
     for (wire, want) in SNAPSHOTS {

@@ -168,7 +168,7 @@ impl Tool for ContextBudgetTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "context_budget".into(),
-            description: "Show how full this conversation's context window is right now. Use it before a long run of reads or edits to decide whether to summarise or open a new window. Returns used tokens, the window, tokens left, the pressure level and what happens at each threshold.".into(),
+            description: "Show context window usage and pressure. Use it before a long run of reads or edits to decide whether to summarise or open a new window. Returns used tokens, the window, tokens left, the pressure level and what happens at each threshold.".into(),
             parameters: object_schema(Vec::<&str>::new(), serde_json::json!({})),
         }
     }
@@ -208,7 +208,7 @@ impl Tool for NewContextWindowTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "new_context_window".into(),
-            description: "Start the NEXT turn in a fresh context window. Use it when context_budget reports the window is nearly full, or when the task has moved to a phase that no longer needs the early transcript. You MUST write a handoff note first: the next window starts with that note instead of the old transcript, so anything you leave out is lost.".into(),
+            description: "Start the next turn with a fresh context window.".into(),
             parameters: object_schema(
                 vec!["handoff"],
                 serde_json::json!({
@@ -246,7 +246,7 @@ impl Tool for ContextCheckpointTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "context_checkpoint".into(),
-            description: "Fold the transcript yourself at a subtask boundary. Call this when one piece of work is FINISHED (tests pass, a file is written, a question is answered) and the steps that produced it will not be needed again. You write the four things the next step needs — done / conclusion / next / must_keep — and the transcript before this point is replaced by exactly that. Unlike context_budget, which only reports pressure, this ACTS: use it before a long run of reads, not after the window is full.".into(),
+            description: "Save finished work as a short checkpoint.".into(),
             parameters: object_schema(
                 vec!["done", "conclusion"],
                 serde_json::json!({

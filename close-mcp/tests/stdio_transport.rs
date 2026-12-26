@@ -6,11 +6,6 @@
 //! transport, because the properties under test (EOF, exit status, stderr tail,
 //! deadlines) only exist at the process boundary.
 
-// The fixtures are POSIX shell scripts (/bin/sh -c): the transport
-// these exercise only exists at a real process boundary, and there is no
-// equivalent scripted server on a host without a POSIX shell.
-#![cfg(unix)]
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

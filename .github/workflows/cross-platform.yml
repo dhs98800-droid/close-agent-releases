@@ -23,7 +23,7 @@ jobs:
           - os: ubuntu-24.04-arm
             target: linux-aarch64
             packages: true
-          - os: macos-latest
+          - os: macos-14
             target: macos-aarch64
             packages: false
           - os: macos-15-intel
@@ -34,9 +34,6 @@ jobs:
             packages: false
     env:
       CARGO_BUILD_JOBS: "2"
-      # The gate scripts print Chinese diagnostics; the Windows runner's Python
-      # defaults to cp1252 and raises UnicodeEncodeError on them.
-      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -51,21 +48,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config
-
-      # close-app is in the workspace on the two desktop targets and its build
-      # script hands bundle.resources to tauri-build, which refuses a path that
-      # does not exist. The source package ships build-info.json excluded, so
-      # stage a non-empty placeholder (a zero-byte file is a hard error).
-      - name: Prepare resource dirs (placeholder)
-        if: runner.os != 'Linux'
-        shell: bash
-        run: |
-          mkdir -p close-app/resources/python
-          [ -f close-app/resources/python/python.exe ] || touch close-app/resources/python/python.exe
-          BI=close-app/resources/build-info.json
-          if [ ! -s "$BI" ]; then
-            printf '{"version":"0.0.0-ci","git_hash":"ci","git_dirty":"clean","built_at":"1970-01-01T00:00:00Z","built_by":"ci-placeholder","target":"ci"}\n' > "$BI"
-          fi
 
       - name: Platform-only APIs are all cfg-guarded
         run: python3 scripts/platform-audit.py .

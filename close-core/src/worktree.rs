@@ -1314,15 +1314,6 @@ mod tests {
         std::fs::write(path, text).expect("write test file");
     }
 
-    fn canon(p: &Path) -> PathBuf {
-        let c = p.canonicalize().expect("canonical");
-        let s = c.to_string_lossy().to_string();
-        if let Some(rest) = s.strip_prefix(r"\\?\") {
-            return PathBuf::from(rest.to_string());
-        }
-        c
-    }
-
     /// Run git, assert success, return stdout.
     fn run(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")
@@ -1353,16 +1344,13 @@ mod tests {
             .prefix("close-wt-")
             .tempdir_in(scratch_root())
             .expect("scratch temp dir");
-        let base = canon(dir.path());
+        let base = dir.path().canonicalize().expect("canonical scratch path");
         let repo = base.join("repo");
         std::fs::create_dir_all(&repo).expect("create repo dir");
         run(&repo, &["init", "-b", "main"]);
         run(&repo, &["config", "user.name", "Close Worktree Test"]);
         run(&repo, &["config", "user.email", "worktree@test.invalid"]);
         run(&repo, &["config", "commit.gpgsign", "false"]);
-        // Windows checkouts would otherwise convert LF to CRLF and every
-        // content assertion below compares exact bytes.
-        run(&repo, &["config", "core.autocrlf", "false"]);
         write_file(&repo.join("README.md"), "seed\n");
         commit(&repo, "seed");
         Fixture {
@@ -1439,7 +1427,7 @@ mod tests {
             .prefix("close-wt-plain-")
             .tempdir_in(scratch_root())
             .expect("plain dir");
-        let plain = canon(dir.path());
+        let plain = dir.path().canonicalize().expect("canonical");
         let spec = WorktreeSpec::new(plain.as_path(), "agent-4", "HEAD", plain.join("wt"));
         let err = create(&plain, &spec).expect_err("non-git must fail");
         assert!(matches!(err, WorktreeError::NotAGitRepo { .. }), "{err:?}");
@@ -1838,7 +1826,7 @@ mod tests {
             .prefix("close-wt-bare-")
             .tempdir_in(scratch_root())
             .expect("bare dir");
-        let bare = canon(dir.path()).join("bare.git");
+        let bare = dir.path().canonicalize().expect("canonical").join("bare.git");
         run(dir.path(), &["init", "--bare", bare.to_str().expect("utf8 path")]);
         let err = merge_back(&bare, &bare, "main").expect_err("bare must fail");
         assert!(matches!(err, WorktreeError::Bare { .. }), "{err:?}");
@@ -1875,18 +1863,6 @@ mod p2b_p2_tests {
         std::fs::write(path, text).expect("write");
     }
 
-    /// Canonical path in the spelling git.exe accepts: Rust's canonicalize
-    /// returns the verbatim form (`\\?\C:\...`) on Windows, and git turns that
-    /// into `//?/C:/...`, which it cannot mkdir.
-    fn canon(p: &Path) -> PathBuf {
-        let c = p.canonicalize().expect("canonical");
-        let s = c.to_string_lossy().to_string();
-        if let Some(rest) = s.strip_prefix(r"\\?\") {
-            return PathBuf::from(rest.to_string());
-        }
-        c
-    }
-
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")
             .current_dir(dir)
@@ -1913,7 +1889,7 @@ mod p2b_p2_tests {
             .prefix("close-wt-p227-")
             .tempdir_in(scratch)
             .expect("tempdir");
-        let base = canon(dir.path());
+        let base = dir.path().canonicalize().expect("canonical");
         let repo = base.join("repo");
         std::fs::create_dir_all(&repo).expect("repo dir");
         git(&repo, &["init", "-b", "main"]);

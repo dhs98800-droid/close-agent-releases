@@ -326,10 +326,6 @@ fn a_proc_job_cannot_bypass_the_approval_gate() {
 // 2. byte-exact reads: same offset → same bytes, next_offset → no gap/no repeat
 // ---------------------------------------------------------------------------
 
-#[cfg(unix)]
-
-#[cfg(unix)]
-
 #[test]
 fn bg_read_next_offset_neither_repeats_nor_drops_bytes() {
     let _g = serial();
@@ -385,10 +381,6 @@ fn bg_read_next_offset_neither_repeats_nor_drops_bytes() {
 // ---------------------------------------------------------------------------
 // 3. wait_ms waits for new bytes and never kills the job
 // ---------------------------------------------------------------------------
-
-#[cfg(unix)]
-
-#[cfg(unix)]
 
 #[test]
 fn bg_read_wait_returns_when_bytes_arrive_and_leaves_the_job_running() {
@@ -467,10 +459,6 @@ fn one_job_notifies_the_model_exactly_once() {
 // 5. timeout: process tree killed, status timed_out, no stale pid
 // ---------------------------------------------------------------------------
 
-#[cfg(unix)]
-
-#[cfg(unix)]
-
 #[test]
 fn timeout_kills_the_process_tree_and_reports_timed_out() {
     let _g = serial();
@@ -504,10 +492,6 @@ fn timeout_kills_the_process_tree_and_reports_timed_out() {
 // ---------------------------------------------------------------------------
 // 6. parent CancelSession must not kill the job
 // ---------------------------------------------------------------------------
-
-#[cfg(unix)]
-
-#[cfg(unix)]
 
 #[test]
 fn parent_session_cancel_leaves_the_job_running() {
@@ -559,10 +543,6 @@ fn parent_session_cancel_leaves_the_job_running() {
 // 7. global Stop must not kill the job either
 // ---------------------------------------------------------------------------
 
-#[cfg(unix)]
-
-#[cfg(unix)]
-
 #[test]
 fn global_stop_leaves_the_job_running() {
     let _g = serial();
@@ -596,10 +576,6 @@ fn global_stop_leaves_the_job_running() {
 // ---------------------------------------------------------------------------
 // 8. bg_stop kills only this job, not a concurrent run_shell
 // ---------------------------------------------------------------------------
-
-#[cfg(unix)]
-
-#[cfg(unix)]
 
 #[test]
 fn bg_stop_ends_only_its_own_process_tree() {
@@ -921,8 +897,6 @@ fn a_second_reminder_in_the_same_session_is_refused() {
 
 /// `capture=inline` degrades to a file past 16KB; `tail_only` keeps the last 8KB
 /// and never writes a file.
-#[cfg(unix)]
-#[cfg(unix)]
 #[test]
 fn capture_modes_bound_what_is_kept() {
     let _g = serial();
@@ -1185,8 +1159,6 @@ fn a_blocked_job_wakes_the_model_with_its_reason() {
 
 /// P2: on_deadline=report tells the model the deadline passed WITHOUT consuming
 /// the single completion wake; the later success still wakes exactly once.
-#[cfg(unix)]
-#[cfg(unix)]
 #[test]
 fn a_deadline_report_does_not_consume_the_completion_wake() {
     let _g = serial();

@@ -1638,12 +1638,7 @@ impl Tool for ApplyPatchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "apply_patch".into(),
-            description: "Apply a FREEFORM patch: raw `*** Begin Patch` text (NOT JSON). \
-                One call edits several files, and creates, deletes or MOVES files, \
-                atomically (all-or-nothing), locates hunks by context (CRLF- and \
-                indentation-tolerant) and answers with a real unified diff. Preferred over \
-                write_file / multi_edit for multi-file or multi-hunk changes, and over delete + \
-                add when renaming a file."
+            description: "Apply a raw FREEFORM patch (NOT JSON): edits, creates, MOVES or deletes files. One call edits several files atomically (all-or-nothing), locates hunks by context (CRLF- and indentation-tolerant) and answers with a real unified diff. Preferred over write_file for multi-file or multi-hunk changes and over delete + add when renaming a file."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["patch"],

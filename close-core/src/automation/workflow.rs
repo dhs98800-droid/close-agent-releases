@@ -949,11 +949,7 @@ pub fn execute_definition(
                     Ok(cap) => {
                         // v4.0.0 (N6): template chaining gets the structured raw
                         // stdout; the rich guarded envelope stays in the record.
-                        // v4.4.0: Windows stdout ends with \r\n; trimming only
-                        // the \n left a stray \r in the template value, and the
-                        // next step's command line (echo ... world) was then
-                        // split on it and refused by the shell screen.
-                        let template = cap.stdout.trim_end_matches(['\r', '\n']).to_string();
+                        let template = cap.stdout.trim_end_matches('\n').to_string();
                         Ok((Value::String(cap.output), 0, Some(Value::String(template))))
                     }
                     Err(e) => Err(("WORKFLOW_FAILED".into(), e)),
@@ -1398,7 +1394,6 @@ mod tests {
     // v4.0.0 (P0-1/P1-5): a shell step runs in the resolved workflow workspace
     // through the sandbox choke point (never the bare process cwd), and a
     // read-only session override refuses it before any child is spawned.
-    #[cfg(unix)]
     #[test]
     fn shell_step_runs_in_workspace_and_read_only_refuses_it() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());

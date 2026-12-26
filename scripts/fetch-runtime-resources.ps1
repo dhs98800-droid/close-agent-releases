@@ -420,7 +420,7 @@ foreach ($e in $entries) {
     }
     # Executables only; a vocabulary JSON has no architecture to match.
     Get-ChildItem -LiteralPath $dir -Recurse -File -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Length -gt 1kb -and @('.exe', '.dll', '.pyd', '.com') -contains $_.Extension.ToLower() } |
+        Where-Object { $_.Length -gt 1kb -and ($_.Extension -eq '.exe' -or $_.Extension -eq '') } |
         Select-Object -First 40 |
         ForEach-Object {
             if (-not (Test-Container $_.FullName $osFamily)) {

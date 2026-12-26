@@ -145,7 +145,7 @@ impl Tool for SessionSearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "session_search".into(),
-            description: "Search prior sessions in this workspace for matching events. Returns the strongest matching event from each session.".into(),
+            description: "Search prior sessions. Returns the strongest matching event from each session.".into(),
             parameters: object_schema(
                 vec!["query"],
                 serde_json::json!({
@@ -204,7 +204,7 @@ impl Tool for SessionEventSearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "session_event_search".into(),
-            description: "Search prior events in one authorized session. Omit session_id for the current session.".into(),
+            description: "Search events in a session. Omit session_id for the current session.".into(),
             parameters: object_schema(
                 vec!["query"],
                 serde_json::json!({
@@ -269,7 +269,7 @@ impl Tool for SessionTraceTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "session_trace".into(),
-            description: "Read the lineage around one session. Includes ancestors and descendants; the session must be authorized.".into(),
+            description: "Read a session's lineage. Includes ancestors and descendants; the session must be authorized.".into(),
             parameters: object_schema(
                 vec![],
                 serde_json::json!({
@@ -326,7 +326,7 @@ impl Tool for SessionEventTraceTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "session_event_trace".into(),
-            description: "Read replacements and relationships for one cited event. The session must be authorized.".into(),
+            description: "Show replacements and links for one event.".into(),
             parameters: object_schema(
                 vec!["seq"],
                 serde_json::json!({
@@ -379,7 +379,7 @@ impl Tool for SessionEventReadTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "session_event_read".into(),
-            description: "Read one full unabridged event with nearby raw-event summaries. The session must be authorized.".into(),
+            description: "Read one full event. The session must be authorized.".into(),
             parameters: object_schema(
                 vec!["seq"],
                 serde_json::json!({
@@ -438,7 +438,7 @@ impl Tool for ListSessionTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "list_session".into(),
-            description: "List workspace sessions with ids, titles, kinds and message counts. No agent is activated.".into(),
+            description: "List workspace sessions. No agent is activated.".into(),
             parameters: object_schema(
                 vec![],
                 serde_json::json!({
@@ -489,7 +489,7 @@ impl Tool for ListWorkspaceTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "list_workspace".into(),
-            description: "List workspaces known to the runtime with their session counts.".into(),
+            description: "List known workspaces.".into(),
             parameters: object_schema(Vec::<&str>::new(), serde_json::json!({})),
         }
     }

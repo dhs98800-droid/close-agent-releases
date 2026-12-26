@@ -418,8 +418,6 @@ mod tests {
             .output();
     }
 
-    #[cfg(unix)]
-
     #[test]
     fn status_detects_modifications() {
         let (dir, d) = init_repo();
@@ -431,8 +429,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    #[cfg(unix)]
-
     #[test]
     fn diff_shows_change() {
         let (dir, d) = init_repo();
@@ -443,8 +439,6 @@ mod tests {
         assert!(out.contains("line1") && out.contains("changed"), "diff should show change: {out}");
         std::fs::remove_dir_all(&dir).ok();
     }
-
-    #[cfg(unix)]
 
     #[test]
     fn restore_reverts_modified_file_only() {
@@ -494,7 +488,6 @@ mod tests {
     /// staged change shows nothing — while the restore below wipes both sides.
     /// The tool answered "(no diff captured)" for a change it had just
     /// discarded. The reverted delta must be visible.
-    #[cfg(unix)]
     #[test]
     fn a_staged_only_change_reports_the_diff_it_reverted() {
         let (dir, d) = init_repo();
@@ -518,7 +511,6 @@ mod tests {
     /// T-P1-14: an invalid-UTF-8 byte (a Latin-1 name, a Chinese comment in a
     /// legacy encoding) used to END the pipe reader, so every diff line after it
     /// silently disappeared while the tool reported success.
-    #[cfg(unix)]
     #[test]
     fn a_non_utf8_byte_does_not_truncate_the_diff() {
         let (dir, d) = init_repo();
@@ -534,8 +526,6 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).ok();
     }
-
-    #[cfg(unix)]
 
     #[test]
     fn restore_refuses_untracked_file() {
@@ -568,7 +558,6 @@ mod v312_p2c_tests {
 
     /// P2-68: a deleted tracked file (` D`) did not match the M/MM/AM gate, so
     /// git_restore answered "no uncommitted changes" and left it deleted.
-    #[cfg(unix)]
     #[test]
     fn p2_68_git_restore_restores_a_deleted_tracked_file() {
         let dir = std::env::temp_dir().join(format!("close_p2c_git_{}", std::process::id()));

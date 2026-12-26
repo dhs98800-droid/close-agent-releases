@@ -11,9 +11,7 @@
 //!     workspace path (S-1-4-x-y) and a distinct one for the per-run private
 //!     temp directory (S-1-4-x-y-1);
 //!   * the workspace and temp trees carry an ACE granting that SID write
-//!     access (applied with SetNamedSecurityInfoW: icacls resolves every SID
-//!     to an account name first and fails with Win32 1332 for our S-1-4-x-y
-//!     capability SID, which belongs to no account by construction);
+//!     access (applied through the runtime-probed icacls.exe);
 //!   * the runner creates a WRITE_RESTRICTED restricted token whose
 //!     restricting-SID list is [logon SID, Everyone, workspace SID, temp SID]
 //!     under workspace-write and [logon SID, Everyone] under read-only,
@@ -339,6 +337,8 @@ mod windows_impl {
     use super::*;
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
 
     type Bool = i32;
     type Dword = u32;
@@ -364,11 +364,6 @@ mod windows_impl {
     const STD_OUTPUT_HANDLE: Dword = -11i32 as Dword;
     const STD_ERROR_HANDLE: Dword = -12i32 as Dword;
     const INFINITE: Dword = 0xFFFF_FFFF;
-    const SE_FILE_OBJECT: Dword = 1;
-    const DACL_SECURITY_INFORMATION: Dword = 0x0000_0004;
-    const ACL_SIZE_INFORMATION_CLASS: Dword = 2;
-    const ACL_REVISION: Dword = 2;
-    const SUB_CONTAINERS_AND_OBJECTS_INHERIT: Dword = 0x3;
 
     #[repr(C)]
     struct SidAndAttributes {
@@ -382,18 +377,6 @@ mod windows_impl {
     #[repr(C)]
     struct TokenMandatoryLabel {
         label: SidAndAttributes,
-    }
-    #[repr(C)]
-    struct AclSizeInformation {
-        ace_count: Dword,
-        acl_bytes_in_use: Dword,
-        acl_bytes_free: Dword,
-    }
-    #[repr(C)]
-    struct AceHeader {
-        ace_type: u8,
-        ace_flags: u8,
-        ace_size: u16,
     }
     #[repr(C)]
     struct TrustW {
@@ -475,40 +458,6 @@ mod windows_impl {
             old_acl: *mut c_void,
             new_acl: *mut *mut c_void,
         ) -> Dword;
-        fn GetNamedSecurityInfoW(
-            object_name: Lpcwstr,
-            object_type: Dword,
-            security_info: Dword,
-            sid_owner: *mut Psid,
-            sid_group: *mut Psid,
-            dacl: *mut *mut c_void,
-            sacl: *mut *mut c_void,
-            security_descriptor: *mut *mut c_void,
-        ) -> Dword;
-        fn SetNamedSecurityInfoW(
-            object_name: *mut u16,
-            object_type: Dword,
-            security_info: Dword,
-            sid_owner: Psid,
-            sid_group: Psid,
-            dacl: *mut c_void,
-            sacl: *mut c_void,
-        ) -> Dword;
-        fn GetAclInformation(
-            acl: *mut c_void,
-            info: *mut c_void,
-            info_length: Dword,
-            info_class: Dword,
-        ) -> Bool;
-        fn GetAce(acl: *mut c_void, index: Dword, ace: *mut *mut c_void) -> Bool;
-        fn InitializeAcl(acl: *mut c_void, length: Dword, revision: Dword) -> Bool;
-        fn AddAce(
-            acl: *mut c_void,
-            revision: Dword,
-            index: Dword,
-            ace_list: *mut c_void,
-            ace_list_length: Dword,
-        ) -> Bool;
         fn CreateProcessAsUserW(
             token: Handle,
             application_name: Lpcwstr,
@@ -596,7 +545,7 @@ mod windows_impl {
         if needed == 0 {
             return Err(fail(&format!(
                 "GetTokenInformation(class {class}) size query failed (Win32 {})",
-                unsafe { GetLastError() }
+                GetLastError()
             )));
         }
         let mut buf = vec![0u8; needed as usize];
@@ -613,7 +562,7 @@ mod windows_impl {
         if ok == 0 {
             return Err(fail(&format!(
                 "GetTokenInformation(class {class}) failed (Win32 {})",
-                unsafe { GetLastError() }
+                GetLastError()
             )));
         }
         Ok(buf)
@@ -667,260 +616,48 @@ mod windows_impl {
         )))
     }
 
-    /// Every path under `root` (itself included), depth first. A symlink is
-    /// visited but never followed, so the walk cannot escape the tree.
-    fn tree_paths(root: &Path) -> Result<Vec<PathBuf>, String> {
-        let mut out = vec![root.to_path_buf()];
-        let mut stack = vec![root.to_path_buf()];
-        while let Some(dir) = stack.pop() {
-            let entries = match std::fs::read_dir(&dir) {
-                Ok(e) => e,
-                Err(e) => {
-                    return Err(fail(&format!(
-                        "cannot list {} while granting the capability SID: {e}",
-                        dir.display()
-                    )))
-                }
-            };
-            for entry in entries {
-                let entry = entry.map_err(|e| fail(&format!("cannot read entry: {e}")))?;
-                let p = entry.path();
-                out.push(p.clone());
-                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                if is_dir {
-                    stack.push(p);
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    /// The ACL APIs take a plain path: `std::fs::canonicalize` hands back the
-    /// verbatim form (`\\?\C:\...`), which is only understood by the file APIs.
-    fn plain_path(path: &Path) -> String {
-        let p = path.to_string_lossy().to_string();
-        p.strip_prefix(r"\\?\").unwrap_or(&p).to_string()
-    }
-
-    /// Read the DACL of one path into (old_dacl, security_descriptor). The
-    /// caller frees the descriptor with LocalFree.
-    fn read_dacl(path: &Path) -> Result<(*mut c_void, *mut c_void), String> {
-        let name = wide(&plain_path(path));
-        let mut dacl: *mut c_void = std::ptr::null_mut();
-        let mut sd: *mut c_void = std::ptr::null_mut();
-        // SAFETY: all out-parameters are valid; the descriptor is owned by us.
-        let rc = unsafe {
-            GetNamedSecurityInfoW(
-                name.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut dacl,
-                std::ptr::null_mut(),
-                &mut sd,
-            )
-        };
-        if rc != 0 {
+    /// Run icacls to grant/revoke a capability SID on a tree. Runtime-probed
+    /// external command (allowed by the neutrality contract); only the *SID
+    /// syntax gives the ACE to our derived capability identity.
+    fn icacls(args: &[String]) -> Result<(), String> {
+        let out = Command::new("icacls.exe")
+            .args(args)
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output()
+            .map_err(|e| fail(&format!("icacls.exe could not start: {e}")))?;
+        if !out.status.success() {
             return Err(fail(&format!(
-                "GetNamedSecurityInfoW({}) failed (Win32 {rc})",
-                path.display()
-            )));
-        }
-        Ok((dacl, sd))
-    }
-
-    fn write_dacl(path: &Path, dacl: *mut c_void) -> Result<(), String> {
-        let mut name = wide(&plain_path(path));
-        // SAFETY: name is a NUL-terminated wide string we own; dacl stays alive
-        // for the call.
-        let rc = unsafe {
-            SetNamedSecurityInfoW(
-                name.as_mut_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                dacl,
-                std::ptr::null_mut(),
-            )
-        };
-        if rc != 0 {
-            return Err(fail(&format!(
-                "SetNamedSecurityInfoW({}) failed (Win32 {rc})",
-                path.display()
+                "icacls {} failed (exit {:?}): {}",
+                args.join(" "),
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr).trim()
             )));
         }
         Ok(())
-    }
-
-    fn sid_equal(a: Psid, b: Psid) -> bool {
-        // SAFETY: both are valid SIDs (length read from their own header).
-        unsafe {
-            let la = GetLengthSid(a) as usize;
-            let lb = GetLengthSid(b) as usize;
-            if la == 0 || la != lb {
-                return false;
-            }
-            let pa = std::slice::from_raw_parts(a as *const u8, la);
-            let pb = std::slice::from_raw_parts(b as *const u8, lb);
-            pa == pb
-        }
-    }
-
-    /// One path: merge an allow ACE for the capability SID into its DACL.
-    ///
-    /// icacls cannot do this: it resolves every SID to an account name first
-    /// and fails with Win32 1332 ("No mapping between account names and
-    /// security IDs") for the derived S-1-4-x-y capability SID, which by
-    /// construction belongs to no account. Setting the DACL directly keeps the
-    /// SID opaque, which is the whole point of a capability SID.
-    fn grant_one(path: &Path, sid: &mut OwnedSid, inherit: bool) -> Result<(), String> {
-        let (old_dacl, sd) = read_dacl(path)?;
-        let entry = ExplicitAccessW {
-            access_permissions: FILE_ALL_ACCESS,
-            access_mode: GRANT_ACCESS,
-            inheritance: if inherit { SUB_CONTAINERS_AND_OBJECTS_INHERIT } else { 0 },
-            trustee: TrustW {
-                p_multiple_trustee: std::ptr::null_mut(),
-                multiple_trustee_operation: 0,
-                trustee_form: 0, // TRUSTEE_IS_SID
-                trustee_type: 0, // TRUSTEE_IS_UNKNOWN
-                ptstr_name: sid.as_sid() as *mut u16,
-            },
-        };
-        let mut new_dacl: *mut c_void = std::ptr::null_mut();
-        // SAFETY: entry is valid, old_dacl comes from the descriptor above and
-        // SetEntriesInAclW allocates new_dacl for us.
-        let rc = unsafe { SetEntriesInAclW(1, &entry, old_dacl, &mut new_dacl) };
-        if rc != 0 || new_dacl.is_null() {
-            unsafe {
-                LocalFree(sd);
-            }
-            return Err(fail(&format!(
-                "SetEntriesInAclW({}) failed (Win32 {rc})",
-                path.display()
-            )));
-        }
-        let result = write_dacl(path, new_dacl);
-        // SAFETY: both allocations belong to us.
-        unsafe {
-            LocalFree(new_dacl);
-            LocalFree(sd);
-        }
-        result
-    }
-
-    /// One path: drop every ACE whose trustee is the capability SID, keeping
-    /// the rest of the DACL byte for byte.
-    fn revoke_one(path: &Path, sid: &mut OwnedSid) -> Result<(), String> {
-        let (old_dacl, sd) = read_dacl(path)?;
-        if old_dacl.is_null() {
-            // SAFETY: the descriptor is ours.
-            unsafe {
-                LocalFree(sd);
-            }
-            return Ok(());
-        }
-        let mut info = AclSizeInformation { ace_count: 0, acl_bytes_in_use: 0, acl_bytes_free: 0 };
-        // SAFETY: info is a valid ACL_SIZE_INFORMATION buffer.
-        let ok = unsafe {
-            GetAclInformation(
-                old_dacl,
-                &mut info as *mut AclSizeInformation as *mut c_void,
-                std::mem::size_of::<AclSizeInformation>() as Dword,
-                ACL_SIZE_INFORMATION_CLASS,
-            )
-        };
-        if ok == 0 {
-            unsafe {
-                LocalFree(sd);
-            }
-            return Err(fail(&format!(
-                "GetAclInformation({}) failed (Win32 {})",
-                path.display(),
-                unsafe { GetLastError() }
-            )));
-        }
-        let mut acl = vec![0u8; info.acl_bytes_in_use as usize + 8];
-        // SAFETY: `acl` is a writable buffer large enough for the same ACEs.
-        let ok = unsafe {
-            InitializeAcl(acl.as_mut_ptr() as *mut c_void, acl.len() as Dword, ACL_REVISION)
-        };
-        if ok == 0 {
-            unsafe {
-                LocalFree(sd);
-            }
-            return Err(fail(&format!(
-                "InitializeAcl({}) failed (Win32 {})",
-                path.display(),
-                unsafe { GetLastError() }
-            )));
-        }
-        for i in 0..info.ace_count {
-            let mut ace: *mut c_void = std::ptr::null_mut();
-            // SAFETY: index is inside the ACL and `ace` points into it.
-            if unsafe { GetAce(old_dacl, i, &mut ace) } == 0 || ace.is_null() {
-                continue;
-            }
-            let header: AceHeader = unsafe { std::ptr::read_unaligned(ace as *const AceHeader) };
-            let size = header.ace_size as usize;
-            let mine = match header.ace_type {
-                // ACCESS_ALLOWED_ACE / ACCESS_DENIED_ACE / SYSTEM_AUDIT_ACE:
-                // the trustee SID starts right after the 4-byte mask.
-                0 | 1 | 2 if size >= 8 => {
-                    let ace_sid = unsafe { (ace as *const u8).add(8) };
-                    sid_equal(ace_sid as Psid, sid.as_sid())
-                }
-                _ => false,
-            };
-            if mine {
-                continue;
-            }
-            // SAFETY: ace points at a valid ACE of `size` bytes; MAXDWORD
-            // appends it to the ACL being built.
-            let ok = unsafe {
-                AddAce(
-                    acl.as_mut_ptr() as *mut c_void,
-                    ACL_REVISION,
-                    u32::MAX,
-                    ace,
-                    header.ace_size as Dword,
-                )
-            };
-            if ok == 0 {
-                unsafe {
-                    LocalFree(sd);
-                }
-                return Err(fail(&format!(
-                    "AddAce({}) failed (Win32 {})",
-                    path.display(),
-                    unsafe { GetLastError() }
-                )));
-            }
-        }
-        let result = write_dacl(path, acl.as_mut_ptr() as *mut c_void);
-        // SAFETY: the descriptor is ours.
-        unsafe {
-            LocalFree(sd);
-        }
-        result
     }
 
     fn grant_tree(path: &Path, sid: &str) -> Result<(), String> {
-        let mut sid = OwnedSid::from_string(sid)?;
-        for p in tree_paths(path)? {
-            grant_one(&p, &mut sid, p.is_dir())?;
-        }
-        Ok(())
+        let p = path.to_string_lossy().to_string();
+        icacls(&[
+            p,
+            "/grant".into(),
+            format!("*{sid}:(OI)(CI)F"),
+            "/T".into(),
+            "/Q".into(),
+            "/L".into(),
+        ])
     }
 
     fn revoke_tree(path: &Path, sid: &str) -> Result<(), String> {
-        let mut sid = OwnedSid::from_string(sid)?;
-        for p in tree_paths(path)? {
-            revoke_one(&p, &mut sid)?;
-        }
-        Ok(())
+        let p = path.to_string_lossy().to_string();
+        icacls(&[
+            p,
+            "/remove:g".into(),
+            format!("*{sid}"),
+            "/T".into(),
+            "/Q".into(),
+            "/L".into(),
+        ])
     }
 
     fn private_temp_dir(root: &Path) -> Result<PathBuf, String> {
@@ -955,7 +692,7 @@ mod windows_impl {
         if ok == 0 {
             return Err(fail(&format!(
                 "SetTokenInformation(TokenIntegrityLevel) failed (Win32 {})",
-                unsafe { GetLastError() }
+                GetLastError()
             )));
         }
         Ok(())
@@ -1022,9 +759,7 @@ mod windows_impl {
         argv.push(command.to_string());
         argv.extend(args.iter().cloned());
         let mut cmdline = wide(&build_command_line(&argv));
-        // A verbatim path (\\?\C:\...) is not a directory cmd.exe will accept as
-        // its working directory: it silently falls back to %SystemRoot%.
-        let cwd = wide(&plain_path(workdir));
+        let cwd = wide(&workdir.to_string_lossy());
         // SAFETY: Win32 startup structs initialized per docs; handles are the
         // runner's own inherited std handles.
         unsafe {

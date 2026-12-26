@@ -485,19 +485,12 @@ pub fn kill_process_tree(pid: u32) {
     }
     #[cfg(not(windows))]
     {
-        // Kill the process group (negative pid) so children die too, then the
-        // process itself. kill(2) rather than the `kill` command: on Linux the
-        // procps command parses the leading "-<pid>" through getopt as an
-        // option and exits without signalling anything, which is why the old
-        // two-argument form never killed on the ubuntu runner.
-        let target = pid as i32;
-        if target > 0 {
-            // SAFETY: kill(2) with a pid of a process we spawned (or its group).
-            unsafe {
-                libc::kill(-target, libc::SIGKILL);
-                libc::kill(target, libc::SIGKILL);
-            }
-        }
+        // Kill the process group (negative pid) so children die too.
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &format!("-{pid}"), &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
     }
 }
 

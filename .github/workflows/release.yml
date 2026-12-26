@@ -61,13 +61,6 @@ jobs:
       - name: Runtime locks match the manifest
         run: python3 scripts/generate-runtime-lock.py --verify
 
-      # build.sh --check probes the toolchain first: without the Tauri CLI it
-      # dies with exit 1 (1/6 Toolchain) and the manifest gate below never gets
-      # to answer with its own exit 2. The CLI is a documented prerequisite of
-      # the build entry point, so the runner provides it.
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
-
       - name: Manifest gate fires on a clean checkout
         shell: bash
         run: |

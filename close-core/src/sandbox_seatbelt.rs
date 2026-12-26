@@ -829,7 +829,7 @@ fn parse_filter(items: &[Sexp]) -> Filter {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -337,30 +337,16 @@ fn a_wrong_flag_is_refused_with_a_next_step_on_stderr_only() {
 /// The one test that needs a real terminal. `script` allocates a pty, which is
 /// the only way to see what `isatty` reports; if it is unavailable the test
 /// says so instead of passing silently.
-///
-/// Unix only: `script` is the pty helper, and Windows has none of the two
-/// syntaxes below.
-#[cfg(unix)]
 #[test]
 fn a_real_terminal_gets_colour_and_no_color_takes_it_away() {
     let bin = env!("CARGO_BIN_EXE_close");
     let run_pty = |args: &[&str], envs: &[(&str, &str)]| -> Option<String> {
         let mut cmd = Command::new("script");
-        if cfg!(target_os = "linux") {
-            // util-linux takes the command after -c; macOS/BSD take it as
-            // trailing argv. Both allocate the pty this test needs.
-            let mut line = format!("'{bin}'");
-            for a in args {
-                line.push(' ');
-                line.push('\'');
-                line.push_str(a);
-                line.push('\'');
-            }
-            cmd.arg("-q").arg("-c").arg(line).arg("/dev/null");
-        } else {
-            cmd.arg("-q").arg("/dev/null").arg(bin).args(args);
-        }
-        cmd.env("COLORTERM", "truecolor")
+        cmd.arg("-q")
+            .arg("/dev/null")
+            .arg(bin)
+            .args(args)
+            .env("COLORTERM", "truecolor")
             .env("TERM", "xterm-256color")
             // v3.0 R13-B: hermetic HOME — this test must not read (or prompt) the
             // developer's login keychain through their real config.toml.

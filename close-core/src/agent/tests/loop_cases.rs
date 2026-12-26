@@ -1231,7 +1231,6 @@ fn five_second_ceiling_ends_the_turn_and_leaves_no_process() {
 ///
 /// A second turn then runs normally: the cancellation the clock delivered
 /// must not leak into the next turn.
-#[cfg(unix)]
 #[test]
 fn the_deadline_kills_an_in_flight_shell_and_leaves_no_process() {
     let _serial = crate::process_registry::tests_guard();
