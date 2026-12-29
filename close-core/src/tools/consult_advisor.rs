@@ -14,7 +14,7 @@ impl Tool for ConsultAdvisorTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "consult_advisor".into(),
-            description: "Ask the ADVISOR model to review a plan. It cannot see files or run tools, so pass what it needs in context. Use it when a bug resists two fixes, two designs compete, or you are unsure the task is done."
+            description: "Ask an independent reviewer model (ADVISOR) for a second opinion on a plan. Use when two designs compete or a failure persists. Not a completion check or permission grant; its notes are advice, not user approval. Returns review notes as text; runs no tools."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["question"],
@@ -25,7 +25,7 @@ impl Tool for ConsultAdvisorTool {
                     },
                     "context": {
                         "type": "string",
-                        "description": "Optional: the exact failing output, the two options, or the diff summary the advisor should reason about."
+                        "description": "Failing output, options, or diff summary for review."
                     }
                 }),
             ),

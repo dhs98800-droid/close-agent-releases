@@ -81,8 +81,7 @@ impl Default for AgentConfig {
             journal_enabled: true,
             trust_mode: false,
             paranoid_mode: false,
-            build_task: false,
-            build_verify_threshold: 0,
+            prompt_mode: crate::atelier_prompts::PromptMode::Normal,
             confirm_timeout_secs: 99999,
             approval_timeout_secs: crate::approval::DEFAULT_TIMEOUT_SECS as u32,
             judge_timeout_ms: 0,
@@ -583,34 +582,6 @@ pub fn is_build_task(task: &str) -> bool {
     let has_verb = verbs.iter().any(|v| t.contains(&v.to_lowercase()));
     let has_product = products.iter().any(|p| t.contains(&p.to_lowercase()));
     has_verb && has_product
-}
-
-/// P30: how many runtime-verification calls a build task needs before it may
-/// settle. Simple script tasks are verified by one real run; complex products
-/// (HTML/games/websites/multi-file) need a second (smoke/HTTP) pass.
-pub fn build_verify_threshold(task: &str) -> usize {
-    let t = task.to_lowercase();
-    // The Chinese entries are input-matching data (they match Chinese task text) and are intentionally kept in Chinese.
-    let complex = [
-        "html",
-        "\u{7f51}\u{9875}",
-        "\u{7f51}\u{7ad9}",
-        "\u{6e38}\u{620f}",
-        "\u{9875}\u{9762}",
-        "\u{9875}\u{9762}",
-        "game",
-        "web",
-        "site",
-        "app",
-        "\u{5e94}\u{7528}",
-    ]
-    .iter()
-    .any(|k| t.contains(k));
-    if complex {
-        2
-    } else {
-        1
-    }
 }
 
 /// P-32: a superset of `is_build_task` that also flags implementation-flavored

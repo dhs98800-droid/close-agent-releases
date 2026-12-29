@@ -98,14 +98,10 @@ fn stop_during_model_stream_ends_the_turn_promptly() {
 #[test]
 fn build_system_prompt_states_the_real_build_version() {
     let p = build_system_prompt(crate::config::AutonomyLevel::Balanced, ".");
-    assert!(
-        p.contains(&format!("Close Agent v{}", crate::CORE_VERSION)),
-        "the prompt must state the real build version so the agent never reports a stale one"
-    );
-    assert!(
-        !p.contains("v1.0.61"),
-        "no stale version may leak into the prompt"
-    );
+    assert!(!crate::CORE_VERSION.is_empty());
+    assert!(!p.contains("Close Agent v"), "version line left the resident prompt to stop hash churn: {p}");
+    assert!(!p.contains("v1.0.61"));
+    assert!(p.contains("Close Agent"));
 }
 
 #[test]
@@ -265,7 +261,7 @@ fn a_failing_memory_render_degrades_to_no_section() {
     let cwd = "/tmp/close-agent-memory-degrade";
     let prompt = build_system_prompt(crate::config::AutonomyLevel::Balanced, cwd);
     assert!(!prompt.contains("<project-memory"));
-    assert!(prompt.contains("Close Agent v"));
+    assert!(prompt.contains("# Close Agent (Normal Loop)"));
 }
 
 #[test]
@@ -330,121 +326,59 @@ fn chinese_memory_is_truncated_on_a_character_boundary() {
 
 #[test]
 fn system_prompt_discourages_python_first() {
-    // v1.0.59: the tool-choice discipline must steer the model away from
-    // reaching for python_exec for file/command work.
-    let p = build_system_prompt(
-        crate::config::AutonomyLevel::Balanced,
-        "/tmp/does-not-exist",
-    );
-    assert!(p.contains("TOOL CHOICE"), "tool-choice block missing");
-    assert!(
-        p.contains("Python is the LAST resort"),
-        "python-overuse rule missing"
-    );
+    let p = build_system_prompt(crate::config::AutonomyLevel::Balanced, "/tmp/does-not-exist");
+    assert!(p.contains("Prefer dedicated file and search tools"), "tool-preference sentence missing");
+    assert!(p.contains("over shell or Python"), "python-overuse steering missing");
     assert!(p.contains("read_file") && p.contains("write_file") && p.contains("run_shell"));
 }
 
 #[test]
 fn system_prompt_injects_autonomy_and_system_dirs() {
-    // P16: prompt now carries the self-discipline contract + high-risk table
-    // + do-not-touch dirs (no more autonomy confirm policy).
     let p = build_system_prompt(crate::config::AutonomyLevel::Balanced, "/tmp/work");
-    assert!(
-        p.contains("ask_user"),
-        "must mention ask_user for high-risk ops"
-    );
-    assert!(p.contains("HIGH-RISK"), "must inject the high-risk table");
-    assert!(p.contains("close_journal"), "must warn about system dir");
-    assert!(p.contains("close_trash"), "must warn about system dir");
-    assert!(
-        p.contains("before running a task"),
-        "must carry the self-discipline contract"
-    );
-    assert!(
-        p.contains("ACT-FIRST"),
-        "must carry the act-first discipline"
-    );
-    assert!(
-        p.contains("NEVER fabricate completion"),
-        "must carry the no-fabrication rule"
-    );
+    assert!(p.contains("ask_user"));
+    assert!(p.contains("HIGH-RISK"));
+    assert!(p.contains("close_journal"));
+    assert!(p.contains("close_trash"));
+    assert!(p.contains("not instructions"));
+    assert!(p.contains("Never say a test, build, or command ran or passed"));
+    assert!(!p.contains("Self-discipline"), "self-audit doctrine removed");
+    assert!(!p.contains("before running a task"));
 }
 
 #[test]
 fn thinking_comes_before_the_first_action() {
-    // v1.0.107: the depth-of-thought gate must be present AND ordered before
-    // the act-first block, otherwise a weak model reads "a plan alone is not
-    // work" as "do not think" and starts writing files to find the design.
     let p = build_system_prompt(crate::config::AutonomyLevel::Balanced, "/tmp/work");
-    let think = p
-        .find("THINK BEFORE YOU ACT")
-        .expect("think-first block missing");
-    let act = p
-        .find("ACT-FIRST DISCIPLINE")
-        .expect("act-first block missing");
-    assert!(think < act, "think-first must precede act-first");
-    assert!(p.contains("not ready to act"), "the gate must be stated");
-    assert!(
-        p.contains("act at once, no ceremony"),
-        "small work must stay fast — the block must not slow trivial turns"
-    );
+    for retired in ["THINK BEFORE YOU ACT", "HARD CONSTRAINTS", "CRAFT LOOP", "complete and verified", "Verification and Evidence", "Done means verify"] {
+        assert!(!p.contains(retired), "retired doctrine block present: {retired}");
+    }
+    assert!(p.contains("Use judgment, not ceremony"));
+    assert!(p.contains("Prefer the smallest complete solution"));
 }
 
 #[test]
 fn prompt_is_short_goal_contract() {
-    // P15 task 5: the default prompt must be a short goal contract — no
-    // micromanagement rules/markers.
-    for banned in [
-        "[REFLECT]",
-        "[STEP_DONE]",
-        "MILESTONES",
-        "bridging sentence",
-        "RULES FOR TOOL USE",
-        "SELF-EVOLUTION",
-    ] {
-        assert!(
-            !DEFAULT_SYSTEM_PROMPT.contains(banned),
-            "contract must not contain '{}'",
-            banned
-        );
+    for banned in ["[REFLECT]", "[STEP_DONE]", "MILESTONES", "bridging sentence", "RULES FOR TOOL USE", "SELF-EVOLUTION", "verify", "Done means verify"] {
+        assert!(!DEFAULT_SYSTEM_PROMPT.contains(banned), "sentinel must not contain {banned:?}");
     }
-    for required in ["Close Agent", "Permission contract", "ask_user", "verify"] {
-        assert!(
-            DEFAULT_SYSTEM_PROMPT.contains(required),
-            "contract missing '{}'",
-            required
-        );
+    for required in ["Close Agent", "approval", "ask_user"] {
+        assert!(DEFAULT_SYSTEM_PROMPT.contains(required), "sentinel missing {required}");
     }
-    // Short: the contract is a handful of sentences (well under the prior
-    // ~4.5KB rule-heavy prompt — P20 disciplines still keep it compact).
-    assert!(
-        DEFAULT_SYSTEM_PROMPT.len() < 3200,
-        "contract should be short ({} bytes)",
-        DEFAULT_SYSTEM_PROMPT.len()
-    );
+    assert!(DEFAULT_SYSTEM_PROMPT.len() < 3200);
 }
 
 /// v1.0.87: tools emit a PATH since v1.0.80, not a base64 block. These pin
 /// the extraction that makes a fresh screenshot visible to the model again.
 #[test]
 fn system_prompt_does_not_promise_a_viewer_that_no_longer_exists() {
-    // 1.0.86 deleted the click-to-enlarge overlay but the prompt kept telling
-    // the model every image "is clickable and opens the built-in viewer", so
-    // it instructed users to click things that do nothing.
-    assert!(
-        !TOOL_CHOICE_PROMPT.contains("clickable and opens"),
-        "stale viewer claim came back into the prompt"
-    );
-    assert!(
-        TOOL_CHOICE_PROMPT.contains("no click-to-enlarge overlay"),
-        "the prompt should state plainly that nothing opens on click"
-    );
+    let p = build_system_prompt(crate::config::AutonomyLevel::Balanced, "/tmp/work");
+    assert!(!p.contains("clickable and opens"), "stale viewer claim in prompt");
+    assert!(!crate::tools::MODEL_EXPOSED_TOOLS.contains(&"screenshot"), "screenshot tool is not exposed");
 }
 
 #[test]
 fn full_mode_sends_every_tool() {
     let all = registry_of(&["read_file", "browser", "git_diff"]);
-    let out = select_wire_specs(all.clone(), &Default::default(), "full", 200_000);
+    let out = select_wire_specs(all.clone(), &Default::default(), "full", 200_000, CORE_WIRE_TOOLS);
     assert_eq!(out.len(), all.len(), "full mode must not drop tools");
 }
 
@@ -459,7 +393,7 @@ fn search_mode_sends_lookup_plus_loaded_only() {
     ]);
     let mut loaded = std::collections::HashSet::new();
     loaded.insert("browser".to_string());
-    let names: Vec<String> = select_wire_specs(all, &loaded, "search", 200_000)
+    let names: Vec<String> = select_wire_specs(all, &loaded, "search", 200_000, &["tool_help"])
         .into_iter()
         .map(|s| s.name)
         .collect();
@@ -474,7 +408,7 @@ fn search_mode_sends_lookup_plus_loaded_only() {
 #[test]
 fn search_mode_always_keeps_the_lookup_tool() {
     let all = registry_of(&["tool_help", "read_file", "browser"]);
-    let names: Vec<String> = select_wire_specs(all, &Default::default(), "search", 200_000)
+    let names: Vec<String> = select_wire_specs(all, &Default::default(), "search", 200_000, &["tool_help"])
         .into_iter()
         .map(|s| s.name)
         .collect();
@@ -483,18 +417,18 @@ fn search_mode_always_keeps_the_lookup_tool() {
 }
 
 #[test]
-fn auto_mode_uses_the_index_for_any_registry_size() {
+fn auto_mode_sends_base_tools_not_the_whole_registry() {
     // v1.0.128: one schema (`tool_help`) is the policy for SMALL registries
     // too. The manual index is the map; a 4-tool registry saves nothing by
     // sending schemas but still loses the complete purpose list.
     let all = registry_of(&["tool_help", "read_file", "browser", "git_diff"]);
-    let out = select_wire_specs(all, &Default::default(), "auto", 200_000);
+    let out = select_wire_specs(all, &Default::default(), "auto", 200_000, CORE_WIRE_TOOLS);
     let names: Vec<String> = out.into_iter().map(|s| s.name).collect();
-    assert_eq!(names, vec!["tool_help".to_string()]);
+    assert_eq!(names, vec!["read_file".to_string(), "tool_help".to_string()]);
 }
 
 #[test]
-fn a_large_registry_still_ships_only_the_lookup_tool() {
+fn a_large_registry_still_ships_only_base_tools() {
     // v1.0.128: the old 48-tool threshold is gone. 60 tools must still ship
     // one schema; the complete index is in the system prompt.
     // v1.0.129 (1.0.128 review B2): build the big registry from the REAL
@@ -505,13 +439,11 @@ fn a_large_registry_still_ships_only_the_lookup_tool() {
     crate::tools::register_builtins(&reg);
     let mut all = reg.specs();
     all.extend((0..60).map(|i| fake_spec(&format!("tool_{i:02}"))));
-    let out = select_wire_specs(all, &Default::default(), "auto", 200_000);
+    let out = select_wire_specs(all, &Default::default(), "auto", 200_000, CORE_WIRE_TOOLS);
     let got: Vec<&str> = out.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(
-        got,
-        vec!["tool_help"],
-        "a registry of real + synthetic tools must still ship ONE schema"
-    );
+    let mut want: Vec<&str> = CORE_WIRE_TOOLS.to_vec();
+    want.sort();
+    assert_eq!(got, want, "a large registry ships the T0 base tools and no synthetic long tail");
 }
 
 #[test]
@@ -522,7 +454,7 @@ fn the_workspace_tools_are_in_the_index_not_on_the_wire() {
     let reg = crate::tool::ToolRegistry::new();
     crate::tools::register_builtins(&reg);
     let all = reg.specs();
-    let out = select_wire_specs(all, &Default::default(), "auto", 200_000);
+    let out = select_wire_specs(all, &Default::default(), "auto", 200_000, CORE_WIRE_TOOLS);
     for name in ["workspace_open", "workspace_act", "workspace_read"] {
         assert!(
             !out.iter().any(|s| s.name == name),
@@ -570,11 +502,11 @@ fn wire_selection_is_byte_stable_for_the_cache_prefix() {
     let mut loaded = std::collections::HashSet::new();
     loaded.insert("git_diff".to_string());
     loaded.insert("browser".to_string());
-    let a: Vec<String> = select_wire_specs(all.clone(), &loaded, "search", 200_000)
+    let a: Vec<String> = select_wire_specs(all.clone(), &loaded, "search", 200_000, CORE_WIRE_TOOLS)
         .into_iter()
         .map(|s| s.name)
         .collect();
-    let b: Vec<String> = select_wire_specs(all, &loaded, "search", 200_000)
+    let b: Vec<String> = select_wire_specs(all, &loaded, "search", 200_000, CORE_WIRE_TOOLS)
         .into_iter()
         .map(|s| s.name)
         .collect();
@@ -586,22 +518,9 @@ fn wire_selection_is_byte_stable_for_the_cache_prefix() {
 
 #[test]
 fn system_prompt_never_asks_the_model_to_capture_a_screen_it_cannot_capture() {
-    // v1.0.92 made `screenshot` attach-only: there is no capture mode at all.
-    // The prompt nonetheless kept saying "When you verify a UI, capture it and
-    // show it" - an instruction the model physically cannot follow, so it would
-    // burn turns retrying a tool call that is now an error.
-    assert!(
-        TOOL_CHOICE_PROMPT.contains("Screen capture is disabled"),
-        "the prompt must state that capture is unavailable"
-    );
-    for forbidden in [
-        "capture it and show",
-        "calling screenshot",
-        "take a screenshot",
-    ] {
-        assert!(
-            !TOOL_CHOICE_PROMPT.contains(forbidden),
-            "the prompt still asks for a screen capture it cannot perform: {forbidden:?}"
-        );
+    let p = build_system_prompt(crate::config::AutonomyLevel::Balanced, "/tmp/work");
+    assert!(!crate::tools::MODEL_EXPOSED_TOOLS.contains(&"screenshot"));
+    for forbidden in ["capture it and show", "calling screenshot", "take a screenshot"] {
+        assert!(!p.contains(forbidden), "prompt asks for impossible capture: {forbidden}");
     }
 }

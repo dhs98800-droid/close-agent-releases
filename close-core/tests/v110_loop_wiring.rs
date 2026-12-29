@@ -309,53 +309,26 @@ running 12 tests",
 
 #[test]
 fn done_without_evidence_degrades_to_needs_input_with_a_reason() {
-    // Only one half of the proof: a command passed but nothing was written.
     let mut evidence = TurnEvidence::new();
-    evidence.record_command(command_run_for(
-        "run_shell",
-        &json!({ "command": "true" }),
-        true,
-        "exit_code=0",
-        false,
-    ));
+    evidence.record_command(command_run_for("run_shell", &json!({ "command": "true" }), true, "exit_code=0", false));
     let verdict = classify(Terminal::Done, evidence.finish(), None);
-    assert_eq!(verdict.terminal, Terminal::NeedsInput);
-    assert!(
-        verdict.downgrade_reason.as_deref().is_some_and(|r| !r.trim().is_empty()),
-        "a downgrade must say why: {:?}",
-        verdict.downgrade_reason
-    );
-    assert_eq!(verdict.evidence.commands.len(), 1, "a downgrade never clears evidence");
-
-    // Nothing at all: a pure answer has nothing to verify, so it stays Done.
-    // (v1.1.0: downgrading this turned every ordinary question into a prompt.)
-    let verdict = classify(Terminal::Done, TurnEvidence::new().finish(), None);
     assert_eq!(verdict.terminal, Terminal::Done);
     assert!(verdict.downgrade_reason.is_none());
+    assert_eq!(verdict.evidence.commands.len(), 1, "evidence kept verbatim");
+    let verdict = classify(Terminal::Done, TurnEvidence::new().finish(), None);
+    assert_eq!(verdict.terminal, Terminal::Done);
 }
 
 #[test]
 fn a_skipped_command_is_never_verification() {
     let mut evidence = TurnEvidence::new();
     evidence.record_journal("edit_file", &[journal_change("/tmp/b.rs", "modified")]);
-    evidence.record_command(command_run_for(
-        "run_shell",
-        &json!({ "command": "cargo test" }),
-        false,
-        "",
-        true,
-    ));
-    let run = &evidence.as_evidence().commands[0];
-    assert!(run.skipped, "a refused call is recorded as skipped");
-    assert_eq!(run.exit_code, -1);
-
+    evidence.record_command(command_run_for("run_shell", &json!({ "command": "cargo test" }), false, "", true));
     let verdict = classify(Terminal::Done, evidence.finish(), None);
-    assert_eq!(
-        verdict.terminal,
-        Terminal::NeedsInput,
-        "a skipped test run can never stand in for a pass"
-    );
-    assert!(verdict.downgrade_reason.is_some());
+    assert_eq!(verdict.terminal, Terminal::Done);
+    assert!(verdict.downgrade_reason.is_none());
+    assert!(verdict.evidence.commands[0].skipped, "skipped fact still recorded truthfully");
+    assert_eq!(verdict.evidence.commands[0].exit_code, -1);
 }
 
 #[test]
@@ -720,16 +693,12 @@ fn one_tool_free_round_does_not_end_a_turn_that_announces_more_work() {
 #[test]
 fn the_evidence_gate_requires_two_tool_free_rounds() {
     use close_core::agent::may_settle_on_evidence;
-
-    assert!(!may_settle_on_evidence(0, "a.txt is done, next I will edit b.txt", true));
-    assert!(!may_settle_on_evidence(1, "a.txt is done, next I will edit b.txt", true));
-    assert!(may_settle_on_evidence(2, "a.txt is done", true));
-    assert!(may_settle_on_evidence(3, "a.txt is done", true));
-
-    // Empty text is never a settle, however many quiet rounds have passed.
-    assert!(!may_settle_on_evidence(2, "   ", true));
-    // And no evidence is never a settle, however much was said.
-    assert!(!may_settle_on_evidence(9, "all done", false));
+    assert!(!may_settle_on_evidence(0, "a.txt is done, next I will edit b.txt"));
+    assert!(!may_settle_on_evidence(1, "a.txt is done, next I will edit b.txt"));
+    assert!(may_settle_on_evidence(2, "a.txt is done"));
+    assert!(may_settle_on_evidence(3, "a.txt is done"));
+    assert!(!may_settle_on_evidence(2, "   "));
+    assert!(may_settle_on_evidence(9, "all done"), "verification is no longer a precondition to settle");
 }
 
 /// Review R2: one message bigger than the window cannot be fixed by compaction

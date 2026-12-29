@@ -83,8 +83,9 @@ fn a_window_below_the_floor_sends_no_request() {
     let agent = Agent::new(registry(&rec), tools(), cfg(&big_system(80_000), 2_048));
     let err = agent.run("do the thing").unwrap_err().to_string();
     assert_eq!(rec.sent.load(Ordering::SeqCst), 0, "no request may be sent");
-    assert!(err.contains("装不下"), "{err}");
-    assert!(err.contains("需要至少"), "{err}");
+    assert!(err.contains("over-window request"), "{err}");
+    assert!(err.contains("needs at least"), "{err}");
+    assert!(err.contains("Context window"), "{err}");
 }
 
 #[test]

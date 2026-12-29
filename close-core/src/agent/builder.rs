@@ -12,10 +12,18 @@ impl Agent {
         // Set here because `Agent::new` is the one place that sees the session
         // cwd; the tools read it through `sandbox::Policy::current()`.
         crate::sandbox::set_workspace(&config.cwd);
+        // v5.2.0: prompt_mode decides the charter family. An Atelier role with
+        // an untouched sentinel expands to Set B core + its own card, never
+        // to Set A; a caller-supplied system_prompt is always respected.
         let system_prompt = if config.system_prompt == DEFAULT_SYSTEM_PROMPT {
-            // v1.1.0 (P0-1): the contract is chosen by the run's wire, not by a
-            // single generic prompt. Empty / unknown falls back to `local`.
-            build_system_prompt_for_wire(config.autonomy_level, &config.cwd, &config.wire_api)
+            match config.prompt_mode {
+                crate::atelier_prompts::PromptMode::Normal => {
+                    build_system_prompt_for_wire(config.autonomy_level, &config.cwd, &config.wire_api)
+                }
+                crate::atelier_prompts::PromptMode::Atelier(role) => {
+                    crate::atelier_prompts::build_atelier_system_prompt(role, &config.cwd)
+                }
+            }
         } else {
             config.system_prompt.clone()
         };
@@ -337,16 +345,8 @@ impl Agent {
     /// v1.1.22: attach the advisor (second model). The advisor's own budget and
     /// trigger mode live in its AdvisorConfig; the loop keeps the counters.
     pub fn with_advisor(mut self, advisor: Arc<crate::advisor::Advisor>) -> Self {
-        // The relation contract is appended HERE, not in the generic prompt:
-        // an install without an advisor must not read about one.
-        if !self
-            .config
-            .system_prompt
-            .contains("ADVISOR (a second model, optional)")
-        {
-            self.config.system_prompt.push('\n');
-            self.config.system_prompt.push_str(ADVISOR_PROMPT);
-        }
+        // v5.2.0: advisor semantics live in consult_advisor's tool contract,
+        // not in a system-prompt paragraph.
         self.advisor = Some(advisor);
         self
     }
@@ -485,16 +485,6 @@ impl Agent {
 
     pub fn set_read_only(&mut self, ro: bool) {
         self.config.read_only = ro;
-    }
-
-    /// Declare this turn a build/product task, with the verification depth it
-    /// needs. The GUI computes both from the user's message on every turn
-    /// (`runtime.rs:1265`); the terminal built its agent once with the defaults,
-    /// so a "make me a landing page" prompt in the TUI never got the
-    /// write→run→read-back mandate at all.
-    pub fn set_build_task(&mut self, build: bool, threshold: usize) {
-        self.config.build_task = build;
-        self.config.build_verify_threshold = threshold;
     }
 
     /// Set the active provider id on the fly

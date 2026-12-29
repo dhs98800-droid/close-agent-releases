@@ -132,7 +132,8 @@ doc.body.appendChild(nav);
 var window = {
   CloseWorkspace: { open: function () {}, setTab: function () {} },
   CloseMcpPanel: { open: function () {} },
-  CloseExtensionsPanel: { open: function () {} }
+  CloseExtensionsPanel: { open: function () {} },
+  CloseMissions: { open: function () {} }
 };
 var lang = "zh";
 function t(key) {
@@ -192,18 +193,18 @@ print("AGAIN=" + zhAgain);
     let zh_body = zh.trim_start_matches("ZH=").to_string();
     let again_body = again.trim_start_matches("AGAIN=").to_string();
     // zh labels come from the real catalogue and rebuild after the locale flips.
-    assert!(zh.contains("close:Close 列表:Close 列表:Close 列表查看全部 Close 会话"), "zh close entry: {zh}");
-    assert!(zh.contains("查看全部 Close 会话"), "zh close subtitle: {zh}");
+    assert!(zh.contains("atelier:Atelier:Atelier:Atelier本地自治 · 任务"), "zh atelier entry: {zh}");
+    assert!(zh.contains("本地自治 · 任务"), "zh atelier subtitle: {zh}");
     assert!(zh.contains("workspace:资料空间:资料空间:资料空间"), "zh workspace entry: {zh}");
     assert!(zh.contains("mcp:MCP 服务器:MCP 服务器:MCP 服务器"), "zh mcp entry: {zh}");
     assert!(zh.contains("extensions:扩展:扩展:扩展"), "zh extensions entry: {zh}");
     // After switching to English the same nodes carry title + aria-label + text in English.
-    assert!(en.contains("close:Close list:Close list:Close listSee all Close conversations"), "en close entry: {en}");
-    assert!(en.contains("See all Close conversations"), "en close subtitle: {en}");
+    assert!(en.contains("atelier:Atelier:Atelier:AtelierLocal autonomy · missions"), "en atelier entry: {en}");
+    assert!(en.contains("Local autonomy · missions"), "en atelier subtitle: {en}");
     assert!(en.contains("workspace:Space:Space:Space"), "en workspace entry: {en}");
     assert!(en.contains("mcp:MCP Servers:MCP Servers:MCP Servers"), "en mcp entry: {en}");
     assert!(en.contains("extensions:Extensions:Extensions:Extensions"), "en extensions entry: {en}");
-    for stale in ["Close 列表", "资料空间", "查看全部 Close 会话", "MCP 服务器", "扩展"] {
+    for stale in ["Close 列表", "资料空间", "查看全部 Close 会话", "本地自治 · 任务", "MCP 服务器", "扩展"] {
         assert!(!en.contains(stale), "stale zh text {stale:?} survived the switch: {en}");
     }
     assert_eq!(zh_body, again_body, "re-rendering back to zh must reproduce the zh labels");

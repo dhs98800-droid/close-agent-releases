@@ -246,11 +246,11 @@ fn the_new_strings_exist_in_both_languages() {
         );
     }
     assert!(
-        app.contains("\"side.close\": \"Close 列表\""),
+        app.contains("\"side.close\": \"Atelier\""),
         "the sidebar entry reads as a list, not as a conversation"
     );
     assert!(
-        app.contains("\"side.close.sub\": \"查看全部 Close 会话\""),
+        app.contains("\"side.close.sub\": \"本地自治 · 任务\""),
         "the subtitle says what the entry does"
     );
 }

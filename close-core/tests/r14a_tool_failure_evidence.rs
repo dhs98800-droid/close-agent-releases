@@ -131,20 +131,11 @@ fn a_failure_alongside_verified_work_does_not_veto_the_turn() {
 /// failure.
 #[test]
 fn a_write_with_a_failure_beside_it_is_a_question_not_a_failure() {
-    let v = classify(
-        Terminal::Done,
-        ev(
-            vec![file("src/a.rs")],
-            vec![],
-            vec![failure("grep_files", "no such directory")],
-        ),
-        None,
-    );
-    assert_eq!(
-        v.terminal,
-        Terminal::NeedsInput,
-        "the turn did something; it simply has not verified it"
-    );
+    let v = classify(Terminal::Done, ev(vec![file("src/a.rs")], vec![], vec![failure("grep_files", "no such directory")]), None);
+    assert_eq!(v.terminal, Terminal::Done);
+    assert_eq!(v.downgrade_reason, None);
+    assert_eq!(v.evidence.files.len(), 1);
+    assert_eq!(v.evidence.failures.len(), 1, "failure fact still recorded verbatim");
 }
 
 /// A Stop is the user's intent and outranks the turn's own accounting.

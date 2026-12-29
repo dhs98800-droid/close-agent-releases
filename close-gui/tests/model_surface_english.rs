@@ -87,7 +87,9 @@ fn every_visible_tool_on_the_shared_surface_is_english_and_has_a_sentence() {
         let n = first.chars().count();
         assert!(n <= 96, "{label}: first sentence is {n} chars (budget 96): {first}");
         let wire = close_core::tool_docs::wire_summary(&spec.name, &spec.description);
-        assert_eq!(wire, first, "{label}: wire summary must be the complete first sentence");
+        assert!(wire.starts_with(&first), "{label}: wire summary must start with complete first sentence");
+        assert!(complete_sentence(&wire), "{label}: wire summary must end as complete sentence: {wire}");
+        assert!(wire.chars().count() <= 400, "{label}: wire summary over 400 chars");
         assert!(
             !wire.ends_with("…") && !wire.ends_with("..."),
             "{label}: wire summary is truncated: {wire:?}"

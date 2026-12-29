@@ -37,8 +37,8 @@
 //! |---|---|---|
 //! | anything but `Cancelled` | ≥1 tool failure and **no** file change and **no** command | `Failed{stage:"tool"}` (v3.0 R14-A) |
 //! | `Done` | ≥1 file change **and** (a non-skipped command with exit code 0 **or** a read-back of the written file) | `Done` |
-//! | `Done` | anything less, no `no_verify_reason` | `NeedsInput` + `downgrade_reason` |
-//! | `Done` | anything less, `no_verify_reason` non-empty | `Done`, reason recorded in `notes` |
+//! | `Done` | no unrecovered tool failure | `Done` (evidence kept verbatim) |
+//! | `Done` | no unrecovered tool failure, reason given | `Done`, reason in `notes` |
 //! | `Blocked` | at least one non-blank note | `Blocked` |
 //! | `Blocked` | no note | `NeedsInput` + `downgrade_reason` |
 //! | `Cancelled` | anything, including nothing | `Cancelled` |
@@ -59,8 +59,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Why a `Done` claim was not accepted.
-const NO_EVIDENCE_REASON: &str = "claimed done without verification evidence";
 
 /// Why a `Blocked` claim was not accepted.
 const BLOCKED_WITHOUT_REASON: &str = "claimed blocked without stating the blocker";
@@ -351,21 +349,6 @@ impl Evidence {
         self.notes.iter().any(|note| !note.trim().is_empty())
     }
 
-    /// Which half of [`Evidence::has_verification`] is missing, as a short phrase
-    /// for the downgrade reason.
-    ///
-    /// v3.0 R14-D: "wrote a file but ran nothing" is no longer reported as
-    /// "未运行任何命令" — that sentence made a successful write sound like an
-    /// empty turn. It now says what is true and offers the two ways forward.
-    fn missing_verification(&self) -> &'static str {
-        if self.commands.is_empty() && self.verified_reads.is_empty() {
-            "Wrote files but did not verify them; should I run a check, or will you look?"
-        } else if self.files.is_empty() {
-            "No file changes"
-        } else {
-            "No successful command (failed or skipped)"
-        }
-    }
 }
 
 /// The settled result of a turn: a terminal state, the evidence behind it, and
@@ -441,29 +424,14 @@ pub fn classify(
             if let Some(reason) = no_verify {
                 evidence.notes.push(format!("{NO_VERIFY_NOTE_PREFIX}{reason}"));
             }
-            // v1.1.0 merge (P0-4): a turn that touched NOTHING — no file
-            // change, no command — has nothing to verify. A pure answer ("what
-            // does this function do?") used to be reported as needs_input,
-            // which would have turned every ordinary question into a prompt
-            // for the user. Downgrade only when the turn actually did
-            // something and the proof is missing.
-            let no_side_effects = evidence.files.is_empty() && evidence.commands.is_empty();
-            // Rule 1: files changed AND a command really ran and passed.
-            if no_side_effects || evidence.has_verification() || no_verify.is_some() {
-                Verdict {
-                    terminal: Terminal::Done,
-                    evidence,
-                    downgrade_reason: None,
-                }
-            } else {
-                // Rule 2: an unbacked "done" is a request for the user, not a
-                // completion. Say exactly which half of the proof is missing.
-                let detail = evidence.missing_verification();
-                Verdict {
-                    terminal: Terminal::NeedsInput,
-                    evidence,
-                    downgrade_reason: Some(format!("{NO_EVIDENCE_REASON} ({detail})")),
-                }
+            // v5.2.0: Done marks that the model's reply ended, not that checks
+            // ran. Evidence is recorded verbatim for display and audit, never
+            // cleared, and missing verification never downgrades Done to
+            // NeedsInput or asks the user whether a check should run.
+            Verdict {
+                terminal: Terminal::Done,
+                evidence,
+                downgrade_reason: None,
             }
         }
         // Rule 4: "blocked" without a stated blocker is not actionable, so it is

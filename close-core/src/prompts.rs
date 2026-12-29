@@ -15,7 +15,7 @@ pub const SUMMARY_TEMPLATE: &str = "Output the Markdown structure inside <templa
 
 ## Work State
 ### Completed
-- [finished, verified work, or \"(none)\"]
+- [finished work (note which checks ran or were not run), or \"(none)\"]
 
 ### Active
 - [current work or investigation, or \"(none)\"]
@@ -56,7 +56,7 @@ pub const SUMMARY_TOOL_OUTPUT_MAX_CHARS: usize = 2_000;
 /// update instructions + the template.
 pub fn build_summary_prompt(conversation: &str, previous_summary: Option<&str>) -> String {
     let conv = format!(
-        "Here is the conversation so far:\n\n<conversation>\n{conversation}\n</conversation>"
+        "Here is the conversation so far:\n- [user constraints, granted or refused approvals, and paths/actions the user forbade - preserve across compaction, or \"(none)\"]\n\n<conversation>\n{conversation}\n</conversation>"
     );
     match previous_summary {
         None => format!(
@@ -84,10 +84,7 @@ pub fn build_summary_prompt(conversation: &str, previous_summary: Option<&str>) 
 /// `tests/prompt_parity.rs` extracts the literal from this constant and asserts
 /// that the parser accepts that exact literal and rejects every near-miss, so
 /// prompt/parser drift becomes a test failure instead of a production bug.
-pub const DONE_CONTRACT: &str = "
-TERMINATION CONTRACT:
-- The LAST non-empty line of your reply is exactly [DONE], alone; no earlier [DONE].
-- [DONE] = complete and verified; else keep working. Cannot finish -> [FAILED]. Blocked -> [BLOCKED].";
+pub const DONE_CONTRACT: &str = "Last non-empty line, alone: [DONE] when the request is handled, [BLOCKED] when only the user can unblock it, [FAILED] when you could not finish. [DONE] marks only that your reply is finished, not that checks ran.";
 
 /// v1.0.104 (audit **C-09 / P3-3**): the maximum-steps wrap-up prompt.
 ///
@@ -105,7 +102,7 @@ The step limit for this task is reached; the task may not be finished. State hon
 1. Do NOT make any tool calls.
 2. Reply with a final summary of the real state:
 ## Completed
-- [what is actually done and verified]
+- [what is actually done, and which checks ran (if any)]
 
 ## Remaining
 - [what is not done]

@@ -117,17 +117,9 @@ fn a_read_loop_is_named_with_its_count_and_the_turn_keeps_going() {
     // 3.0.5 stopped this turn at the 4th call through the convergence guard and
     // never told the model what it was repeating. Every scripted read must run.
     assert_eq!(outcome.tool_calls, 4, "the turn must not be cut short at the loop");
-    let notice = seen
-        .iter()
-        .flat_map(|m| m.iter())
-        .find(|m| m.role == Role::User && m.content.contains("[loop]"))
-        .map(|m| m.content.clone())
-        .expect("the model must be told, not silently retried");
-    assert!(notice.contains("4 times"), "the notice must count the road: {notice}");
-    assert!(notice.contains("Already tried"), "the notice must list what was tried: {notice}");
     assert!(
-        notice.contains("grep_files"),
-        "the notice must offer an untried approach: {notice}"
+        !any_request_contains(&seen, "[loop]"),
+        "loop detection must not inject an untagged [loop] user nudge: {seen:#?}"
     );
 
     let file = state.join("loop-it-session.jsonl");
@@ -198,16 +190,14 @@ fn a_repeated_search_with_identical_output_is_named() {
     script.push(ChatResponse::text("done\n[DONE]"));
 
     let (_outcome, seen, state) = run(script, &dir);
-    let notice = seen
-        .iter()
-        .flat_map(|m| m.iter())
-        .find(|m| m.role == Role::User && m.content.contains("[loop]"))
-        .map(|m| m.content.clone())
-        .expect("a repeated search must be named too");
-    assert!(notice.contains("grep_files"), "{notice}");
-    assert!(notice.contains("4 times"), "{notice}");
+    assert!(
+        !any_request_contains(&seen, "[loop]"),
+        "a repeated search must not inject a user nudge: {seen:#?}"
+    );
     let text = std::fs::read_to_string(state.join("loop-it-session.jsonl")).unwrap();
     assert!(text.contains("grep_files"), "{text}");
+    assert!(text.contains(r#""kind":"loop""#), "the loop must still be recorded in state: {text}");
+    assert!(text.contains("4 times"), "the repeat count must still be recorded: {text}");
 }
 
 #[test]

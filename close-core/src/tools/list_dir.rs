@@ -8,12 +8,12 @@ impl Tool for ListDirTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "list_dir".into(),
-            description: "List a directory. Files carry sizes; directories are listed first, then files alphabetically. Useful for exploring project structure before searching."
+            description: "List the entries of a directory, with directories first and file sizes. Use to inspect layout before searching or reading. Not for file contents (read_file) or content search (grep_files). Returns entry names, kinds, and sizes; read-only."
                 .into(),
             parameters: crate::tool::object_schema(
-                vec!["dir"],
+                Vec::<&str>::new(),
                 serde_json::json!({
-                    "dir": { "type": "string", "description": "Directory path (default: current working directory)" }
+                    "dir": { "type": "string", "description": "Directory path (default: current working directory)." }
                 }),
             ),
         }

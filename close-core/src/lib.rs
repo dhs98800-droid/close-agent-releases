@@ -4,7 +4,7 @@
 //! agent ReAct loop, compiler supervisor, and skill store.
 
 /// Core version
-pub const CORE_VERSION: &str = "5.1.0";
+pub const CORE_VERSION: &str = "5.2.0";
 
 /// Test-only helpers.
 #[cfg(test)]
@@ -280,6 +280,7 @@ pub mod memory_store;
 pub mod memory_tools;
 /// v5.0.0: Atelier (local Super Agent paradigm) P0 deterministic kernel.
 pub mod atelier;
+pub mod atelier_prompts;
 
 #[cfg(test)]
 mod version_tests {

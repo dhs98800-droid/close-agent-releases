@@ -310,15 +310,6 @@ pub fn observe(
     });
 }
 
-/// The block to inject into the next request, if this task has a plan.
-pub fn prompt_block_for(task_id: &str) -> Option<String> {
-    let plan = plan_for(task_id)?;
-    if plan.items.is_empty() {
-        return None;
-    }
-    Some(plan.render_block())
-}
-
 /// Read, modify and persist one plan under a SINGLE lock.
 ///
 /// v3.0.6 (issue-34): plan_for and store_plan each take the lock on their own,

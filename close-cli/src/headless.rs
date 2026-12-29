@@ -264,6 +264,8 @@ pub struct TurnOptions {
     pub temperature: Option<f64>,
     /// JSON Schema: validate (and if needed repair once) the final answer.
     pub output_schema: Option<Value>,
+    /// v5.2.0: prompt family for this turn (Normal = Set A, Atelier(role) = Set B core + card).
+    pub prompt_mode: close_core::atelier_prompts::PromptMode,
     /// Caller-chosen turn id (protocol correlation); default uuid.
     pub turn_id: Option<String>,
     /// Optional ask_user router for interactive front ends.
@@ -291,6 +293,7 @@ impl Default for TurnOptions {
             add_dirs: Vec::new(),
             temperature: None,
             output_schema: None,
+            prompt_mode: close_core::atelier_prompts::PromptMode::Normal,
             turn_id: None,
             ask_router: None,
             approval_router: None,
@@ -586,19 +589,28 @@ fn run_turn_with_cwd_lock(
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
-    let default_cfg = AgentConfig::default();
-    let mut system_prompt = default_cfg.system_prompt.clone();
+    let cwd_str_for_prompt = want_cwd.to_string_lossy().to_string();
+    let mut system_prompt = match opts.prompt_mode {
+        close_core::atelier_prompts::PromptMode::Normal => close_core::agent::build_system_prompt_for_wire(
+            cfg.model.as_ref().map(|m| m.autonomy_level).unwrap_or(close_core::config::AutonomyLevel::Balanced),
+            &cwd_str_for_prompt,
+            &cfg.effective_wire_api(),
+        ),
+        close_core::atelier_prompts::PromptMode::Atelier(role) => {
+            close_core::atelier_prompts::build_atelier_system_prompt(role, &cwd_str_for_prompt)
+        }
+    };
     if let Some(schema) = &opts.output_schema {
-        system_prompt.push_str(&crate::schema::structured_instruction(schema));
+        if !system_prompt.contains("[STRUCTURED OUTPUT CONTRACT]") {
+            system_prompt.push_str(&crate::schema::structured_instruction(schema));
+        }
     }
-    // v5.0.0: parity with the GUI runtime for Close conversations. A turn on a
-    // session whose kind is "close" carries the orchestrator contract, except
-    // the completion-summary turn. The model sees the protocol prefix while
-    // the transcript keeps the user's original text.
-    let is_close = db
-        .session_kind(&session_id)
-        .map(|k| k == "close")
-        .unwrap_or(false);
+    // v5.2.0 (FINAL-SPEC §0.3 option B conservative fallback): legacy conversations
+    // with session_kind == "close" keep their compatibility orchestrator contract
+    // so CLI close/item legacy entry points keep working. Normal chats and ALL
+    // Atelier roles never enter this branch (legacyCloseEnabled is false in GUI).
+    let is_close = matches!(opts.prompt_mode, close_core::atelier_prompts::PromptMode::Normal)
+        && db.session_kind(&session_id).map(|k| k == "close").unwrap_or(false);
     let is_close_summary = is_close && opts.task.contains("[Close system notice]");
     if is_close && !is_close_summary {
         system_prompt.push_str(close_gui::close_ops::CLOSE_PROMPT);
@@ -611,7 +623,6 @@ fn run_turn_with_cwd_lock(
     } else {
         opts.task.clone()
     };
-
     // v4.0.4: every Config-owned field goes through the shared mapper so the
     // headless engine (close ask / serve / sdk / acp) behaves like the GUI:
     // max_tokens, temperature, wire/window, reasoning/effort, media caps,
@@ -619,6 +630,10 @@ fn run_turn_with_cwd_lock(
     // max_turn_secs, max_parallel_tool_calls and the retry policy.
     let mut ac = AgentConfig::default();
     ac.apply_config(&cfg);
+    ac.prompt_mode = opts.prompt_mode;
+    if matches!(opts.prompt_mode, close_core::atelier_prompts::PromptMode::Atelier(_)) {
+        ac.max_idle_rounds = 2;
+    }
     // A configured [model].max_steps is honored verbatim (same value the GUI
     // and TUI use); unset keeps the CLI's --steps budget.
     ac.max_steps = match cfg.model.as_ref().and_then(|m| m.max_steps) {

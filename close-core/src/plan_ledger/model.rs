@@ -115,14 +115,8 @@ impl EvidenceRef {
 impl Progress {
     pub fn line(&self) -> String {
         format!(
-            "{}/{} done · {} in progress · {} cancelled · progress {}% ({}/{} evidenced)",
-            self.done,
-            self.total,
-            self.in_progress,
-            self.cancelled,
-            self.percent,
-            self.done,
-            self.total
+            "{}/{} done · {} in progress · {} cancelled · progress {}%",
+            self.done, self.total, self.in_progress, self.cancelled, self.percent
         )
     }
 }

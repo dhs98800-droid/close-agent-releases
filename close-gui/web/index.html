@@ -256,9 +256,9 @@
             <svg class="ic sm"><use href="#i-bot"/></svg>
             <span class="new-task-option-text"><span data-i18n="side.new.chat">Close Agent</span><small data-i18n="side.new.chat.sub">Normal chat</small></span>
           </button>
-          <button id="new-close-option" class="new-task-option" role="menuitem">
+          <button id="new-atelier-option" class="new-task-option" role="menuitem">
             <svg class="ic sm"><use href="#i-list"/></svg>
-            <span class="new-task-option-text"><span><span data-i18n="side.new.close">Close</span></span><small data-i18n="side.new.close.sub">Split · dispatch · review</small></span>
+            <span class="new-task-option-text"><span><span data-i18n="side.new.close">Atelier</span></span><small data-i18n="side.new.close.sub">Contracts · proof · ledger</small></span>
           </button>
         </div>
       </div>
@@ -284,7 +284,7 @@
       <div class="side-section-head static kind-head">
         <div id="session-kind-tabs" class="kind-tabs" role="tablist" aria-label="Conversation type">
           <button class="kind-tab active" data-kind="chat" role="tab" aria-selected="true"><span data-i18n="side.kind.chat">Close Agent</span></button>
-          <button class="kind-tab" data-kind="close" role="tab" aria-selected="false"><span data-i18n="side.kind.close">Close</span></button>
+          <!-- v5.1.1: the legacy Close mode entry is retired; Atelier is the local orchestration mode and opens from the sidebar. -->
         </div>
         <span class="side-head-actions">
           <button id="session-multi-btn" class="side-mini" data-i18n="session.batch" data-i18n-title="session.batch.title" title="Batch Manage">Batch</button>
@@ -331,10 +331,31 @@
          (`#welcome-tail`) so the input lands in the middle of the window. -->
     <div id="empty-state-a" class="empty-stage">
       <div id="default-welcome" class="welcome-mark"><span data-i18n="welcome.greeting">Hi, I'm</span> <span class="welcome-accent">Close Agent</span></div>
-      <div id="close-welcome" class="welcome-mark hidden"><span data-i18n="close.hero.prefix">I'm</span> <span class="welcome-accent">Close</span></div>
+      <div id="close-welcome" class="welcome-mark hidden"><span data-i18n="close.hero.prefix">I'm</span> <span class="welcome-accent">Atelier</span></div>
       <div id="default-helper" class="helper-line" data-i18n="welcome.helper">Your own local or self-hosted endpoints · chat history stays on this machine</div>
       <div id="close-helper" class="helper-line hidden" data-i18n="close.hero.helper">State a goal. I split it, dispatch parallel tasks, and review each one.</div>
     </div>
+
+    <!-- Atelier workspace on the main stage: entering Atelier never leaves the
+         generic "Close Agent" greeting stranded on the main screen. -->
+    <section id="atelier-stage" class="atelier-stage hidden" aria-label="Atelier" aria-hidden="true">
+      <div class="atelier-stage-hero">
+        <div id="atelier-stage-welcome" class="welcome-mark atelier-stage-welcome"><span id="atelier-stage-greet" data-i18n="atelier.stage.greeting">Hi, I'm</span> <span class="welcome-accent">Atelier</span></div>
+        <div id="atelier-stage-subtitle" class="helper-line atelier-stage-sub" data-i18n="atelier.stage.subtitle">Atelier workshop: goals split into contracts, executed, checked and recorded in a local ledger.</div>
+        <div id="atelier-stage-actions" class="atelier-stage-actions">
+          <button id="atelier-stage-new-btn" type="button" class="btn-primary" data-i18n="atelier.stage.newBtn">New Atelier mission</button>
+          <button id="atelier-stage-ledger-btn" type="button" class="btn-secondary" data-i18n="atelier.stage.openLedger">Open mission ledger</button>
+          <button id="atelier-stage-exit-btn" type="button" class="btn-ghost sm" data-i18n="atelier.stage.backChat">Back to normal chat</button>
+        </div>
+      </div>
+      <div id="atelier-new-task-card" class="atelier-new-task-card">
+        <div class="atelier-new-task-head"><span class="atelier-pill" data-status="active">Atelier</span><strong id="atelier-stage-form-title" data-i18n="atelier.stage.formTitle">New Atelier mission</strong></div>
+        <p id="atelier-stage-form-desc" class="atelier-stage-desc" data-i18n="atelier.stage.formDesc">State a goal and deliverable. Launch a contract mission with close super in a terminal, or review contracts and checks in the ledger below.</p>
+        <div class="atelier-stage-cmd"><code>close super "your goal"</code><button id="atelier-stage-focus-btn" type="button" class="btn-ghost sm" data-i18n="atelier.stage.focusComposer">Write goal in composer</button></div>
+      </div>
+      <div class="atelier-stage-list-head"><h3 id="atelier-stage-list-title" class="atelier-stage-list-title" data-i18n="atelier.title">Atelier missions</h3><span id="atelier-stage-count" class="atelier-meta-chip"></span></div>
+      <div id="atelier-stage-missions" class="atelier-list atelier-stage-list"></div>
+    </section>
 
     <!-- State B: message flow -->
     <div id="dialogue" class="dialogue">
@@ -1419,10 +1440,10 @@
        Local-first: SQLite only. No remote sync, no automatic decomposition. -->
   <!-- v1.5.0 Close: the conversation is the input. This rail is READ-ONLY:
        goal, tasks, what needs the user, and the append-only brief. -->
-  <aside id="close-rail" class="hidden" aria-hidden="true" data-i18n-aria-label="close.rail.aria" aria-label="Close tasks">
+  <aside id="close-rail" class="hidden" aria-hidden="true" data-i18n-aria-label="close.rail.aria" aria-label="Atelier tasks">
     <header class="close-rail-head">
-      <span class="close-mark" aria-hidden="true">C</span>
-      <span class="close-rail-title" data-i18n="close.title">Close</span>
+      <span class="close-mark" aria-hidden="true">A</span>
+      <span class="close-rail-title" data-i18n="close.title">Atelier</span>
       <span class="spacer"></span>
       <button id="close-rail-stop-all" class="icon-btn sm hidden" data-i18n-title="close.rail.stopAll" title="Stop all running tasks" aria-label="Stop all running tasks"><svg class="ic sm"><use href="#i-stop"/></svg></button>
       <button id="close-rail-refresh" class="icon-btn sm" data-i18n-title="close.refresh" title="Refresh"><svg class="ic sm"><use href="#i-undo"/></svg></button>
@@ -1437,6 +1458,7 @@
     <header class="atelier-head">
       <span class="atelier-title" data-i18n="atelier.title">Atelier missions</span>
       <span class="spacer"></span>
+      <button id="atelier-panel-new" class="btn-ghost sm" type="button" data-i18n="atelier.stage.newShort" data-i18n-title="atelier.stage.newBtn" title="New Atelier mission">New</button>
       <button id="atelier-refresh" class="icon-btn sm" type="button" data-i18n-title="atelier.refresh" title="Refresh" aria-label="Refresh"><svg class="ic sm"><use href="#i-undo"/></svg></button>
       <button id="atelier-close" class="icon-btn sm" type="button" data-i18n-title="atelier.close" title="Close" aria-label="Close"><svg class="ic sm"><use href="#i-x"/></svg></button>
     </header>

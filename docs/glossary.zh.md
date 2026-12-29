@@ -16,7 +16,7 @@ Close Agent 的代码、测试与文档中使用的术语。
 | LSP | `close-lsp` 中的 Language Server Protocol 客户端；符号查询可回退到文本搜索。 |
 | WASM 插件 | 遵循 `close-abi` v1、受能力位闸控的 wasmtime 模块。 |
 | 微内核 | `close-microkernel` 中的 L1 层：任务、能力、IPC、调度、系统调用。 |
-| Close (Beta) | 带 items 与派发能力的本地编排模式（`close-gui/src/close_ops.rs`、`items.rs`）。 |
+| Atelier | 正式的本地自治与编排模式：契约、哈希链账本、可执行验收与 GUI 任务工作区（`close-core/src/atelier.rs`、`close-cli/src/super_agent.rs`、`close-gui/web/close-missions.js`）。旧 Close 对话模式已在 GUI 中禁用；`close-gui/src/close_ops.rs` 与 `items.rs` 仅保留为兼容数据层。 |
 | 计划账本 | `close-core/src/plan_ledger/` 中有证据支撑的清单；完成状态必须挣得。 |
 | 策略账本 | 连续失败后确定性地换路（`close-core/src/strategy.rs`）。 |
 | 审批回落表 | 判定器超时时使用的确定性决策表（`close-core/src/fallback.rs`）。 |

@@ -500,7 +500,32 @@ fn cap_desc(text: &str, max: usize) -> String {
 /// descriptions keep their first sentence within the index budget by contract,
 /// and a foreign (MCP/plugin) description still gets its own complete first
 /// sentence here.
+pub fn is_four_element_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file"
+            | "grep_files"
+            | "list_dir"
+            | "apply_patch"
+            | "write_file"
+            | "run_shell"
+            | "ask_user"
+            | "tool_help"
+            | "todo_write"
+            | "present"
+            | "consult_advisor"
+    )
+}
+
+pub const WIRE_SUMMARY_MAX_CHARS: usize = 400;
+
 pub fn wire_summary(name: &str, description: &str) -> String {
+    if is_four_element_tool(name) {
+        let full = description.trim();
+        if !full.is_empty() {
+            return full.to_string();
+        }
+    }
     let first = first_sentence(description);
     if first.trim().is_empty() {
         format!("`{name}`. Call tool_help for details.")
@@ -516,18 +541,10 @@ pub fn wire_summary(name: &str, description: &str) -> String {
 /// request; most of it was never read. The index keeps discoverability (the
 /// model still sees which tools exist) while the detail moved behind
 /// `tool_help`.
+pub const INDEX_HEADER: &str = "Tools on the wire carry schemas. Each row below is a tool's name and purpose; call `tool_help` with `tools` or `query` to load a tool's schema onto the wire for this session. A loaded schema stays available for this session.\n\n";
+
 fn render_index(specs: &[ToolSpec]) -> String {
-    // v1.0.128: the index is the ONLY place a tool's purpose is visible, because
-    // every schema except `tool_help` is off the wire. Therefore list EVERY
-    // tool — including `read_file`, `browser`, `spawn_agent` — with its name and
-    // one-sentence purpose. 1.0.126 dropped the core rows (their schema was on
-    // the wire), which left the model with bare names for the most important
-    // tools and no idea what a background job actually did.
-    let mut out = String::from(
-        "Only `tool_help` carries a schema in this request. Each row is name + purpose; call \
-`tool_help` with a NAME for exact parameters, or `query` to search. A looked-up schema stays \
-available for this task.\n\n",
-    );
+    let mut out = String::from(INDEX_HEADER);
     for s in specs {
         // v4.0.1: the row carries the COMPLETE first sentence — never a
         // character-truncated fragment. Built-in and host descriptions keep it
@@ -736,7 +753,7 @@ fn render_help_index_with_limit(specs: &[ToolSpec], limit: usize) -> String {
 /// `tool_help` never serves it — its own no-registry answer uses
 /// [`fallback_exposed_index`], which cannot advertise a hidden tool.
 fn fallback_index() -> String {
-    let mut out = String::from("(tool registry not initialised)\n");
+    let mut out = String::from(INDEX_HEADER);
     for name in crate::tools::BUILTIN_TOOL_NAMES {
         if matches!(name, "read_media") || crate::tool_surface::hidden_now(name) {
             continue;
@@ -878,9 +895,12 @@ mod tests {
         assert_eq!(req, vec!["path".to_string()]);
         assert!(opt.contains(&"start_line".to_string()));
         assert!(!opt.contains(&"offset".to_string()));
-        // list_dir has only `dir`, no `max_depth` (BUG-02).
+        // list_dir takes optional `dir` only, no `max_depth` (BUG-02; v5.2.0 dir optional).
         let ld = reg.spec("list_dir").unwrap();
-        assert_eq!(params_of(&ld).1, Vec::<String>::new());
+        let (ld_req, ld_opt) = params_of(&ld);
+        assert_eq!(ld_req, Vec::<String>::new());
+        assert!(ld_opt.contains(&"dir".to_string()));
+        assert!(!ld_opt.contains(&"max_depth".to_string()));
         // directory_tree uses `path` + `max_files` (BUG-07).
         let dt = reg.spec("directory_tree").unwrap();
         let dt_keys = params_of(&dt);
@@ -1077,7 +1097,7 @@ mod tests {
             "execute", "fetch", "apply", "analyze", "create", "generate", "spawn", "ask",
             "tag", "evaluate", "render", "attach", "drive", "locate", "discard", "perform",
             "maintain", "start", "stop", "send", "query", "save", "restore", "diff",
-            "summar", "compute", "return",
+            "summar", "compute", "return", "declare",
         ];
         let reg = crate::tool::ToolRegistry::new();
         crate::tools::register_builtins(&reg);
@@ -1093,8 +1113,8 @@ mod tests {
             let n = summary.chars().count();
             assert!(!summary.trim().is_empty(), "{}: empty summary", spec.name);
             assert!(
-                n <= 200,
-                "{}: summary is {n} chars (cap 200): {summary}",
+                n <= WIRE_SUMMARY_MAX_CHARS,
+                "{}: summary is {n} chars (cap 400): {summary}",
                 spec.name
             );
             assert!(

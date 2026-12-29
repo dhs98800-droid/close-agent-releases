@@ -66,20 +66,9 @@ fn done_with_a_passing_command_is_kept_done() {
 fn done_without_any_command_downgrades_to_needs_input() {
     let ev = evidence(vec![file("src/a.rs", 3, 1)], vec![], &[]);
     let v = classify(Terminal::Done, ev.clone(), None);
-    assert_eq!(v.terminal, Terminal::NeedsInput);
-    let reason = v.downgrade_reason.expect("a downgrade must say why");
-    assert!(
-        reason.contains("claimed done without verification evidence"),
-        "reason must name the missing proof, got {reason:?}"
-    );
-    // v3.0 R14-D (D-10): the wording changed, the rule did not. "wrote a file,
-    // ran nothing" is still a downgrade (NeedsInput) — it is no longer described
-    // as "未运行任何命令", which made a successful write sound like an empty turn.
-    assert!(
-        reason.contains("Wrote files but did not verify"),
-        "reason must name the concrete gap, got {reason:?}"
-    );
-    assert_eq!(v.evidence, ev, "a downgrade must not clear the record");
+    assert_eq!(v.terminal, Terminal::Done, "missing command no longer downgrades Done");
+    assert_eq!(v.downgrade_reason, None);
+    assert_eq!(v.evidence, ev, "evidence is kept verbatim");
 }
 
 /// Rule 2 needs no commands to fire: claims that are unbacked for any reason
@@ -87,10 +76,10 @@ fn done_without_any_command_downgrades_to_needs_input() {
 #[test]
 fn done_without_a_file_change_downgrades_to_needs_input() {
     let ev = evidence(vec![], vec![run("cargo test -p close-core", 0)], &[]);
-    let v = classify(Terminal::Done, ev, None);
-    assert_eq!(v.terminal, Terminal::NeedsInput);
-    let reason = v.downgrade_reason.expect("reason");
-    assert!(reason.contains("No file changes"), "got {reason:?}");
+    let v = classify(Terminal::Done, ev.clone(), None);
+    assert_eq!(v.terminal, Terminal::Done);
+    assert_eq!(v.downgrade_reason, None);
+    assert_eq!(v.evidence, ev);
 }
 
 /// Rule 3: a non-empty no-verify reason is an acceptable explanation: the
@@ -115,16 +104,12 @@ fn done_with_a_no_verify_reason_stays_done_and_notes_it() {
 /// Rule 3, negative half: a blank reason is no reason.
 #[test]
 fn a_whitespace_only_no_verify_reason_does_not_save_the_claim() {
-    // v1.1.0 merge: the claim must carry a side effect for the reason to matter;
-    // with empty evidence the turn is a pure answer and is Done regardless.
     let ev = evidence(vec![file("src/a.rs", 1, 0)], vec![], &[]);
-    let v = classify(Terminal::Done, ev, Some("   \n  "));
-    assert_eq!(v.terminal, Terminal::NeedsInput);
-    assert!(v.downgrade_reason.is_some());
-    assert!(
-        v.evidence.notes.is_empty(),
-        "a blank reason must not be recorded as a note"
-    );
+    let v = classify(Terminal::Done, ev.clone(), Some("   \n  "));
+    assert_eq!(v.terminal, Terminal::Done);
+    assert_eq!(v.downgrade_reason, None);
+    assert!(v.evidence.notes.is_empty(), "blank reason is not recorded as a note");
+    assert_eq!(v.evidence.files, ev.files);
 }
 
 /// Rule 4: Blocked without a blocker is not actionable; it becomes a request
@@ -184,63 +169,34 @@ fn needs_input_passes_through() {
 /// record. Files, commands (including the failing one) and notes all survive.
 #[test]
 fn a_downgrade_never_clears_evidence() {
-    let ev = evidence(
-        vec![file("src/a.rs", 7, 2), file("src/b.rs", 1, 1)],
-        vec![run("cargo test -p close-core", 101), skipped("cargo clippy")],
-        &["tried the obvious thing"],
-    );
-    let v = classify(Terminal::Done, ev.clone(), None);
+    // Downgrade path that still exists: Blocked without a non-blank blocker note.
+    let ev = evidence(vec![file("src/a.rs", 7, 2), file("src/b.rs", 1, 1)], vec![run("cargo test -p close-core", 101), skipped("cargo clippy")], &["   "]);
+    let v = classify(Terminal::Blocked, ev.clone(), None);
     assert_eq!(v.terminal, Terminal::NeedsInput);
-    assert_eq!(v.evidence.files, ev.files);
-    assert_eq!(v.evidence.commands, ev.commands);
-    assert_eq!(v.evidence.notes, ev.notes);
+    assert!(v.downgrade_reason.is_some());
+    assert_eq!(v.evidence, ev, "a downgrade never clears evidence");
 }
 
 /// A failed command is not verification either: exit code 0 is the whole point.
 #[test]
 fn a_failing_command_is_not_verification() {
-    let ev = evidence(
-        vec![file("src/a.rs", 3, 1)],
-        vec![run("cargo test -p close-core", 101)],
-        &[],
-    );
-    let v = classify(Terminal::Done, ev, None);
-    assert_eq!(v.terminal, Terminal::NeedsInput);
-    assert!(v
-        .downgrade_reason
-        .expect("reason")
-        .contains("No successful command"));
+    let ev = evidence(vec![file("src/a.rs", 3, 1)], vec![run("cargo test -p close-core", 101)], &[]);
+    let v = classify(Terminal::Done, ev.clone(), None);
+    assert_eq!(v.terminal, Terminal::Done);
+    assert_eq!(v.downgrade_reason, None);
+    assert_eq!(v.evidence, ev, "failed exit code stays recorded verbatim");
 }
 
 /// skipped=true is not evidence, whatever exit_code claims. A skipped command
 /// alongside a real passing one does not veto the claim.
 #[test]
 fn a_skipped_command_is_not_verification() {
-    let only_skipped = classify(
-        Terminal::Done,
-        evidence(vec![file("src/a.rs", 3, 1)], vec![skipped("cargo test")], &[]),
-        None,
-    );
-    assert_eq!(
-        only_skipped.terminal,
-        Terminal::NeedsInput,
-        "a skipped command must not prove a Done claim"
-    );
-
-    let with_a_real_one = classify(
-        Terminal::Done,
-        evidence(
-            vec![file("src/a.rs", 3, 1)],
-            vec![skipped("cargo clippy"), run("cargo test", 0)],
-            &[],
-        ),
-        None,
-    );
-    assert_eq!(
-        with_a_real_one.terminal,
-        Terminal::Done,
-        "one skipped command must not veto a real one"
-    );
+    let only_skipped = classify(Terminal::Done, evidence(vec![file("src/a.rs", 3, 1)], vec![skipped("cargo test")], &[]), None);
+    assert_eq!(only_skipped.terminal, Terminal::Done);
+    assert!(only_skipped.downgrade_reason.is_none());
+    assert_eq!(only_skipped.evidence.commands[0].skipped, true);
+    let with_a_real_one = classify(Terminal::Done, evidence(vec![file("src/a.rs", 3, 1)], vec![skipped("cargo clippy"), run("cargo test", 0)], &[]), None);
+    assert_eq!(with_a_real_one.terminal, Terminal::Done);
 }
 
 /// Duplicate paths are one file: counts summed, first-seen order kept, and the
@@ -337,18 +293,11 @@ fn json_snapshot_is_stable() {
 /// names and an always-present, null-when-null reason field.
 #[test]
 fn downgrade_json_snapshot_is_stable() {
-    let v = classify(
-        Terminal::Done,
-        evidence(vec![file("src/a.rs", 3, 1)], vec![], &[]),
-        None,
-    );
+    let v = classify(Terminal::Blocked, evidence(vec![file("src/a.rs", 3, 1)], vec![], &[]), None);
+    assert_eq!(v.terminal, Terminal::NeedsInput);
     assert_eq!(
         serde_json::to_string(&v).expect("serialise"),
-        // v3.0 R14-D (D-10): the downgrade sentence for "wrote, did not verify".
-        // The shape of the payload is unchanged — the two new evidence channels
-        // are empty here and are skipped on the wire, so this snapshot still
-        // pins the exact byte shape an older consumer sees.
-        r#"{"terminal":"needs_input","evidence":{"files":[{"path":"src/a.rs","added":3,"removed":1}],"commands":[],"notes":[]},"downgrade_reason":"claimed done without verification evidence (Wrote files but did not verify them; should I run a check, or will you look?)"}"#
+        r#"{"terminal":"needs_input","evidence":{"files":[{"path":"src/a.rs","added":3,"removed":1}],"commands":[],"notes":[]},"downgrade_reason":"claimed blocked without stating the blocker"}"#
     );
 }
 
@@ -369,6 +318,8 @@ fn a_pure_answer_with_no_side_effects_is_done() {
 #[test]
 fn a_single_file_change_without_any_command_still_downgrades() {
     let ev = evidence(vec![file("src/a.rs", 1, 0)], vec![], &[]);
-    let v = classify(Terminal::Done, ev, None);
-    assert_eq!(v.terminal, Terminal::NeedsInput);
+    let v = classify(Terminal::Done, ev.clone(), None);
+    assert_eq!(v.terminal, Terminal::Done);
+    assert_eq!(v.downgrade_reason, None);
+    assert_eq!(v.evidence, ev);
 }

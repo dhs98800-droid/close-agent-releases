@@ -18,7 +18,7 @@ use close_core::narration::{
     is_builtin_tool, reset_invites_for_tests, sanitize_say, split_say_lines, tool_invitation,
     SayGuard, SayStream, SAY_MAX_CHARS, SAY_MARKER,
 };
-use close_core::prompt_pack::{ANTHROPIC_PROMPT, LOCAL_PROMPT, OPENAI_PROMPT};
+use close_core::prompt_pack::NORMAL_PROMPT;
 use close_core::provider::{
     ChatMessage, ChatRequest, ChatResponse, ModelProvider, ModelToolCall, ProviderRegistry, Role,
 };
@@ -181,14 +181,14 @@ fn builtin_table_separates_builtin_from_external_tools() {
 #[test]
 fn prompts_describe_the_say_line_without_forcing_narration() {
     for (wire, prompt) in [
-        ("openai", OPENAI_PROMPT),
-        ("anthropic", ANTHROPIC_PROMPT),
-        ("local", LOCAL_PROMPT),
+        ("openai", NORMAL_PROMPT),
+        ("anthropic", NORMAL_PROMPT),
+        ("local", NORMAL_PROMPT),
     ] {
-        assert!(prompt.contains("[SAY]"), "{wire} contract must name [SAY]");
+        assert!(prompt.contains("[SAY]"), "{wire} charter must name [SAY]");
         assert!(
-            prompt.contains("stay silent"),
-            "{wire} contract must make silence an option"
+            prompt.contains("otherwise emit no progress line"),
+            "{wire} charter must make silence an option"
         );
         assert!(
             !prompt.contains("<narration>"),

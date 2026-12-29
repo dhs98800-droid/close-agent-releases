@@ -178,38 +178,16 @@ fn every_mark_the_ledger_prints_survives_the_panel_parser() {
 #[test]
 fn a_refused_claim_parses_as_the_plan_the_ledger_kept() {
     let mut plan = Plan::new("panel-refused");
-    plan.apply(&req(&[
-        ("edit note.txt", TodoStatus::InProgress),
-        ("write docs", TodoStatus::Pending),
-    ]))
-    .expect("creation");
-    // No action ran, so both completions are refused and the plan is untouched.
-    let report = plan
-        .apply(&req(&[
-            ("edit note.txt", TodoStatus::Completed),
-            ("write docs", TodoStatus::Completed),
-        ]))
-        .expect("a refused completion is a report, not an error");
-    assert_eq!(report.rejected.len(), 2, "{}", report.render);
-    // The tool appends these bullets after the render; "- step 1 ..." looks like
-    // a list row and must NOT be mistaken for one.
-    let answer = format!(
-        "{}\n\nREFUSED completions (the step was NOT marked done; do the work it names, then tick it again):\n{}",
-        report.render,
-        report
-            .rejected
-            .iter()
-            .map(|r| format!("- {r}\n"))
-            .collect::<String>()
-    );
+    plan.apply(&req(&[("edit note.txt", TodoStatus::InProgress), ("write docs", TodoStatus::Pending)])).expect("creation");
+    let report = plan.apply(&req(&[("edit note.txt", TodoStatus::Completed), ("write docs", TodoStatus::Completed)])).expect("stored as given");
+    assert!(report.rejected.is_empty(), "no completion is refused in v5.2.0: {}", report.render);
+    assert_eq!(report.progress.done, 2);
+    // Extra prose bullets after the render must still not be parsed as steps.
+    let answer = format!("{}\n- extra note line\n", report.render);
     let rows = parse_with_shipped_js(&answer);
-    assert_eq!(rows.len(), 2, "the refusal bullets are prose, not steps: {answer}");
-    assert_eq!(
-        rows.iter().map(|r| r.status.as_str()).collect::<Vec<_>>(),
-        vec!["in_progress", "pending"],
-        "the claim was refused, so nothing may read done — and the pending row must not become a second in_progress: {answer}"
-    );
-    assert!(answer.contains("progress 0%"), "{answer}");
+    assert_eq!(rows.len(), 2, "prose bullets are not steps: {answer}");
+    assert_eq!(rows.iter().map(|r| r.status.as_str()).collect::<Vec<_>>(), vec!["completed", "completed"]);
+    assert!(answer.contains("progress 100%"), "{answer}");
 }
 
 #[test]

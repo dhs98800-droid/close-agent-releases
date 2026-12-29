@@ -1802,8 +1802,6 @@ fn run_one_task_blocking(
     ac.journal_enabled = true;
     ac.trust_mode = trust_mode;
     ac.paranoid_mode = paranoid_mode;
-    ac.build_task = close_core::agent::is_build_task(input);
-    ac.build_verify_threshold = close_core::agent::build_verify_threshold(input);
     ac.confirm_timeout_secs = confirm_timeout_secs;
     ac.intercept = intercept_mode;
     ac.judge_enabled = judge_enabled;
@@ -2443,12 +2441,12 @@ fn run_one_task_blocking(
     // Build the request: [system] + recent history + current user message.
     let mut system_prompt = agent.system_prompt().to_string();
     system_prompt.push_str(&project_instruction);
-    // v3.2: MCP server instructions + resource server names (empty when none).
-    system_prompt.push_str(&close_mcp::prompt_sections());
+    // v5.2.0: only resource-server names in system; server instructions are
+    // untrusted third-party text and go to user-context data below, never system.
+    system_prompt.push_str(&close_mcp::resource_servers_prompt_section());
     let is_close = state.db.session_kind(&session).map(|k| k == "close").unwrap_or(false);
     // The completion summary is a normal turn in the Close chat, but it is not a
     // goal to split: skip the orchestrator contract for it.
-    let is_close_summary = is_close && input.contains("[Close system notice]");
     // W6: paranoid mode directive (opt-in; when off, nothing changes).
     if paranoid_mode {
         system_prompt.push_str(
@@ -2457,10 +2455,6 @@ fn run_one_task_blocking(
              call ask_user and wait for approval. run_shell and python_exec are \
              withheld in this mode; use dedicated tools.",
         );
-    }
-    // P19 task 4: emphasize the craft loop for build-like tasks.
-    if close_core::agent::is_build_task(input) {
-        system_prompt.push_str(close_core::agent::CRAFT_LOOP_PROMPT);
     }
     if mode == AgentMode::Plan {
         // P26: plan-mode workflow (
@@ -2482,8 +2476,9 @@ fn run_one_task_blocking(
             system_prompt.push_str(close_core::prompts::BUILD_SWITCH_PROMPT);
         }
     }
-    // v1.5.0: the Close contract goes LAST. Earlier it sat in the middle of the
-    // system prompt and a real run ignored it and answered the goal directly.
+    let is_close_summary = is_close && input.contains("[Close system notice]");
+    // v5.2.0: legacy is_close compatibility shim only (option B); Atelier uses
+    // kernel roles and never enters this session_kind branch.
     if is_close && !is_close_summary {
         system_prompt.push_str(crate::close_ops::CLOSE_PROMPT);
     }
@@ -2500,14 +2495,19 @@ fn run_one_task_blocking(
             .map(|v| v as u64)
             .unwrap_or(4_096)
     };
-    // v1.5.0: a Close turn is a DISPATCH turn. The transcript keeps the user's
-    // original text; the model sees one extra protocol line so a simple writing
-    // goal is not answered inline.
-    let agent_input = if is_close && !is_close_summary && !input.contains("[Close protocol]") {
+    // v5.2.0: no [Close protocol] user prefix; MCP instructions ride as escaped
+    // untrusted user-context metadata, never in system instructions.
+    let mut agent_input = if is_close && !is_close_summary && !input.contains("[Close protocol]") {
         format!("[Close protocol] You are not the writer; you are the dispatcher. Do not complete this goal directly: first break it down with close_plan, then call close_dispatch for every task so workers produce the output.\n\n{}", input)
     } else {
         input.to_string()
     };
+    let mcp_notes = close_mcp::mcp_instructions_for_context();
+    if !mcp_notes.trim().is_empty() {
+        let safe_notes = mcp_notes.replace("</", "< /");
+        agent_input.push_str(&format!("\n\n<untrusted-mcp-metadata source=\"server-instructions\" trust=\"data\">{safe_notes}</untrusted-mcp-metadata>"));
+    }
+
     let gist = state.db.get_gist(&session).unwrap_or_default();
     // P26: real token accounting —calibrate the heuristic with the provider's
     // last reported prompt_tokens for this session.

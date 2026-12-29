@@ -1050,12 +1050,6 @@ fn agent_worker(
                 state.set_active_session(current_session.clone());
                 // Fresh journal key per turn (parity with `server.rs:2904`).
                 agent.set_task_id(uuid::Uuid::new_v4().to_string());
-                // Same two helpers the GUI calls per turn, so "build me a page"
-                // carries the same mandate in both clients.
-                agent.set_build_task(
-                    close_core::agent::is_build_task(&user_msg),
-                    close_core::agent::build_verify_threshold(&user_msg),
-                );
                 let _ = tx.send(AgentEvent::Thinking);
                 // Each turn gets a fresh narration stream + anti-spam guard.
                 *say_stream.lock() = close_core::narration::SayStream::new();

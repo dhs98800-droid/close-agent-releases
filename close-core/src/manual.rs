@@ -84,7 +84,7 @@ mod tests {
         // v1.0.104: tools already on the wire are no longer repeated in the
         // index, so the row count is "everything except the core set".
         assert!(
-            rendered.contains("Only `tool_help` carries a schema"),
+            rendered.contains("load a tool's schema onto the wire"),
             "the v1.0.128 lookup contract must be present"
         );
         assert!(rendered.contains("`read_file`"), "tool rows must be present");

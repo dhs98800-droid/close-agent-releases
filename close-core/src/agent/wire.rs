@@ -48,39 +48,10 @@ pub fn ensure_request_fits(messages: &[ChatMessage], context_window: usize) -> a
     let total: usize = messages.iter().map(plan_tokens).sum();
     if total > context_window {
         anyhow::bail!(
-            "上下文仍然装不下：本次请求约 {total} tokens，超过窗口 {context_window} tokens。\n\
-             已停止，未发出超窗请求。请换更大窗口的模型，或减少工具面。"
+            "Context window exceeded: this request is about {total} tokens, window is {context_window} tokens. Stopped without sending an over-window request. Choose a model with a larger window or reduce loaded tools."
         );
     }
     Ok(())
-}
-
-/// v3.0.6 (plan ledger): put the current plan at the head of a request.
-///
-/// Why a system message and not the transcript: the ledger must survive the
-/// compaction that rewrites the transcript, so the authoritative copy lives in
-/// [`crate::plan_ledger`] and is re-attached here on every request. Both wire
-/// builders (OpenAI-compatible and Anthropic) join every `Role::System` message
-/// into one system block, so a note beyond index 0 is already an established
-/// shape in this loop (current-task header, attachment note, compaction
-/// reminder).
-///
-/// Idempotent: a previously injected block is removed before the new one goes
-/// in, so the compaction rebuild cannot stack two copies.
-pub fn inject_plan_block(messages: &mut Vec<ChatMessage>, block: Option<&str>) {
-    const MARK: &str = "<plan-ledger";
-    messages.retain(|m| !(m.role == crate::provider::Role::System && m.content.starts_with(MARK)));
-    let Some(block) = block else { return };
-    let at = if messages
-        .first()
-        .map(|m| m.role == crate::provider::Role::System)
-        .unwrap_or(false)
-    {
-        1
-    } else {
-        0
-    };
-    messages.insert(at, ChatMessage::system(block.to_string()));
 }
 
 /// v3.0.6 M3 — let the checkpoint keep its POSITION on the wire.

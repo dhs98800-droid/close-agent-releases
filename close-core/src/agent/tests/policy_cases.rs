@@ -835,7 +835,6 @@ fn completion_claim_without_done_marker_does_not_settle() {
         AgentConfig {
             provider_id: "claim".into(),
             max_steps: 10,
-            build_task: false,
             ..Default::default()
         },
     );

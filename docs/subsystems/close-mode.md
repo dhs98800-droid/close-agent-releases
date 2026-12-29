@@ -1,8 +1,12 @@
-# Close (Beta) orchestration
+# Atelier orchestration (legacy Close mode)
 
-Close (Beta) is the local orchestration mode: a persistent conversation ("item")
-whose state is shared by the GUI, the CLI and the TUI. The mode stays labelled
-Beta in the current release while its behaviour is hardened.
+Atelier is the formal local autonomy and orchestration mode of Close Agent: a
+deterministic kernel around model roles (frozen contracts, hash-chained ledger,
+executable acceptance gates, witnesses, landing) driven by `close super` and
+`close mission`, with a read-only mission workspace opened from the GUI
+**Atelier** entry. The legacy Close conversation mode (items → tasks → brief)
+is disabled in the GUI; `close close` and `close item` remain compatibility
+shims and its data model is kept for migration.
 
 ## Data model
 
@@ -21,12 +25,14 @@ CLI. The GUI `close-rail.js` and `sidebar-ia.js` render the same items; the
 CLI `close` subcommand opens the same conversation and either sends a turn or
 shows status (`--status` prints item, tasks and brief).
 
-The orchestrator contract is injected only for Close sessions by the runtime, so
-ordinary chats do not pay for orchestration prompt text. Task status written by
+The Atelier mission prompts and the legacy orchestrator contract are injected
+only for their own sessions by the runtime, so ordinary chats do not pay for
+orchestration prompt text. Task status written by
 the runtime is read back from the database, not inferred by the UI.
 
 ## Tests
 
 `close-gui/tests/v312_close_mode_deep.rs`, `v140_items_sidebar.rs`,
-`v305_todo_fab.rs` and `close-cli/tests/v312_close_cli_status.rs` pin item
-ownership, state write-back, dispatch honesty and CLI status output.
+`v305_todo_fab.rs` and `close-cli/tests/v312_close_cli_status.rs` pin the legacy
+compatibility layer, while `close-gui/tests/v510_mission_view.rs`,
+`close-cli/tests/v510_atelier_e2e.rs` and `v500_super.rs` pin Atelier.

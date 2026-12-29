@@ -1,6 +1,6 @@
 # Close Agent 4.3.0
 
-4.3.0 是一轮跨后端、前端、CLI 与文档的综合修复版本：修掉 GUI 弹窗授权“同意后仍显示未执行/参数不可用”的根因，给 Close (Beta) 加入统一暂停并让任务表始终可打开，补上 CLI/TUI 的模型思考显示与 GUI 思考块的 Markdown 渲染，在 CLI 模式对模型隐藏仅 GUI 有用的可视化/画图/面板工具，并按 2026-12-24 的文档要求完成去 AI 味与 Cognition Assembly 版权署名。本版不引入云端能力、账号登录、平台限定依赖；源码树保持平台中立。交付仍为 DMG（不再压 DMG ZIP）＋中立源码包 ZIP＋安装说明＋CHANGELOG＋REVIEW-PROMPT。
+4.3.0 是一轮跨后端、前端、CLI 与文档的综合修复版本：修掉 GUI 弹窗授权“同意后仍显示未执行/参数不可用”的根因，给 Close (Beta) 加入统一暂停并让任务表始终可打开，补上 CLI/TUI 的模型思考显示与 GUI 思考块的 Markdown 渲染，在 CLI 模式对模型隐藏仅 GUI 有用的可视化/画图/面板工具，并按 2026-12-24 的文档要求完成去 AI 味与 NullVektor 版权署名。本版不引入云端能力、账号登录、平台限定依赖；源码树保持平台中立。交付仍为 DMG（不再压 DMG ZIP）＋中立源码包 ZIP＋安装说明＋CHANGELOG＋REVIEW-PROMPT。
 
 ## 1. GUI 弹窗授权 bug（同意后仍提示“这次调用未执行 / 参数不可用”）
 
@@ -39,12 +39,12 @@
 - 配置覆盖优先：`[tools] cli_gui_tools = "auto" | "show" | "hide"`（默认 auto：GUI 可见、CLI 隐藏；show 强制 CLI 也可见；hide 在 GUI 也隐藏；未知值回落 auto）。`close tools` 列出前先应用配置。
 - 回归：`close-core/tests/v430_tool_surface_gate.rs`（CLI 隐藏/通用保留/提示词与 tool_help 不含/配置覆盖双向）、`close-cli/tests/v430_cli_surface_stop.rs`（真实 `close tools` 输出默认隐藏、`cli_gui_tools="show"` 恢复）、`g07_tool_surface_parity` 更新为 GUI 面 = CLI 面 + GUI-only 工具。
 
-## 6. 文档去 AI 味与 Cognition Assembly 版权署名
+## 6. 文档去 AI 味与 NullVektor 版权署名
 
 - 删除 AI 定向入口文档 `AI-ENTRY.md`、`AGENT_READ.md`、`AGENTS.md`（产品运行期读取用户工作区 `AGENTS.md` 的代码保持不变）；同步 `scripts/package-source.sh` 必需清单、`scripts/doc-claims.py`、README 链接、18 份目录 README 的上层导航/硬约束指向。
 - 保留项目地图 `AGENT_ATLAS.md` 及全部机器校验标记，改写开头/§0/§1/§5/§10/§11 的对 AI 口径为中性项目地图说明；硬不变量迁入 `docs/ARCHITECTURE.md`。
 - 清理 `docs/README.md`、`docs/RELEASE-FORMAT.md`、`docs/v3/INSTALL.md` 等随包文档的 AI 定向/脚手架用语；`docs/交付说明-3.0.6.md` 不再随源码包发布；`close-core/src/tools/HANDOFF.md` 因 `include_str!` 依赖保留并中性化；80+ 份 `HANDOFF.md` 与 `gen_handoff.py` 等不随包 AI 交接材料清理；历史 CHANGELOG 不改。
-- 版权：README 显著位置声明 `Copyright (c) 2026 Cognition Assembly`（保留 MIT OR Apache-2.0 双许可）；`LICENSE`、`LICENSE-MIT`、`LICENSE-APACHE`、`Cargo.toml` authors、`close-app/licenses/EULA.rtf`、`close-app/tauri.conf.json` bundle copyright 统一为 Cognition Assembly。提交作者与交付文档署名同为 Cognition Assembly。
+- 版权：README 显著位置声明 `Copyright (c) 2026 NullVektor`（保留 MIT OR Apache-2.0 双许可）；`LICENSE`、`LICENSE-MIT`、`LICENSE-APACHE`、`Cargo.toml` authors、`close-app/licenses/EULA.rtf`、`close-app/tauri.conf.json` bundle copyright 统一为 NullVektor。提交作者与交付文档署名同为 NullVektor。
 - 随包文档复核（2026-12-24，只改文档）：`benchmarks/AGENTS.md` 更名为 `benchmarks/AUTHORING.md` 并同步 `benchmarks/README.md`/`.zh.md` 与 i18n 记录；旧版 `docs/交付说明-3.0.6.md` 归档到 `archive/handoff/交付说明-Close-Agent-3.0.6.md`（关闭对应打包排除项，源码包内不再存在该文件）；`COMMIT.txt` 去掉 handoff 口径与指向已排除文件的指引；清理 `docs/README.md`、`docs/CAPABILITY-MATRIX.md`、`docs/ARCHITECTURE.md` 的 UI 密度段、`docs/v3/STATUS-18.md`、`scripts/qa/README.md`、`evals/scenarios/README.md`、`build/README.md` 的残留脚手架/内部过程口吻；`AGENT_ATLAS.md` 一处主机面工具计数同步为 18/79（项目地图标记与路径全部未动）。
 - 门禁同步后 doc-claims / map-check / local-only-audit / i18n-docs-check / workflow-audit / brand-check / runtime-lock verify / check-pin / scripts/tests 全部 0 不符。
 

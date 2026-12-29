@@ -418,7 +418,7 @@ enum Command {
         action: UpdateAction,
     },
 
-    /// Close Atelier (local Super Agent): contracts, executable checks, repair and a durable ledger — fully local
+    /// Atelier (local autonomy): contracts, checks, repair, local ledger
     #[command(name = "super", alias = "super-agent", alias = "atelier")]
     Super {
         /// Goal for the Atelier mission
@@ -464,26 +464,26 @@ enum Command {
         stop: bool,
     },
 
-    /// Close Atelier missions: list, show, bounded read, events, pause/stop/resume, promotions
+    /// Atelier missions: new, list, show, dag, deliverables, approve, pause/resume/stop, promotions
     #[command(name = "mission", alias = "missions")]
     Mission {
         #[command(subcommand)]
         action: MissionAction,
     },
 
-    /// Close items: list, show, new, dispatch
+    /// Legacy Close items (compatibility; use Atelier super/mission)
     #[command(name = "item")]
     Item {
         #[command(subcommand)]
         action: ItemAction,
     },
 
-    /// The Close conversation from the terminal
+    /// Legacy Close conversation (compatibility; use Atelier)
     #[command(name = "close")]
     Close {
-        /// Goal to send into the Close conversation (omit to open it)
+        /// Goal to send into the legacy Close conversation (omit to open it)
         goal: Option<String>,
-        /// Create a fresh Close conversation instead of reusing the latest one
+        /// Create a fresh legacy Close conversation instead of reusing the latest one
         #[arg(long)]
         new: bool,
         /// Print the item, tasks and brief instead of sending a goal
@@ -1379,6 +1379,52 @@ enum MissionAction {
         id: String,
         #[arg(long)]
         json: bool,
+    },
+    /// Create a mission with explicit contract cards from a JSON file (or - for stdin)
+    #[command(name = "new", alias = "create", alias = "commission")]
+    New {
+        /// Goal for the mission
+        goal: String,
+        /// Path to a JSON file (or - for stdin) with {"contracts":[...]} (or {"tasks":[...]})
+        #[arg(long)]
+        contracts: String,
+        /// Workspace directory (default: current directory)
+        #[arg(long)]
+        workspace: Option<String>,
+        /// Token budget (0 = unlimited)
+        #[arg(long, default_value_t = 0)]
+        max_tokens: u64,
+        /// Maximum deterministic checks (0 = unlimited)
+        #[arg(long, default_value_t = 0)]
+        max_checks: u32,
+        /// Wall-clock budget in seconds
+        #[arg(long, default_value_t = 1800)]
+        wall_secs: u64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Contract DAG: nodes, dependencies, status, risk and attempts
+    Dag {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Results and deliverables per contract: changed files, artifacts, checks, witnesses
+    Deliverables {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record a risk-tier approval (L0..L4) for one contract before close super forges it
+    Approve {
+        id: String,
+        contract_id: String,
+        /// Tier to approve: L0..L4
+        #[arg(long, default_value = "L4")]
+        tier: String,
+        /// Approver recorded in the ledger
+        #[arg(long, default_value = "cli")]
+        by: String,
     },
     /// Bounded text read of a mission (default 4000 chars, hard cap 20000)
     Read {

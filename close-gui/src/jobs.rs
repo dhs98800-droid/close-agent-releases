@@ -1471,8 +1471,6 @@ fn run_agent_job(sh: JobShared, handle: Arc<JobHandle>, opts: JobOpts) {
     ac.task_id = handle.task_id.clone();
     ac.session_id = opts.session_id.clone();
     ac.journal_enabled = true;
-    ac.build_task = false;
-    ac.build_verify_threshold = 0;
     // v1.0.125 (§1.7 / P0-3): a background job has NO user to ask. The
     // same tier as the parent turn applies, but every confirmation path
     // answers `denied` immediately instead of waiting forever.

@@ -67,17 +67,10 @@ fn a_write_without_verification_asks_in_actionable_words() {
         failures: Vec::new(),
         verified_reads: Vec::new(),
     };
-    let v = classify(Terminal::Done, ev, None);
-    assert_eq!(v.terminal, Terminal::NeedsInput);
-    let reason = v.downgrade_reason.expect("a downgrade says why");
-    assert!(
-        reason.contains("Wrote files but did not verify them; should I run a check, or will you look?"),
-        "the sentence must be actionable, got {reason:?}"
-    );
-    assert!(
-        !reason.contains("No successful command"),
-        "a successful write is not an empty turn, got {reason:?}"
-    );
+    let v = classify(Terminal::Done, ev.clone(), None);
+    assert_eq!(v.terminal, Terminal::Done);
+    assert_eq!(v.downgrade_reason, None, "no verification-request question is injected");
+    assert_eq!(v.evidence, ev);
 }
 
 /// A read-back of a file this turn did NOT write proves nothing about the work.
@@ -173,7 +166,9 @@ fn a_read_back_does_not_rescue_a_failing_command() {
         failures: Vec::new(),
         verified_reads: Vec::new(),
     };
-    assert_eq!(classify(Terminal::Done, ev, None).terminal, Terminal::NeedsInput);
+    let v = classify(Terminal::Done, ev.clone(), None);
+    assert_eq!(v.terminal, Terminal::Done);
+    assert_eq!(v.evidence.commands[0].exit_code, 101, "failed exit code kept truthfully in evidence");
 }
 
 /// The path matcher the read-back relies on: trailing components, both

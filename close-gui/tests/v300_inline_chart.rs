@@ -93,16 +93,10 @@ fn every_kind_of_chart_the_prompt_offers_is_implemented() {
 
 #[test]
 fn the_model_is_told_the_fence_it_can_use() {
-    assert!(
-        AGENT_RS.contains("pub const INLINE_CHART_PROMPT"),
-        "the chart contract must exist"
-    );
-    assert!(
-        AGENT_RS.contains("{INLINE_CHART_PROMPT}"),
-        "an unused prompt const is a rule nobody reads: it must be interpolated"
-    );
-    assert!(
-        AGENT_RS.contains("\"type\":\"bar\""),
-        "the prompt must show a concrete, parseable example"
-    );
+    assert!(AGENT_RS.contains("pub const INLINE_CHART_PROMPT"), "the chart contract must exist");
+    assert!(AGENT_RS.contains("INLINE_CHART_PROMPT"), "chart prompt const referenced by assembly");
+    assert!(AGENT_RS.contains("\"type\":\"bar\""), "the prompt must show a concrete, parseable example");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let p = close_core::agent::build_system_prompt(close_core::config::AutonomyLevel::Balanced, dir.path().to_str().unwrap());
+    assert!(p.contains(close_core::agent::INLINE_CHART_PROMPT), "rendered system prompt must carry INLINE_CHART_PROMPT verbatim");
 }

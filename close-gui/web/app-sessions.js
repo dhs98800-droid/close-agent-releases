@@ -401,17 +401,17 @@ function initFolders() {
 // opens an existing conversation, and it only CREATES one when the list is
 // empty (creating a Close conversation lives in "New task → Close").
 function openCloseList() {
-  setKindFilter("close");
-  var hasClose = (sessionsCache || []).some(function (s) { return s.kind === "close"; });
-  if (hasClose) return false;
-  loadSessions().then(function () {
-    var any = (sessionsCache || []).some(function (s) { return s.kind === "close"; });
-    if (any) { renderSessions(sessionsCache); return; }
-    if (window.SidebarIA && typeof window.SidebarIA.openClose === "function") {
-      window.SidebarIA.openClose(true);
-    }
-  }).catch(function (e) { softFail("openCloseList", e); });
-  return true;
+  // v5.1.1: the legacy Close mode list is retired in the GUI; the Atelier
+  // workspace is its replacement entry and no Close conversation is created.
+  if (window.CloseMissions && typeof window.CloseMissions.open === "function") {
+    window.CloseMissions.open();
+    return true;
+  }
+  if (window.SidebarIA && typeof window.SidebarIA.openAtelier === "function") {
+    window.SidebarIA.openAtelier();
+    return true;
+  }
+  return false;
 }
 
 // v1.0.96: pin / unpin from the sidebar. One PATCH, then a re-render — the
@@ -656,6 +656,7 @@ function confirmDeleteSession() {
 }
 
 function newSession() {
+  if (typeof window !== "undefined" && window.CloseMissions && typeof window.CloseMissions.leaveAtelierStage === "function") window.CloseMissions.leaveAtelierStage();
   fetch(apiUrl("/api/sessions"), { method: "POST" }).then(function (r) { return r.json(); }).then(function (data) {
     if (data.ok) {
       // Cancel every response belonging to the previous view before clearing it.
@@ -702,6 +703,7 @@ var sessionSwitchToken = 0;
 
 function selectSession(sessionId, opts) {
   opts = opts || {};
+  if (typeof window !== "undefined" && window.CloseMissions && typeof window.CloseMissions.leaveAtelierStage === "function") window.CloseMissions.leaveAtelierStage();
   closeSubagentDropdown();
   var myToken = ++sessionSwitchToken;
   // Invalidate old full/paginated responses immediately, not only after POST.
@@ -3325,29 +3327,106 @@ function thinkReducedMotion() {
   return false;
 }
 
-// Replace `body`'s children with `staged`'s, keeping the identical prefix and
-// applying the reflecting fade class to every block from the first change on.
-function thinkApplyStaged(body, staged, fade) {
-  var oldKids = Array.prototype.slice.call(body.children || []);
-  var newKids = Array.prototype.slice.call(staged.children || []);
-  var keep = 0;
-  if (fade) {
-    while (keep < oldKids.length && keep < newKids.length &&
-           thinkBlockSig(oldKids[keep]) === thinkBlockSig(newKids[keep])) {
-      keep += 1;
+// Streaming thought DOM sync (v5.2.0 no-flash fix):
+// Earlier versions compared whole top-level block textContent signatures and
+// removed/re-appended every block from the first mismatch. A single growing
+// paragraph or list therefore got detached and re-created on EVERY reasoning
+// delta, replaying .stream-fade (opacity 0 -> .7) across the entire visible text
+// several times per second. Now matching nodes stay mounted in place and only
+// their text children are updated; fade is applied ONLY to genuinely new
+// top-level blocks, and flush renders one clean static document.
+function thinkIsTextNode(n) {
+  if (!n) return false;
+  if (n.nodeType === 3 || n.nodeType === 8) return true;
+  var t = n.tagName || n.nodeName || "";
+  return String(t).toLowerCase() === "#text";
+}
+
+function thinkNodesSameKind(a, b) {
+  if (!a || !b) return false;
+  if (thinkIsTextNode(a) || thinkIsTextNode(b)) return thinkIsTextNode(a) && thinkIsTextNode(b);
+  var ta = String(a.tagName || a.nodeName || "").toUpperCase();
+  var tb = String(b.tagName || b.nodeName || "").toUpperCase();
+  return ta === tb;
+}
+
+function thinkChildNodes(n) {
+  if (!n) return [];
+  if (n.childNodes) return Array.prototype.slice.call(n.childNodes);
+  return Array.prototype.slice.call(n.children || []);
+}
+
+function thinkMarkNewBlockFade(node) {
+  if (thinkIsTextNode(node) || !node.classList || !node.classList.add) return;
+  node.classList.add("stream-fade");
+  node.classList.add("ref-fade");
+  if (node.style && typeof STREAM_FADE_MS !== "undefined") {
+    node.style.animationDuration = STREAM_FADE_MS + "ms";
+  }
+}
+
+// Recursively sync existing element children in place. Existing elements are
+// never detached, never have their class attribute rewritten, and never gain
+// fade classes, so their computed opacity stays constant (no animation replay
+// and no height/max-height transition). Only child nodes with no counterpart
+// are inserted, and surplus child nodes are removed.
+function thinkSyncExistingChildren(target, source) {
+  if (thinkIsTextNode(target)) {
+    if ((target.textContent || "") !== (source.textContent || "")) target.textContent = source.textContent || "";
+    return;
+  }
+  var oldKids = thinkChildNodes(target);
+  var newKids = thinkChildNodes(source);
+  var common = Math.min(oldKids.length, newKids.length);
+  for (var i = 0; i < common; i += 1) {
+    var o = oldKids[i];
+    var n = newKids[i];
+    if (!thinkNodesSameKind(o, n)) {
+      if (target.insertBefore) target.insertBefore(n, o);
+      target.removeChild(o);
+    } else if (thinkIsTextNode(o)) {
+      if ((o.textContent || "") !== (n.textContent || "")) o.textContent = n.textContent || "";
+    } else if (thinkBlockSig(o) !== thinkBlockSig(n)) {
+      thinkSyncExistingChildren(o, n);
     }
   }
-  for (var i = oldKids.length - 1; i >= keep; i -= 1) body.removeChild(oldKids[i]);
-  for (var j = keep; j < newKids.length; j += 1) {
-    var node = newKids[j];
-    if (fade && node.nodeType !== 3 && node.tagName !== "#TEXT" && node.classList && node.classList.add) {
-      node.classList.add("stream-fade");
-      node.classList.add("ref-fade");
-      if (node.style && typeof STREAM_FADE_MS !== "undefined") {
-        node.style.animationDuration = STREAM_FADE_MS + "ms";
-      }
+  for (var k = oldKids.length - 1; k >= common; k -= 1) {
+    target.removeChild(oldKids[k]);
+  }
+  for (var m = common; m < newKids.length; m += 1) {
+    target.appendChild(newKids[m]);
+  }
+}
+
+function thinkApplyStaged(body, staged, fade) {
+  var oldKids = thinkChildNodes(body);
+  var newKids = thinkChildNodes(staged);
+  if (!fade) {
+    // Flush / reduced motion: one clean, unanimated static render.
+    for (var r = oldKids.length - 1; r >= 0; r -= 1) body.removeChild(oldKids[r]);
+    for (var s = 0; s < newKids.length; s += 1) body.appendChild(newKids[s]);
+    return;
+  }
+  var common = Math.min(oldKids.length, newKids.length);
+  for (var i = 0; i < common; i += 1) {
+    var o = oldKids[i];
+    var n = newKids[i];
+    if (thinkNodesSameKind(o, n)) {
+      // Reuse the mounted top-level node as-is: its opacity never resets.
+      thinkSyncExistingChildren(o, n);
+    } else {
+      body.insertBefore(n, o);
+      body.removeChild(o);
+      thinkMarkNewBlockFade(n);
     }
+  }
+  for (var k = oldKids.length - 1; k >= common; k -= 1) {
+    body.removeChild(oldKids[k]);
+  }
+  for (var m = common; m < newKids.length; m += 1) {
+    var node = newKids[m];
     body.appendChild(node);
+    thinkMarkNewBlockFade(node);
   }
 }
 
@@ -3362,7 +3441,13 @@ function renderThinkMarkdown(el, text, fade) {
   if (!body) {
     body = document.createElement("div");
     body.className = "ref-think-body";
+    while (el.firstChild || (el.children && el.children.length)) {
+      if (el.firstChild) { el.removeChild(el.firstChild); break; }
+      break;
+    }
     el.textContent = "";
+    el.appendChild(body);
+  } else if (body.parentNode !== el) {
     el.appendChild(body);
   }
   // Render into a detached stage first so sanitization stays identical and
@@ -3377,11 +3462,6 @@ function renderThinkMarkdown(el, text, fade) {
     staged.textContent = raw;
   }
   var animate = !!fade && !thinkReducedMotion();
-  if (!animate) {
-    // Flush / expand / reduced motion: one clean, unanimated render.
-    el.textContent = "";
-    el.appendChild(body);
-  }
   thinkApplyStaged(body, staged, animate);
   if (keepTop) { try { el.scrollTop = prevTop; } catch (e2) {} }
   return body;

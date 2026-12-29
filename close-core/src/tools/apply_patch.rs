@@ -1638,14 +1638,14 @@ impl Tool for ApplyPatchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "apply_patch".into(),
-            description: "Apply a raw FREEFORM patch (NOT JSON): edits, creates, MOVES or deletes files. One call edits several files atomically (all-or-nothing), locates hunks by context (CRLF- and indentation-tolerant) and answers with a real unified diff. Preferred over write_file for multi-file or multi-hunk changes and over delete + add when renaming a file."
+            description: "Apply one atomic FREEFORM patch (NOT JSON) given raw Begin Patch / End Patch text. Use to edit, add, MOVES or delete paths in one call. Use *** Update/Add/Delete File: <path> headers and space, -, + line prefixes. Not for full-file rewrites (write_file). Returns a unified diff; on error nothing is written."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["patch"],
                 serde_json::json!({
                     "patch": {
                         "type": "string",
-                        "description": "The ENTIRE patch as one raw string: it starts with `*** Begin Patch` and ends with `*** End Patch`. This one string is the only argument — do not send a path, an object of edits, a JSON-escaped document or a fenced code block. Lines are `*** Update File: <path>`, `*** Add File: <path>`, `*** Delete File: <path>`, `@@ [locator]`, and then ` context`, `-removed`, `+added`. Paths are relative to the workspace root. To RENAME a file, put `*** Move to: <new path>` inside its `*** Update File:` section: with hunks it renames and edits in one call, without hunks it is a pure move, and the new path must not already exist (a move never overwrites — git then sees one rename, not a delete plus an add). One file may appear in only one section per patch (merge its hunks)."
+                        "description": "Patch from *** Begin Patch to *** End Patch; *** Move to: <new path> never overwrites."
                     }
                 }),
             ),

@@ -16,8 +16,8 @@ impl Plan {
         }
     }
 
-    /// The computed progress rate: denominator = the live plan, numerator =
-    /// completed steps that carry evidence.
+    /// Progress from stored statuses: denominator = live plan, numerator =
+    /// steps whose status is completed (statuses stored as given, v5.2.0).
     pub fn progress(&self) -> Progress {
         let live: Vec<&PlanItem> = self
             .items
@@ -27,7 +27,7 @@ impl Plan {
         let total = live.len();
         let done = live
             .iter()
-            .filter(|i| i.status == TodoStatus::Completed && !i.evidence.is_empty())
+            .filter(|i| i.status == TodoStatus::Completed)
             .count();
         let in_progress = live
             .iter()
@@ -146,7 +146,7 @@ impl Plan {
             progress.percent
         );
         out.push_str(&format!(
-            "{}/{} steps evidenced · {} in progress ({} of {} rows cancelled)\n",
+            "{}/{} steps completed · {} in progress ({} of {} rows cancelled)\n",
             progress.done,
             progress.total,
             progress.in_progress,
@@ -207,25 +207,7 @@ impl Plan {
                 reason
             ));
         }
-        // P2-26: the count is over the WHOLE change log, not its last six
-        // entries. Every other log type (accepted, edited, created) could push a
-        // refusal out of a trailing window, so "N completion claim(s) were
-        // refused" under-reported — or dropped to zero — exactly when the model
-        // kept claiming completion without evidence.
-        let refused = self
-            .changes
-            .iter()
-            .filter(|c| c.kind == "completion_rejected")
-            .count();
-        if refused > 0 {
-            out.push_str(&format!(
-                "{refused} completion claim(s) were refused for lack of evidence\n"
-            ));
-        }
-        out.push_str(
-            "a tick needs evidence (a file changed / a command exited 0 / a read-back after the write); \
-             editing the plan needs a reason\n</plan-ledger>",
-        );
+        out.push_str("</plan-ledger>");
         if out.chars().count() > PROMPT_BLOCK_MAX_CHARS {
             out = out.chars().take(PROMPT_BLOCK_MAX_CHARS).collect();
             out.push_str("\n</plan-ledger>");
@@ -233,14 +215,12 @@ impl Plan {
         out
     }
 
-    /// Apply one todo_write call.
+    /// Apply one todo_write call: store the statuses the model gave (v5.2.0).
     ///
-    /// Order of operations matters and is the contract:
-    /// 1. classify the delta against the CURRENT plan (add / remove / reorder);
-    /// 2. refuse, unchanged, when that delta is structural and no reason was
-    ///    given — a silent rewrite is exactly the bug this replaces;
-    /// 3. otherwise apply, gating every "completed" on evidence;
-    /// 4. bump the revision and append the change log.
+    /// Statuses are stored as given; a structural edit reason is optional
+    /// (recorded in the change log when given). Observed actions may attach
+    /// informational evidence metadata for display, but evidence never gates
+    /// completion and no completion claim is ever refused.
     pub fn apply(&mut self, req: &PlanRequest) -> Result<ApplyReport, Refused> {
         let requested: Vec<TodoItem> = req
             .items
@@ -252,12 +232,6 @@ impl Plan {
             })
             .collect();
         let requested = dedupe(requested);
-
-        // A brand-new plan is a CREATION, not an edit: there is nothing to
-        // explain yet. Every later structural change must carry a reason.
-        // v3.1.2 (P2-25): "items is empty" is not "brand-new". Clearing the list
-        // and rebuilding it was treated as a creation and bypassed the reason
-        // requirement; a plan that ever had a created/edited entry is not first.
         let first = self.items.is_empty()
             && !self
                 .changes
@@ -265,41 +239,20 @@ impl Plan {
                 .any(|c| c.kind == "created" || c.kind == "plan_edited");
         let delta = Delta::between(&self.items, &requested);
         let structural = if first { None } else { delta.describe() };
-        if let Some(detail) = structural.as_deref() {
-            if req.reason.trim().is_empty() {
-                return Err(Refused {
-                    message: format!(
-                        "todo_write refused: the plan's STRUCTURE changed ({detail}) and no reason was given.\n\
-                         Nothing was applied — the stored plan is unchanged.\n\
-                         Re-send the same items with the reason field set to one sentence saying why the plan \
-                         changed (for example: the patch step had to be split, because the move needs its own \
-                         step). Status-only updates (pending -> in_progress -> completed) never need a reason."
-                    ),
-                });
-            }
-        }
-
         let now_seq = self.seq;
-        let mut rejected: Vec<String> = Vec::new();
-        let mut accepted: Vec<String> = Vec::new();
+        let rejected: Vec<String> = Vec::new();
         let mut next: Vec<PlanItem> = Vec::with_capacity(requested.len());
-        // v3.0.6 (P1): keyed by the SAME normalisation the structural delta
-        // uses. Keying on the exact string meant "Edit src/lib.rs" and "edit
-        // src/lib.rs" were two different steps: the second lost the evidence the
-        // first had earned and fell back to pending — while Delta::between (which
-        // normalises) saw no structural change and asked for no reason.
         let mut carry: HashMap<String, PlanItem> = HashMap::new();
         for item in self.items.iter() {
             carry.insert(norm(&item.content), item.clone());
         }
-
         for (idx, want) in requested.iter().enumerate() {
             let mut item = match carry.remove(&norm(&want.content)) {
                 Some(old) => old,
                 None => PlanItem {
                     id: item_id(&want.content, idx),
                     content: want.content.clone(),
-                    status: TodoStatus::Pending,
+                    status: want.status,
                     evidence: Vec::new(),
                     watermark: now_seq,
                     note: String::new(),
@@ -308,60 +261,14 @@ impl Plan {
             if item.id.is_empty() {
                 item.id = item_id(&item.content, idx);
             }
-            // The model's latest wording wins; the identity and the evidence do
-            // not move because of a spelling change.
             item.content = want.content.clone();
             match want.status {
                 TodoStatus::Completed => {
-                    if item.status == TodoStatus::Completed && !item.evidence.is_empty() {
-                        // Already earned. Re-sending it is a no-op, not a claim.
-                        item.note.clear();
-                    } else {
-                        match self.find_evidence(&item) {
-                            Some(action) => {
-                                item.evidence = vec![EvidenceRef::of(&action)];
-                                item.status = TodoStatus::Completed;
-                                item.note.clear();
-                                accepted.push(format!(
-                                    "step {} \"{}\" backed by {}",
-                                    idx + 1,
-                                    clip(&item.content, 40),
-                                    action.describes()
-                                ));
-                            }
-                            None => {
-                                // THE GATE. The model said done; nothing happened.
-                                let seen = self.window_summary(&item);
-                                // v3.1.1: a refused completion must NOT invent a
-                                // running step. A new or pending item stays
-                                // pending; an item that was already in progress
-                                // stays in progress ONLY when this same call did
-                                // not move another step to in_progress. The old
-                                // unconditional `InProgress` here turned
-                                // [completed(claimed), in_progress, ...] into two
-                                // [>] rows — the first two items always looked
-                                // "in progress" in every front end.
-                                let another_in_progress = requested
-                                    .iter()
-                                    .enumerate()
-                                    .any(|(j, w)| j != idx && w.status == TodoStatus::InProgress);
-                                if item.status == TodoStatus::InProgress && another_in_progress {
-                                    item.status = TodoStatus::Pending;
-                                    item.watermark = now_seq;
-                                }
-                                // v3.1.2 (P2-24): drop any stale evidence so the
-                                // rejection note is what the render shows.
-                                item.evidence.clear();
-                                item.note = format!(
-                                    "completion claim rejected: no action since this step started backs it up{seen}"
-                                );
-                                rejected.push(format!(
-                                    "step {} \"{}\": {}",
-                                    idx + 1,
-                                    clip(&item.content, 50),
-                                    item.note
-                                ));
-                            }
+                    item.status = TodoStatus::Completed;
+                    item.note.clear();
+                    if item.evidence.is_empty() {
+                        if let Some(action) = self.find_evidence(&item) {
+                            item.evidence = vec![EvidenceRef::of(&action)];
                         }
                     }
                 }
@@ -371,17 +278,14 @@ impl Plan {
                 }
                 TodoStatus::InProgress => {
                     if item.status != TodoStatus::InProgress {
-                        // A new attempt starts a new evidence window.
                         item.watermark = now_seq;
                     }
                     item.status = TodoStatus::InProgress;
                     item.note.clear();
                 }
                 TodoStatus::Pending => {
-                    let was_pending = item.status == TodoStatus::Pending;
-                    if item.status == TodoStatus::Completed && !item.evidence.is_empty() {
-                        // Re-opening an evidenced step is a real regression: it
-                        // survives (the model may know better) but is recorded.
+                    let was_completed = item.status == TodoStatus::Completed;
+                    if was_completed {
                         self.changes.push(PlanChange {
                             revision: self.revision + 1,
                             seq: now_seq,
@@ -389,27 +293,15 @@ impl Plan {
                             detail: format!("step \"{}\" re-opened", clip(&item.content, 50)),
                             reason: reason_or(req, "(no reason given)"),
                         });
+                        item.watermark = now_seq;
                     }
                     item.status = TodoStatus::Pending;
                     item.note.clear();
-                    // v3.1.2 (P2-24): re-opening a step drops the evidence of
-                    // the completion that was just regressed; it no longer
-                    // backs the new attempt (and must not hide a later note).
                     item.evidence.clear();
-                    // v3.0.6 (P1): only a real TRANSITION starts a new evidence
-                    // window. Bumping it on every apply meant that re-sending the
-                    // list (to add one step) invalidated the actions that had
-                    // already happened for the steps it did not touch, so their
-                    // completion claims were refused afterwards — "補一步就作废
-                    // 已发生的动作".
-                    if !was_pending {
-                        item.watermark = now_seq;
-                    }
                 }
             }
             next.push(item);
         }
-
         self.items = next;
         self.revision += 1;
         let revision = self.revision;
@@ -431,29 +323,10 @@ impl Plan {
                 reason: req.reason.trim().to_string(),
             });
         }
-        for line in &accepted {
-            self.changes.push(PlanChange {
-                revision,
-                seq: now_seq,
-                kind: "completion_accepted".into(),
-                detail: line.clone(),
-                reason: String::new(),
-            });
-        }
-        for line in &rejected {
-            self.changes.push(PlanChange {
-                revision,
-                seq: now_seq,
-                kind: "completion_rejected".into(),
-                detail: line.clone(),
-                reason: String::new(),
-            });
-        }
         if self.changes.len() > MAX_CHANGES {
             let drop = self.changes.len() - MAX_CHANGES;
             self.changes.drain(0..drop);
         }
-
         Ok(ApplyReport {
             revision,
             progress: self.progress(),
@@ -515,6 +388,7 @@ impl Plan {
     /// v3.0.6 (P2): the list is capped. It rides in a tool result the model
     /// reads, and listing every action is how one refusal reached 2 088
     /// characters; the LAST few name the work just as well.
+    #[allow(dead_code)]
     pub(super) fn window_summary(&self, item: &PlanItem) -> String {
         const SHOWN: usize = 6;
         let seen: Vec<String> = self

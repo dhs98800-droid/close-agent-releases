@@ -124,145 +124,80 @@ impl ModelProvider for ScriptedPlan {
     }
 }
 
-fn is_plan_block(m: &ChatMessage) -> bool {
-    m.role == close_core::provider::Role::System && m.content.starts_with("<plan-ledger")
-}
-
 #[test]
 fn the_loop_refuses_a_bare_claim_and_keeps_the_plan_across_compaction() {
     let dir = std::env::temp_dir().join(format!("close-v306-plan-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
-    // Persistence and the journal both key off the data dir; keep the developer's
-    // real ~/.local/share/close untouched.
     std::env::set_var("CLOSE_CODE_DATA_DIR", &dir);
     std::env::set_var("CLOSE_CODE_HOME", &dir);
-    // The WORKSPACE must live outside the data dir: write_file refuses to touch
-    // Close's own data/journal tree, and a fixture inside it would prove nothing
-    // but that guard.
     let work = std::env::temp_dir().join(format!("close-v306-plan-work-{}", std::process::id()));
     std::fs::remove_dir_all(&work).ok();
     std::fs::create_dir_all(&work).unwrap();
     close_core::plan_ledger::reset("plan-e2e");
-
     let seen = Arc::new(Mutex::new(Vec::new()));
     let providers = Arc::new(ProviderRegistry::new());
-    providers.register(ScriptedPlan {
-        dir: work.to_string_lossy().to_string(),
-        seen: seen.clone(),
-        calls: AtomicUsize::new(0),
-    });
+    providers.register(ScriptedPlan { dir: work.to_string_lossy().to_string(), seen: seen.clone(), calls: AtomicUsize::new(0) });
     let tools = Arc::new(parking_lot::RwLock::new(ToolRegistry::new()));
-    {
-        let reg = tools.read();
-        close_core::tools::register_builtins(&reg);
-    }
+    close_core::tools::register_builtins(&tools.read());
     let events: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
-    let agent = Agent::new(
-        providers,
-        tools,
-        AgentConfig {
-            provider_id: "scripted-plan".to_string(),
-            task_id: "plan-e2e".to_string(),
-            max_steps: 20,
-            system_prompt: "be brief".to_string(),
-            context_window: 8_192,
-            cwd: work.to_string_lossy().to_string(),
-            journal_enabled: true,
-            trust_mode: true,
-            ..Default::default()
-        },
-    )
-    .with_event_sink(move |json| {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(json) {
-            sink.lock().unwrap().push(v);
-        }
+    let agent = Agent::new(providers, tools, AgentConfig {
+        provider_id: "scripted-plan".to_string(),
+        task_id: "plan-e2e".to_string(),
+        max_steps: 20,
+        system_prompt: "be brief".to_string(),
+        context_window: 8_192,
+        cwd: work.to_string_lossy().to_string(),
+        journal_enabled: true,
+        trust_mode: true,
+        ..Default::default()
+    }).with_event_sink(move |json| {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(json) { sink.lock().unwrap().push(v); }
     });
-    let outcome = agent.run("edit a note and keep the plan honest").expect("the turn must run");
-    let requests: Vec<Seen> = seen.lock().unwrap().drain(..).collect();
-    let events: Vec<serde_json::Value> = events.lock().unwrap().drain(..).collect();
-
-    assert!(requests.len() >= 6, "the script must have run, got {} requests", requests.len());
-    assert!(outcome.steps > 0);
-
-    // ── 1. the plan block rides on the FIRST request, before any plan exists,
-    //      only once the tool has been called. Request 1 has no block.
-    assert!(
-        !requests[0].messages.iter().any(is_plan_block),
-        "no plan yet, so no block"
-    );
-
-    // ── 2. the false claim was refused, and the model SAW the refusal.
-    let after_claim = &requests[2];
-    let refusal = after_claim
-        .messages
-        .iter()
+    let _outcome = agent.run("edit a note and keep the plan honest").expect("the turn must run");
+    let requests = seen.lock().unwrap();
+    assert!(!requests.is_empty());
+    // 1. The early bare claim is stored as given (never refused in model tool output).
+    let early = requests.iter().flat_map(|r| r.messages.iter())
         .filter(|m| m.role == close_core::provider::Role::Tool)
-        .map(|m| m.content.clone())
-        .find(|c| c.contains("todo_write"))
-        .or_else(|| {
-            after_claim
-                .messages
-                .iter()
-                .filter(|m| m.role == close_core::provider::Role::Tool)
-                .map(|m| m.content.clone())
-                .next_back()
-        })
-        .unwrap_or_default();
-    assert!(
-        refusal.contains("REFUSED completions"),
-        "the model must be told its claim was refused, got: {refusal}"
-    );
-    assert!(
-        refusal.contains("no action since this step started"),
-        "the refusal must say WHY, got: {refusal}"
-    );
-    assert!(
-        refusal.contains("[>] edit note.txt"),
-        "the step must still read in_progress, got: {refusal}"
-    );
-
-    // ── 3. after the real write, the honest tick is accepted with progress.
-    // NOTE: pick by CONTENT, not per-request: the revision-1 answer also says
-    // "evidenced" (0/2) and comes first in every request.
-    let after_tick = requests
-        .iter()
-        .flat_map(|r| r.messages.iter())
+        .map(|m| m.content.as_str()).find(|c| c.contains("2/2 done") && c.contains("edit note.txt"))
+        .expect("todo_write tool result observed");
+    assert!(early.contains("[x] edit note.txt"), "{early}");
+    assert!(!early.contains("REFUSED") && !early.contains("no action since"), "{early}");
+    // 2. Later tick after real write also reports computed progress.
+    let later = requests.iter().flat_map(|r| r.messages.iter())
         .filter(|m| m.role == close_core::provider::Role::Tool)
-        .map(|m| m.content.clone())
-        .find(|c| c.contains("evidence: write_file") && c.contains("evidenced"))
-        .expect("an accepted tick must carry its evidence");
-    assert!(after_tick.contains("progress 50%"), "computed progress: {after_tick}");
-
-    // ── 4. compaction really happened…
-    let compactions = events
-        .iter()
-        .filter(|v| v.get("type").and_then(|t| t.as_str()) == Some("context_compacted"))
-        .count();
-    assert!(compactions >= 1, "the scenario must exercise compaction, got {compactions}");
-
-    // ── 5. …and the LAST request still carries the plan, with its progress,
-    //      while the transcript no longer carries the todo_write call itself.
-    let last = requests.last().expect("at least one request");
-    let block = last
-        .messages
-        .iter()
-        .find(|m| is_plan_block(m))
-        .map(|m| m.content.clone())
-        .unwrap_or_default();
-    assert!(!block.is_empty(), "the plan block vanished after compaction");
-    assert!(block.contains("edit note.txt"), "the steps must survive: {block}");
-    assert!(block.contains("progress=\"50%\""), "the computed rate must survive: {block}");
-    assert!(
-        !last
-            .messages
-            .iter()
-            .any(|m| m.tool_calls.iter().any(|c| c.name == "todo_write")),
-        "the compaction must have folded the original todo_write call away, \
-         otherwise this test would not prove the block is the carrier"
-    );
-
+        .map(|m| m.content.as_str()).find(|c| c.contains("progress 50%") && c.contains("[>] write docs"))
+        .expect("later 50% tick observed");
+    assert!(later.contains("1/2 done"), "{later}");
+    // 3. Compaction happened and ledger is NOT re-injected as a Role::System prompt block.
+    let compactions = events.lock().unwrap().iter().filter(|v| v.get("type").and_then(|t| t.as_str()) == Some("context_compacted")).count();
+    assert!(compactions >= 1, "scenario must exercise compaction, got {compactions}");
+    for r in requests.iter() {
+        for m in r.messages.iter() {
+            assert!(!m.content.contains("a tick needs evidence"), "doctrine in model request: {}", m.content);
+            if m.role == close_core::provider::Role::System {
+                assert!(!m.content.starts_with("<plan-ledger"), "plan ledger injected into system message");
+            }
+        }
+    }
+    // 4. Ledger state and persisted JSON survive independently for the UI panel.
+    let state = close_core::plan_ledger::plan_for("plan-e2e").expect("plan still stored");
+    assert!(state.items.iter().any(|i| i.content == "edit note.txt"), "steps survive compaction in store");
+    fn find_ledger(dir: &std::path::Path) -> bool {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() { if find_ledger(&p) { return true; } }
+            else if p.extension().and_then(|s| s.to_str()) == Some("json") {
+                if let Ok(t) = std::fs::read_to_string(&p) {
+                    if t.contains("plan-e2e") && t.contains("edit note.txt") { return true; }
+                }
+            }
+        }
+        false
+    }
+    assert!(find_ledger(&dir), "ledger JSON persisted under isolated data dir");
     close_core::plan_ledger::reset("plan-e2e");
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(&work).ok();

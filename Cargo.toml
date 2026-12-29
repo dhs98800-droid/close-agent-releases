@@ -22,9 +22,9 @@ members = [
 exclude = ["tools/sfx"]
 
 [workspace.package]
-version = "5.1.0"
+version = "5.2.0"
 edition = "2021"
-authors = ["Cognition Assembly"]
+authors = ["NullVektor"]
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]

@@ -549,6 +549,24 @@ pub(super) fn run_cli() -> anyhow::Result<()> {
         Command::Mission { action } => match action {
             MissionAction::List { json } => close_cli::super_agent::mission_cli_list(json)?,
             MissionAction::Show { id, json } => close_cli::super_agent::mission_cli_show(&id, json)?,
+            MissionAction::New { goal, contracts, workspace, max_tokens, max_checks, wall_secs, json } => {
+                close_cli::super_agent::mission_cli_new(
+                    &goal,
+                    &contracts,
+                    workspace.as_deref(),
+                    max_tokens,
+                    max_checks,
+                    wall_secs,
+                    json,
+                )?
+            }
+            MissionAction::Dag { id, json } => close_cli::super_agent::mission_cli_dag(&id, json)?,
+            MissionAction::Deliverables { id, json } => {
+                close_cli::super_agent::mission_cli_deliverables(&id, json)?
+            }
+            MissionAction::Approve { id, contract_id, tier, by } => {
+                close_cli::super_agent::mission_cli_approve(&id, &contract_id, &tier, &by)?
+            }
             MissionAction::Read { id, limit, json } => close_cli::super_agent::mission_cli_read(&id, limit, json)?,
             MissionAction::Events { id, limit, json } => close_cli::super_agent::mission_cli_events(&id, limit, json)?,
             MissionAction::Stop { id, reason } => close_cli::super_agent::mission_cli_stop(&id, &reason)?,

@@ -1131,6 +1131,12 @@ pub fn validate_contracts(specs: &[ContractSpec]) -> Result<(), String> {
         if s.prompt.trim().is_empty() {
             return Err(format!("invalid_contract: {} has no prompt", s.id));
         }
+        if s.prompt.chars().count() > 2_400 {
+            return Err(format!("invalid_contract: {} prompt exceeds 2400 chars; split the contract", s.id));
+        }
+        if s.acceptance.checks.len() > 6 {
+            return Err(format!("invalid_contract: {} has more than 6 acceptance checks; merge them", s.id));
+        }
         if s.acceptance.checks.is_empty() && s.acceptance.rubric.trim().is_empty() {
             return Err(format!(
                 "invalid_contract: {} has no executable acceptance check and no rubric",
@@ -1146,6 +1152,9 @@ pub fn validate_contracts(specs: &[ContractSpec]) -> Result<(), String> {
         for c in &s.acceptance.checks {
             if c.command.trim().is_empty() {
                 return Err(format!("invalid_contract: {} has an empty check command", s.id));
+            }
+            if c.command.chars().count() > 300 {
+                return Err(format!("invalid_contract: {} check command exceeds 300 chars", s.id));
             }
         }
         if s.attempt_limit == 0 || s.attempt_limit > 5 {
@@ -2068,7 +2077,7 @@ pub fn create_repair(
         trace_to_goal: parent.trace_to_goal.clone(),
         deliverable: parent.deliverable.clone(),
         prompt: format!(
-            "{}\n\nRepair required. An independent check produced this counterexample:\n- obligation: {}\n- expected: {}\n- actual: {}\n- repro: {}\n\nFix the cause with the smallest change, stay inside the contract write scope, and re-run the acceptance checks before finishing.",
+            "{}\n\nRepair required. An independent check produced this counterexample:\n- obligation: {}\n- expected: {}\n- actual: {}\n- repro: {}\n\nFix the cause this counterexample names and stay inside the contract write scope. The kernel runs the acceptance checks after your turn.",
             parent.prompt, witness.obligation, witness.expected, witness.actual, witness.repro
         ),
         acceptance: parent.acceptance.clone(),

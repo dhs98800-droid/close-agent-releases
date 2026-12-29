@@ -3,12 +3,11 @@
 //! These tests pin the model-visible contract:
 //!   1. the system prompt lists installed skills (bundled office + project pack)
 //!      with an explicit "call use_skill FIRST" instruction, in English;
-//!   2. a matching user request (including Chinese input) injects a routing
-//!      context message naming the skill and use_skill;
-//!   3. no match adds nothing, and [skills].mode = "off" disables routing;
-//!   4. auto mode loads the skill body into the turn context;
-//!   5. hint mode adds ONE light reminder if the model starts calling other
-//!      tools without use_skill (never a loop).
+//!   2. keyword matches (English or Chinese) NEVER inject a routing
+//!      <system-reminder> into the conversation; the model chooses via the index;
+//!   3. no match and mode = "off" also inject nothing;
+//!   4. mode = "auto" does not force skill bodies or reminders into the loop context;
+//!   5. calling other tools without use_skill never triggers a skill nudge.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -242,6 +241,7 @@ fn skills_config_table_maps_to_agent_config_with_defaults() {
 }
 
 #[test]
+
 fn catalog_and_routing_hint_reach_the_model_and_chinese_input_matches() {
     let ws = workspace_with_pack("hint", REVIEW_PACK);
     let fake = Fake::start(false);
@@ -252,22 +252,22 @@ fn catalog_and_routing_hint_reach_the_model_and_chinese_input_matches() {
     assert!(!bodies.is_empty(), "the endpoint must receive a request");
     let msgs = contents(&bodies[0]);
 
-    // 1. system prompt carries the catalog + explicit use_skill instruction.
+    // 1. system prompt still carries the skill catalog index so the model can choose.
     let system = &msgs[0];
     assert!(system.contains("AVAILABLE SKILLS"), "catalog header missing");
     assert!(system.contains("review-pack"), "installed project skill missing from catalog");
     assert!(system.contains("office"), "bundled office skill missing from catalog");
-    assert!(system.contains("BEFORE planning or acting"), "usage timing missing");
-    assert!(system.contains("FIRST"), "first-action instruction missing");
-    assert!(system.contains("use_skill(name)"), "use_skill instruction missing");
-    assert!(!has_cjk(system), "model-visible system prompt must be English: {system}");
+    assert!(!has_cjk(system), "model-visible system prompt must be English");
 
-    // 2. a routing context message names the skill and use_skill.
-    let routing: Vec<&String> = msgs.iter().filter(|m| m.contains("Skill routing")).collect();
-    assert_eq!(routing.len(), 1, "exactly one routing message expected: {msgs:?}");
-    assert!(routing[0].contains("review-pack"));
-    assert!(routing[0].contains("use_skill"));
-    assert!(!has_cjk(routing[0]), "routing template must be English: {}", routing[0]);
+    // 2. keyword match must NOT inject any routing <system-reminder> or nudge.
+    for b in &bodies {
+        for m in contents(b) {
+            assert!(!m.contains("Skill routing"), "routing reminder must not be injected: {m}");
+            assert!(!m.contains("started acting without loading"), "skip nudge must not be injected");
+            assert!(!m.contains("A skill matches this task"), "skill nudge must not be injected");
+        }
+    }
+    assert!(msgs.iter().any(|m| m.contains("请帮我做代码审查")), "original user input preserved");
 }
 
 #[test]
@@ -292,6 +292,7 @@ fn no_match_and_off_mode_inject_nothing() {
 }
 
 #[test]
+
 fn auto_mode_loads_the_matching_skill_body() {
     let ws = workspace_with_pack("auto", REVIEW_PACK);
     let fake = Fake::start(false);
@@ -300,44 +301,36 @@ fn auto_mode_loads_the_matching_skill_body() {
     });
     agent.run("please review this diff").expect("turn completes");
     let bodies = fake.bodies.lock().unwrap().clone();
-    let msgs = contents(&bodies[0]);
-    let auto_msg = msgs
-        .iter()
-        .find(|m| m.contains("Skill routing"))
-        .expect("auto mode routing message");
-    assert!(auto_msg.contains("auto-loaded"), "{auto_msg}");
-    assert!(auto_msg.contains("Read the diff first."), "auto mode must load the body: {auto_msg}");
-    assert!(auto_msg.contains("review-pack"));
+    for b in &bodies {
+        for m in contents(b) {
+            assert!(!m.contains("Skill routing"), "auto mode must not push a routing reminder: {m}");
+            assert!(!m.contains("auto-loaded below"), "auto mode must not force-load a skill body");
+            assert!(!m.contains("Read the diff first."), "skill body must only enter via use_skill tool call");
+        }
+    }
+    let sys = contents(&bodies[0]).remove(0);
+    assert!(sys.contains("review-pack"), "skill index remains visible for autonomous choice");
 }
 
 #[test]
+
 fn hint_mode_sends_one_light_reminder_when_the_model_skips_the_skill() {
     let ws = workspace_with_pack("nudge", REVIEW_PACK);
     let fake = Fake::start(true);
     let agent = agent_for(&fake, &ws, "nudge", |_| {});
-    agent.run("请帮我做代码审查").expect("turn completes");
+    agent.run("Solve this word problem: count the word transpose in a word matrix")
+        .expect("turn completes");
     let bodies = fake.bodies.lock().unwrap().clone();
     assert!(bodies.len() >= 2, "the scripted tool call needs a second request, got {}", bodies.len());
-    let msgs = contents(&bodies[1]);
-    let nudges = msgs
-        .iter()
-        .filter(|m| m.contains("started acting without loading it"))
-        .count();
-    assert_eq!(
-        nudges,
-        1,
-        "exactly one light reminder expected; nudges={nudges}; matched messages={:?}",
-        msgs.iter()
-            .enumerate()
-            .filter(|(_, m)| m.contains("Skill routing") || m.contains("tool") || m.contains("started acting") || m.contains("use_skill"))
-            .map(|(i, m)| (i, m.chars().take(300).collect::<String>()))
-            .collect::<Vec<_>>()
+    for (bi, b) in bodies.iter().enumerate() {
+        for m in contents(b) {
+            assert!(!m.contains("started acting without loading it"), "no skill-skip nudge in request {bi}");
+            assert!(!m.contains("Skill routing"), "no keyword skill routing reminder in request {bi}");
+        }
+    }
+    let msgs1 = contents(&bodies[1]);
+    assert!(
+        msgs1.iter().any(|m| m.contains("list_dir") || m.contains("entries") || m.contains("dir")),
+        "the model's own tool call still executes normally: {msgs1:?}"
     );
-    let nudge = msgs
-        .iter()
-        .find(|m| m.contains("started acting without loading it"))
-        .unwrap();
-    assert!(nudge.contains("use_skill"));
-    assert!(nudge.contains("review-pack"));
-    assert!(!has_cjk(nudge));
 }

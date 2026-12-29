@@ -861,6 +861,7 @@ fn run_queued_turn(core: &Arc<Core>, rt: &Arc<SessionRuntime>, row: TurnRow) {
         add_dirs: Vec::new(),
         temperature: None,
         output_schema: None,
+        prompt_mode: close_core::atelier_prompts::PromptMode::Normal,
         turn_id: Some(turn_id.clone()),
         ask_router: None,
         approval_router: Some(approval_router),

@@ -1,6 +1,6 @@
-# Close Agent — User Manual (5.1.x)
+# Close Agent — User Manual (5.2.x)
 
-> **Version**: 5.1.x (exact build version: `close --version`)
+> **Version**: 5.2.x (exact build version: `close --version`)
 > **Audience**: end users of the desktop GUI, terminal TUI and `close` CLI
 > **Scope**: what this build actually does. Known gaps are listed in [§13](#13-known-limits-and-gaps); the capability matrix lives in [CAPABILITY-MATRIX.md](./CAPABILITY-MATRIX.md).
 
@@ -14,7 +14,7 @@
 6. [Safety and approvals](#6-safety-and-approvals)
 7. [Changes, undo and deliverables](#7-changes-undo-and-deliverables)
 8. [Workspace panel](#8-workspace-panel)
-9. [Plans, advisor and Close mode](#9-plans-advisor-and-close-mode-beta)
+9. [Plans, advisor and Atelier](#9-plans-advisor-and-atelier)
 10. [Skills, MCP, plugins and LSP](#10-skills-mcp-plugins-and-lsp)
 11. [CLI and TUI reference](#11-cli-and-tui-reference)
 12. [Data, updates and troubleshooting](#12-data-updates-and-troubleshooting)
@@ -206,11 +206,11 @@ Background jobs (from the shared `bg_*` tools, available in GUI/CLI/TUI) appear 
 
 ---
 
-## 9. Plans, advisor and Close mode (Beta)
+## 9. Plans, advisor and Atelier
 
 - **Todo list / plan**: the agent uses `todo_write` for multi-step work. Completing an item requires evidence (observed file change, exit code 0, or read-back). Plan mode shows the plan strip and restricts tools to read-only.
 - **Advisor**: a second model that reviews plans, stuck states and risky choices; it never edits files. It must be a different model from the worker — same profile or same model id skips review and records an `advisor_skipped` event with the actual reason (same model, profile missing, provider failure, not configured), shown in the transcript. Configure in **Settings → Advisor** or CLI `close advisor status|ask|use|on|off`.
-- **Close mode (Beta)**: an items → tasks → brief workflow. The GUI exposes it under the **Close** Beta tab/rail; CLI `close item list|show|new|dispatch` and `close close [GOAL] [--status] [--wait] [--json]`. `item dispatch` and item tools require the running desktop app (a CLI process is not the agent). There is no automatic decomposition and no remote component.
+- **Atelier (local autonomy and orchestration)**: the formal mode for contract-driven local work — Frame → Forge → Prove → Land → Distill with frozen contract cards, executable acceptance checks, an append-only hash-chained ledger, witness-driven repair and a read-only mission workspace. CLI `close super "<goal>"` and `close mission list|show|read|events|pause|resume|stop|promotions`; GUI: the **Atelier** sidebar entry opens the mission workspace (missions, budget bars, contract/witness cards, receipts). The legacy Close conversation mode (items → tasks → brief) is disabled in the GUI; `close item list|show|new|dispatch` and `close close [GOAL] [--status] [--wait] [--json]` remain only as compatibility shims.
 
 ---
 
@@ -274,7 +274,8 @@ Run `close --help` or `close <command> --help` for exact flags. Main commands:
 | `close tasks [--all] [ID]` | Tasks in other conversations (shared ledger) |
 | `close usage [--days N] [--json]` | Token-usage ledger |
 | `close update check\|install\|sign` | Manifest-signed self-update (Ed25519 manifest + sha256) / manifest signing |
-| `close item list\|show\|new\|dispatch` / `close close [GOAL] [--status] [--wait] [--json]` | Close mode (Beta) |
+| `close super <goal>` / `close mission list\|show\|read\|events\|pause\|resume\|stop\|promotions` | Atelier (formal local autonomy/orchestration mode) |
+| `close item list\|show\|new\|dispatch` / `close close [GOAL] [--status] [--wait] [--json]` | Legacy Close mode (compatibility shims; disabled in the GUI) |
 | `close eval`, `close fix`, `close map`, `close evolve` | Eval suite, bounded repair loop, repository map, self-evolution demo |
 
 ### TUI
@@ -322,7 +323,7 @@ Bare `close` opens a three-pane ratatui TUI. Slash commands (33, with Tab comple
 ## 13. Known limits and gaps
 
 - **Kernel sandbox limits**: Windows ACL and older Landlock ABIs report `partial` enforcement; a host with no usable backend reports `policy-only` and fails confined calls closed.
-- **Local daemon scope**: `close serve` is TCP-only (protocol 1.2 with `authenticate` + `hello`, `serve.db` persisted queue/event log); approval waits do not survive restart and the event log has no ring eviction. `close app` remains the desktop entry; `close attach` talks to a running app; Close mode dispatch and GUI tools require the running app.
+- **Local daemon scope**: `close serve` is TCP-only (protocol 1.2 with `authenticate` + `hello`, `serve.db` persisted queue/event log); approval waits do not survive restart and the event log has no ring eviction. `close app` remains the desktop entry; `close attach` talks to a running app; GUI tools require the running app, while Atelier `close super` / `close mission` run fully from the CLI.
 - **No IDE extension**; LSP is symbol lookup only.
 - **No remote extension store**; plugins/skills/MCP are installed from local files, with a local `index.json` market index for plugins (no remote fetch).
 - **Automation limits**: schedule time zones use fixed offsets plus a table of common IANA names (no full tzdata/DST transitions); RRULE is a bounded subset (SECONDLY/BYSECOND/BYYEARDAY/BYWEEKNO rejected); `workflow` is a declarative JSON DAG (agent/tool/shell/map), not a JS/PTC sandbox runtime; webhook rule secrets are stored in plaintext in a local JSON file and delivery is at-least-once.
@@ -335,7 +336,7 @@ Bare `close` opens a three-pane ratatui TUI. Slash commands (33, with Tab comple
 - **TUI has 33 slash commands** (with `/changes`, `/automation`, `/steer`, `/inject`, `/followup`); compact and not remappable.
 - **PTY in `unified_exec`** only on platform-native + Unix builds.
 - **No native desktop notifications / tray badges**.
-- **Close mode is Beta** and requires the running desktop app for dispatch.
+- **Legacy Close mode**: disabled in the GUI (no Close entry, tab or task rail); its CLI commands remain as compatibility shims and are superseded by Atelier. Atelier parallel Artisan turns only overlap execution; verification, Inspector, repair and landing run deterministically after join.
 - **Update trust**: macOS builds are ad-hoc signed (not notarized), Windows builds self-signed; update manifests still depend on the configured trusted signing key.
 
 ## 14. FAQ
@@ -344,7 +345,7 @@ Bare `close` opens a three-pane ratatui TUI. Slash commands (33, with Tab comple
 A: Local features (sessions, journal, undo, files, plan ledger) are local. Model calls go to the endpoint you configure; tool egress can be restricted with Settings → Safety → Outbound network (`log` default or `strict` allowlist). `close update` is the only other network user and only runs when configured.
 
 **Q: Can I use it only from the terminal?**  
-A: Yes for chat/TUI/CLI, sessions, full-text search, files, undo, models, skills, plugins, MCP server, export, usage and the shared tool surface (`recall`, `bg_*`, Close orchestration tools). Close mode dispatch still requires the running desktop app; start `close app` for that.
+A: Yes for chat/TUI/CLI, sessions, full-text search, files, undo, models, skills, plugins, MCP server, export, usage, Atelier (`close super` / `close mission`) and the shared tool surface (`recall`, `bg_*`, orchestration tools). GUI panels and the legacy Close compatibility shims require the running desktop app.
 
 **Q: How many tools does the agent see?**  
 A: `close tools` lists the shared registry: 79 model-visible tools in the GUI = 61 model-facing built-ins + 18 host-surface tools (`recall`, `memory_write`/`memory_search`/`memory_list`/`memory_delete`, `fork_agent`, `delegate_external_agent`, Close orchestration `close_*`, `bg_*`, `lsp_bridge`, `mcp_bridge`), with 84 built-in names registered (4 legacy aliases + 19 retired implementations stay callable; read_media is injected on the wire only when the model declares video/audio input) and configured MCP/plugin tools joining dynamically — the same path used by GUI, `close ask` and the TUI. Use `close tools --all` or `tool_help` for schemas.

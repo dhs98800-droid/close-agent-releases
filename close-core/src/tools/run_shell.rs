@@ -62,18 +62,18 @@ impl Tool for RunShellTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "run_shell".into(),
-            description: "Run a shell command. It runs in a working directory; commands include npm/pytest/go/tsc/make/git/python and others; the timeout defaults to [tools] default_tool_timeout_secs (120s) and may be raised up to [tools] max_tool_timeout_secs (3600s); on timeout the process tree is killed and the CALL fails (the turn continues). Optional stdin, per-command env vars, and live streaming. Use this to run tests, linters, type-checkers and builds that are not python/cargo."
+            description: "Run a shell command in a working directory and return exit code and output. Use for builds, tests, scripts, and git. Not for reading or editing files (use file tools). Returns exit code, stdout, and stderr; a timeout kills the process tree and fails the call."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["command"],
                 serde_json::json!({
                     "command": { "type": "string", "description": "Shell command to run (e.g. \"npm test\" or \"python -m pytest -q\")" },
                     "dir": { "type": "string", "description": "Working directory (default: current)" },
-                    "timeout": { "type": "integer", "description": "Timeout seconds (default from [tools] default_tool_timeout_secs, capped by [tools] max_tool_timeout_secs)" },
+                    "timeout": { "type": "integer", "description": "Timeout seconds (default from config, capped by max_tool_timeout_secs)." },
                     "stdin": { "type": "string", "description": "Optional text piped to the command's stdin" },
                     "env": { "type": "object", "description": "Optional environment variables for this command, e.g. {\"NODE_ENV\":\"test\"}" },
-                    "sandbox_permissions": { "type": "string", "enum": ["workspace-write", "danger-full-access"], "description": "The narrowest wider sandbox mode for a one-shot retry of the exact command the sandbox just denied; the retry asks the user for approval. Valid only together with justification." },
-                    "justification": { "type": "string", "description": "One-sentence reason shown to the user when sandbox_permissions asks for a one-shot escalation." }
+                    "sandbox_permissions": { "type": "string", "enum": ["workspace-write", "danger-full-access"], "description": "One-shot wider sandbox to retry a sandbox-denied command; requires justification." },
+                    "justification": { "type": "string", "description": "One-sentence reason for the user approval prompt." }
                 }),
             ),
         }

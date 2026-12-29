@@ -197,7 +197,7 @@ pub struct Plan {
 /// The computed progress of a plan. Never stored: always derived.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
-    /// Completed AND evidenced.
+    /// Items with status Completed (v5.2.0).
     pub done: usize,
     /// Live items (cancelled ones are not part of the plan any more).
     pub total: usize,
@@ -300,7 +300,6 @@ use store::load_from_disk;
 pub use store::observe;
 use store::persist_enabled;
 pub use store::plan_for;
-pub use store::prompt_block_for;
 pub use store::reset;
 pub use store::reset_all;
 pub use store::resolve_task;

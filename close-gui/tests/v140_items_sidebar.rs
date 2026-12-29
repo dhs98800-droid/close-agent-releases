@@ -74,7 +74,7 @@ fn entries_remain_real_and_minimal() {
     // MCP manager (mcp) and the local extensions market (extensions). Both
     // gate on their panel object, so they are real entries, not placeholders.
     assert_eq!(js.matches("id: \"").count(), 4, "exactly four real entries");
-    assert!(js.contains("id: \"close\""));
+    assert!(js.contains("id: \"atelier\""));
     assert!(js.contains("id: \"workspace\""));
     assert!(js.contains("id: \"mcp\""));
     assert!(js.contains("id: \"extensions\""));
@@ -83,7 +83,7 @@ fn entries_remain_real_and_minimal() {
     for fake in ["cron", "websites", "miniapp", "remote"] {
         assert!(!js.contains(&format!("id: \"{fake}\"")), "no fake entry: {fake}");
     }
-    assert!(js.contains("/api/close/session"), "Close must open its conversation");
+    assert!(js.contains("CloseMissions") || js.contains("openAtelier"), "Atelier entry must open the mission workspace");
     assert!(!js.contains("CloseItems"), "the old panel API must be gone");
 }
 
@@ -131,7 +131,8 @@ fn the_runtime_injects_the_orchestrator_contract_only_for_close() {
         rt.contains("map(|k| k == \"close\")"),
         "the prompt must be gated on kind=close"
     );
-    assert!(rt.contains("crate::close_ops::CLOSE_PROMPT"));
+    assert!(rt.contains("if is_close && !is_close_summary {\n        system_prompt.push_str(crate::close_ops::CLOSE_PROMPT);"), "legacy CLOSE_PROMPT must stay gated to legacy is_close only");
+    assert!(!rt.contains("close_mcp::prompt_sections()"), "MCP instructions must not be pushed into system prompts");
 }
 
 #[test]

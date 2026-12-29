@@ -1943,3 +1943,32 @@ fn a_non_sse_stream_fallback_keeps_a_length_finish_reason() {
             .collect::<Vec<_>>()
     );
 }
+
+
+#[test]
+fn core_wire_tools_serialize_full_four_element_description_and_compact_schema() {
+    let reg = crate::tool::ToolRegistry::new();
+    crate::tools::register_builtins(&reg);
+    let tools: Vec<ToolSpec> = crate::agent::CORE_WIRE_TOOLS
+        .iter()
+        .map(|n| reg.spec(n).unwrap())
+        .collect();
+    let req = ChatRequest {
+        model: "stub".into(),
+        messages: vec![crate::provider::ChatMessage::user("hi")],
+        tools,
+        max_tokens: None,
+        temperature: None,
+        reasoning: false,
+        reasoning_effort: None,
+        vision: Vec::new(),
+    };
+    let (_, wire) = build_wire_request(&req, "http://127.0.0.1:9/v1", false, "");
+    assert_eq!(wire.tools.len(), crate::agent::CORE_WIRE_TOOLS.len());
+    for w in &wire.tools {
+        let spec = reg.spec(&w.function.name).unwrap();
+        assert_eq!(w.function.description, crate::tool_docs::wire_summary(&spec.name, &spec.description));
+        assert_eq!(w.function.description, spec.description.trim());
+        assert_eq!(w.function.parameters, crate::tool_docs::compact_schema(&spec.parameters));
+    }
+}

@@ -433,15 +433,15 @@ impl Tool for GrepFilesTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "grep_files".into(),
-            description: "Search file contents by regex. The query is a REGEX (Rust syntax): 'fn \\w+\\(', 'Foo|Bar', '^import'. .gitignore (including nested ones, a parent directory's, and .ignore files) decides what is skipped, so build output the repository ignores is not searched and a directory it does not ignore is. Returns matching lines with file:line and surrounding context."
+            description: "Search file contents with a regex and return matching file:line rows. Use to locate text across files; respects .gitignore. Not for reading a known range (read_file). Returns matching lines with context and truncation note; read-only."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["query"],
                 serde_json::json!({
-                    "query": { "type": "string", "description": "Regex to search. A query that is not a valid regex is searched as plain text, so literal queries keep working" },
+                    "query": { "type": "string", "description": "Regex to search; invalid regex falls back to plain text match." },
                     "dir": { "type": "string", "description": "Optional root DIRECTORY (default cwd; never a file path)" },
                     "context": { "type": "integer", "description": "Lines of context around each match (default 2)" },
-                    "include": { "type": "string", "description": "Only search files matching this glob, e.g. *.rs (default: every file the repository does not ignore)" },
+                    "include": { "type": "string", "description": "Only search files matching this glob, e.g. *.rs." },
                     "max_results": { "type": "integer", "description": "Max matches to show (default 50, or [tools] grep_max_results)" }
                 }),
             ),

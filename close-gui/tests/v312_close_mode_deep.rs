@@ -516,32 +516,40 @@ async fn close_state_reports_a_db_error_instead_of_an_empty_item() {
 }
 
 // ---------------------------------------------------------------------------
-// 11. The empty Close list offers creating a CLOSE conversation, and the rail
-//     copy no longer points at a removed dispatch form.
+// 11. v5.1.1: the legacy Close list entry is retired from the GUI; the Atelier
+//     entry replaces it and opens the mission workspace. The old "empty Close
+//     list creates a Close conversation" path must be gone.
 // ---------------------------------------------------------------------------
 #[test]
-fn empty_close_list_creates_a_close_conversation_and_copy_is_honest() {
+fn legacy_close_list_is_retired_and_atelier_entry_replaces_it() {
     let web = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("web");
     let tools = std::fs::read_to_string(web.join("app-tools.js")).unwrap();
-    let block = tools
-        .split("var hintAction = (kindFilter === \"close\"")
+    let hint = tools
+        .split("var hintWanted = filtered.length === 0 && searching;")
         .nth(1)
-        .expect("close empty-state block");
-    let block = &block[..block.find("function renderRows").unwrap_or(block.len())];
+        .expect("empty-state block");
+    let hint = &hint[..hint.find("function renderRows").unwrap_or(hint.len())];
     assert!(
-        block.contains("SidebarIA.openClose(true)"),
-        "the empty Close list must create a Close conversation, not an ordinary chat: {block}"
+        !hint.contains("SidebarIA.openClose") && !hint.contains("side.close.new"),
+        "the retired Close list must not create Close conversations: {hint}"
     );
-    assert!(
-        block.contains("side.close.new"),
-        "the empty Close list needs its own 'new Close session' label"
-    );
+    let ia = std::fs::read_to_string(web.join("sidebar-ia.js")).unwrap();
+    assert!(ia.contains("id: \"atelier\""), "the sidebar must expose the Atelier entry");
+    assert!(ia.contains("openAtelier") && ia.contains("CloseMissions.open"), "the entry opens the Atelier workspace");
+    assert!(!ia.contains("/api/close/session"), "the GUI must not create legacy Close conversations");
+    assert!(ia.contains("new-atelier-option"), "the new-task menu must offer Atelier");
+    let html = std::fs::read_to_string(web.join("index.html")).unwrap();
+    assert!(html.contains("id=\"new-atelier-option\""), "Atelier option must be in the new-task menu");
+    assert!(!html.contains("new-close-option"), "the old Close option must be gone");
+    assert!(!html.contains("data-kind=\"close\""), "the old Close list tab must be gone");
     let app = close_gui::server::app_js_source();
     assert_eq!(
         app.matches("\"side.close.new\":").count(),
         2,
         "side.close.new must exist in both dictionaries"
     );
+    assert!(app.contains("\"side.close.new\": \"New Atelier session\""), "en label names Atelier");
+    assert!(app.contains("\"side.close.new\": \"新建 Atelier 会话\""), "zh label names Atelier");
     assert!(
         !app.contains("dispatch one below") && !app.contains("在下面派一个"),
         "the read-only rail has no dispatch form below; the old copy was misleading"

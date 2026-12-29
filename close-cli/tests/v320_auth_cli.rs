@@ -87,9 +87,29 @@ fn auth_set_stores_a_keyring_reference_and_provider_resolves_it() {
     std::thread::spawn(move || {
         for stream in listener.incoming().take(1) {
             let Ok(mut s) = stream else { continue };
-            let mut buf = [0u8; 16384];
-            let n = s.read(&mut buf).unwrap_or(0);
-            let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_string());
+            s.set_read_timeout(Some(std::time::Duration::from_secs(15))).ok();
+            let mut acc: Vec<u8> = Vec::new();
+            let mut tmp = [0u8; 8192];
+            loop {
+                let n = match s.read(&mut tmp) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                acc.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = acc.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&acc[..pos]).to_string();
+                    let clen = head.lines()
+                        .find_map(|l| {
+                            let l = l.to_ascii_lowercase();
+                            l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if acc.len() >= pos + 4 + clen {
+                        break;
+                    }
+                }
+            }
+            let _ = tx.send(String::from_utf8_lossy(&acc).to_string());
             let payload = serde_json::json!({
                 "id": "c", "object": "chat.completion", "created": 1, "model": "stub",
                 "choices": [{"index": 0, "delta": {"role": "assistant", "content": "secret ok\n[DONE]"}, "finish_reason": "stop"}]

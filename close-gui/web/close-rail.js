@@ -20,6 +20,15 @@
   // state of each expandable block survives a real redraw.
   var lastSignature = null;
 
+  // v5.1.1: the legacy Close conversation mode is disabled in the product GUI
+  // (close-missions.js sets CloseAtelierMode.legacyCloseEnabled = false).
+  // Evaluating the rail in isolation keeps the legacy default so the historical
+  // rail unit harnesses remain meaningful.
+  function legacyCloseModeEnabled() {
+    return !(typeof window !== "undefined" && window &&
+             window.CloseAtelierMode && window.CloseAtelierMode.legacyCloseEnabled === false);
+  }
+
   // v1.7.1: the app-server protocol stream is the primary feed. The poll is
   // only the fallback — and while the stream is healthy it is not even armed,
   // so two sources can never fight over the same row.
@@ -178,6 +187,7 @@
     lastSignature = null;
     resetFeed();
     if (!id) { hide(); return; }
+    if (!legacyCloseModeEnabled()) { hide(); return; }
     refresh();
     syncFeedMode();
   }
@@ -298,7 +308,7 @@
           return;
         }
         feed.failing = false;
-        var isClose = !!data.close;
+        var isClose = legacyCloseModeEnabled() && !!data.close;
         applyCloseMode(isClose);
         if (!isClose) { hideRail(); stopPolling(); disarmHealthCheck(); return; }
         // The turn is over: this poll is the authoritative snapshot, so the plan

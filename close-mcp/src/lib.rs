@@ -99,6 +99,19 @@ pub fn register_with_config(registry: &ToolRegistry, config: &McpConfig) -> Vec<
     manager::register_configured(registry, config)
 }
 
+/// Resource-server name list ONLY (no third-party `instructions`). Safe to
+/// place in a system prompt because it contains server names and Close tool
+/// names, never server-authored instruction prose (v5.2.0).
+pub fn resource_servers_prompt_section() -> String {
+    resources::resource_servers_section()
+}
+
+/// Instructions published by connected servers, for on-demand UNTRUSTED data
+/// context (user channel or tool output), never system instruction text.
+pub fn mcp_instructions_for_context() -> String {
+    resources::instructions_section()
+}
+
 /// Prompt sections for connected servers: literal instructions plus the
 /// resource-server name list. Empty when no server published either.
 pub fn prompt_sections() -> String {

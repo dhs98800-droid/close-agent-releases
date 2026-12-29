@@ -1,10 +1,10 @@
 # Close Agent
 
-> Copyright (c) 2026 Cognition Assembly. Dual-licensed under Apache-2.0 OR MIT.
+> Copyright (c) 2026 NullVektor. Dual-licensed under Apache-2.0 OR MIT.
 
 Close Agent is a local-first AI agent workbench for macOS, Windows and Linux (Linux is a declared target; see [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md)): a Tauri desktop GUI, a terminal TUI and a `close` CLI that share one conversation store, one tool registry and one change journal. It runs against any chat-completions, native-messages or inline-data compatible endpoint — local or self-hosted — and keeps sessions, file backups and undo history on your machine.
 
-> **Version scope**: this page describes the **4.5.x** series. The exact version of a build is whatever `close --version` reports. Dated release records live in the `CHANGELOG-*.md` files and are historical documents; they are not rewritten when capabilities change.
+> **Version scope**: this page describes the **5.1.x** series. The exact version of a build is whatever `close --version` reports. Dated release records live in the `CHANGELOG-*.md` files and are historical documents; they are not rewritten when capabilities change.
 
 ## Install and first launch
 
@@ -87,10 +87,10 @@ The same registration path (`close-gui/src/tool_surface.rs`) is shared by the GU
 - Deliverables — files created/modified/trashed by a conversation — are listed in the GUI deliverables panel and derived from the journal/manifest.
 - Backups that cannot be protected (above size caps or excluded binaries) are reported explicitly in the tool output and change metadata, not silently presented as undoable.
 
-### Plans, advisor and Close mode (Beta)
+### Plans, advisor and Atelier
 - `todo_write` + the plan ledger gate checklist completion on observed edits/commands/read-back evidence. The GUI shows a plan strip and Plan mode is read-only.
 - An optional **advisor** (second model) reviews plans and risky choices; it must differ from the worker model, and a skipped review is rendered as `advisor_skipped` with the actual reason.
-- **Close** mode (labelled Beta) adds items → tasks → brief with `close item list|show|new|dispatch` and `close close [GOAL] [--status] [--wait] [--json]`. Dispatch requires the desktop app to be running. It is an optional workflow on top of the normal chat, not a separate product.
+- **Atelier** is the formal local autonomy and orchestration mode: Frame → Forge → Prove → Land → Distill with frozen contract cards, executable acceptance checks, an append-only hash-chained ledger, a durable mission view and witness-driven repair. CLI: `close super "<goal>"` and `close mission list|show|read|events|promotions|pause|resume|stop`; GUI: the **Atelier** sidebar entry opens the mission workspace (missions, budget bars, contract/witness cards, receipts). The legacy Close conversation mode is disabled in the GUI (no Close tab, entry or task rail); `close close` and `close item` remain only as compatibility CLI shims.
 
 ### Workspace right panel
 Six tabs: **Browser**, **Files**, **Canvas**, **Side chat**, **Terminal · Review**, **Sub-agents**. `workspace_open/read/act` drive the embedded browser; the review tab shows this turn's created/modified/deleted files with per-file diffs.
@@ -149,7 +149,7 @@ Every mutating tool goes through ONE policy layer (`close-core/src/sandbox/` + `
 
 ## Known limitations and roadmap
 
-Known gaps in 4.4.x stay listed here — they are not hidden, and they are not the
+Known gaps in 5.1.x stay listed here — they are not hidden, and they are not the
 front-page pitch. Items labelled **roadmap** are tracked for upcoming releases;
 those also labelled **good first issue** are scoped for new contributors:
 
@@ -166,7 +166,7 @@ those also labelled **good first issue** are scoped for new contributors:
 - **TUI command surface** has 33 slash commands with Tab completion and `/help <command>`; it remains compact and is not remappable.
 - **Kernel sandbox boundaries**: Windows ACL enforcement is reported as `partial` (hard-link, unconfined-read and AppContainer-ACL limits) and Landlock ABI 1–2 is `partial`; Linux without bwrap/Landlock, macOS without `sandbox-exec` or Windows without the runner fail closed. PTY support in `unified_exec` is limited to the opt-in `platform-native` feature + Unix builds. — **roadmap** · **good first issue**: Landlock ABI 3+ and Windows ACL `full` enforcement.
 - **No native desktop notifications / tray badges**; sounds and in-app chips exist.
-- **Close mode is Beta**, dispatch requires the running desktop app, and the GUI still presents two workflows (Chat and Close) side by side. — **roadmap**: Close mode Phase 2.
+- **Legacy Close mode**: the old Close conversation mode is disabled in the GUI; its CLI shims (`close close`, `close item`) remain for compatibility and are superseded by Atelier. Atelier parallelism covers concurrent Artisan turns only; verification, Inspector, repair and landing run deterministically after join, and two driver processes driving one mission concurrently are unsupported. — **roadmap**: isolated worktrees per writable contract.
 - **Update signing and installers**: macOS builds are ad-hoc signed (not notarized), Windows builds use a self-signed certificate; distribution trust still relies on the configured manifest signing key. The macOS `app-bundle-zip` update asset is produced beside the DMG; Windows has no portable-zip update asset (manual NSIS installer only) and Linux targets are declared only, so neither publishes an auto-update asset yet. — **roadmap** · **good first issue**: notarized macOS builds and a real Windows code-signing certificate.
 - **Linux target is declared only**: `linux-x86_64` and `linux-aarch64` are `verified = false` in `build/targets.toml` (they compile in CI but are not release targets; see [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md)) — **roadmap** · **good first issue**: complete a real Linux end-to-end build and smoke test, then mark the target verified.
 
@@ -216,8 +216,11 @@ Run `close <command> --help` for exact flags. Common commands:
 | `close tasks [--all] [ID]` | Tasks running in other conversations |
 | `close usage [--days N] [--json]` | Local token-usage ledger |
 | `close update check\|install\|sign` | Manifest-signed self-update (Ed25519 manifest + sha256; installers ad-hoc/self-signed) |
-| `close item list\|show\|new\|dispatch` | Close (Beta) items / dispatch |
-| `close close [GOAL] [--status] [--wait] [--json]` | Close (Beta) conversation from the CLI |
+| `close item list\|show\|new\|dispatch` | Legacy Close items (compatibility only; use `close super` / `close mission`) |
+| `close close [GOAL] [--status] [--wait] [--json]` | Legacy Close conversation from the CLI (compatibility only; use `close super`) |
+| `close super <goal> [--json] [--no-verify] [--rework N] [--max-parallel N] [--approve-risk Lt] [--offline]` | Atelier mission: Frame → Forge → Prove → Land → Distill |
+| `close mission new <goal> --contracts FILE` | Create an Atelier mission with explicit frozen contracts from JSON |
+| `close mission list\|show\|dag\|deliverables\|approve\|read\|events\|pause\|resume\|stop\|promotions` | Atelier mission views and controls (DAG, evidence, budget, deliverables, approvals) |
 | `close doctor [--json]` | CLI/app/launcher wiring check with copyable next steps |
 | `close completions bash\|zsh\|fish` | Print a shell completion script |
 | `close self-test`, `close eval`, `close fix`, `close map`, `close evolve` | Runtime health, evals, bounded repair loop, repo map, self-evolution demo |
@@ -225,7 +228,7 @@ Run `close <command> --help` for exact flags. Common commands:
 ## GUI tour
 
 - **Top bar**: chat title, connection chip, sub-agent and background-job chips, update chip, context-usage chip, model chip, reasoning chip/effort selector, changes counter, terminal/deliverables/workspace/settings buttons.
-- **Sidebar**: brand, new task menu (**Close Agent** normal chat or **Close** Beta), new folder, categories, full-text search box (titles + message bodies, jump to hit), session list with kinds and pin/archive/delete actions, usage and settings.
+- **Sidebar**: brand, new task menu (**Close Agent** normal chat or **Atelier**), the **Atelier** entry (mission workspace), new folder, categories, full-text search box (titles + message bodies, jump to hit), session list with kinds and pin/archive/delete actions, usage and settings.
 - **Command palette and help**: press **Ctrl+K** for the command palette (filter in English or Chinese, run actions including export as JSON/Markdown), **?** for the help/shortcuts overlay, **Esc** to close; **Ctrl+Enter** sends, **Enter** / **Shift+Enter** inserts a newline (shortcuts are ignored during IME composition).
 - **Theme**: the top bar offers **light / dark / follow-system** themes (`#set-theme`); the choice is persisted and follow-system reacts to OS appearance changes, with dark styling applied through CSS variables.
 - **Settings tabs (9)**: Models, Usage, General, Safety, Advisor, Tools, Image generation, Services, Memory. Image generation has its own endpoint/model/key and is independent of the chat model; Services shows the service registry, plugin lifecycle, profile layers and config HMR; Memory lists/searches/adds/deletes long-term memories; Safety includes permission presets, project trust, keychain actions, outbound network policy and approval rules.
@@ -255,12 +258,15 @@ Run `close <command> --help` for exact flags. Common commands:
 - [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md) — platform-specific boundaries
 - [docs/v3/INSTALL.md](./docs/v3/INSTALL.md) — install, keychain prompts, uninstall/rollback, known limits
 - [BUILD.md](./BUILD.md) — build prerequisites and runtime manifest
+- [docs/CLI-GUI-PARITY-5.1.1.md](./docs/CLI-GUI-PARITY-5.1.1.md) — Atelier CLI/GUI parity matrix (mission create/DAG/evidence/budget/deliverables/approve/settings)
+- [CHANGELOG-5.2.0.md](./docs/CHANGELOG-5.2.0.md) — 5.2.0: dual-charter prompts (Set A single normal charter + Set B Atelier core and per-role cards), forced-verification gates retired, four-element tool contracts and cross-wire tool parity
+- [CHANGELOG-5.1.1.md](./docs/CHANGELOG-5.1.1.md) — 5.1.1: organization renamed to NullVektor (name collision notice in NOTICE.md), Atelier promoted to the formal local autonomy/orchestration mode replacing the retired Close mode in the GUI (CLI/help/i18n/docs/prompts synced), Atelier mission workspace entry + regression fixes, all-surface 5.1.1 version
 - [CHANGELOG-5.1.0.md](./docs/CHANGELOG-5.1.0.md) — 5.1.0: TUI transcript keeps prose, thinking and tool blocks in true arrival order; Ctrl+C commits the interrupted turn once; Atelier P1-P5 (contract bundles and bounded mission reads, parallel leases with write-set locks, deeper Prove gates and transactional land, Archivist/risk tiers/offline profiles, legacy bridge, GUI mission view)
 - [CHANGELOG-5.0.0.md](./docs/CHANGELOG-5.0.0.md) — 5.0.0: CLI runs Close mode without any GUI process, Close leaves Beta, Atelier local Super Agent P0 (`close super`), live folded activity summaries with persistent expand, undefined-event model narration, restored thinking-stream fade, English-only CLI and all-platform auto-update
 - [docs/ATELIER.md](./docs/ATELIER.md) — Atelier paradigm: contracts, append-only ledger, deterministic acceptance checks, witness-driven repair, recovery and roadmap
 - [CHANGELOG-4.5.0.md](./docs/CHANGELOG-4.5.0.md) — 4.5.0 prompt slimming (≥40% shorter model-visible system prompts and wire contracts), unified release/update configuration (dhs98800-droid/close-agent-releases), macOS app-bundle update asset, latest thinking-effort dialects, personal-path cleanup
 - [CHANGELOG-4.3.1.md](./docs/CHANGELOG-4.3.1.md) — 4.3.1 CLI TUI fixes: thinking blocks follow each tool call in arrival order (live, close ask text output and session replay), tool row/payload ellipsis adapts to the live terminal width and resize on every platform
-- [CHANGELOG-4.3.0.md](./docs/CHANGELOG-4.3.0.md) — 4.3.0 GUI approval binds the real tool call, Close unified pause and openable task table, CLI/GUI thinking display and Markdown rendering, CLI hides GUI-only visualization tools, documentation cleanup and Cognition Assembly copyright
+- [CHANGELOG-4.3.0.md](./docs/CHANGELOG-4.3.0.md) — 4.3.0 GUI approval binds the real tool call, Close unified pause and openable task table, CLI/GUI thinking display and Markdown rendering, CLI hides GUI-only visualization tools, documentation cleanup and NullVektor copyright
 - [CHANGELOG-4.2.2.md](./docs/CHANGELOG-4.2.2.md) — 4.2.2 cross-platform file drag-and-drop: native Tauri drop paths on Windows/macOS/Linux, folders/Unicode/Windows paths, HTML5 browser fallback, DMG delivery (no DMG ZIP)
 - [CHANGELOG-4.2.1.md](./docs/CHANGELOG-4.2.1.md) — 4.2.1 credential-slot fix: a newly saved key is no longer overwritten by a stale legacy key slot; GUI/CLI mirroring and cache consistency-recovery & status fixes, DMG+ZIP delivery
 - [CHANGELOG-4.2.0.md](./docs/CHANGELOG-4.2.0.md) — 4.2.0 CLI/GUI settings and command-surface parity, Close (Beta) polish, screenshot-tool residual notes
@@ -277,9 +283,13 @@ Run `close <command> --help` for exact flags. Common commands:
 
 Start with [CONTRIBUTING.md](./CONTRIBUTING.md), [AGENT_ATLAS.md](./AGENT_ATLAS.md) (directory/module map) and [docs/README.md](./docs/README.md) (documentation index). Engineering records, the automation/protocol/install docs and subsystem references live under `docs/v3/`, `docs/subsystems/` and `docs/cli/`; raw audit logs under `docs/evidence/` stay in the development tree only. Project governance and trademark rules are in [GOVERNANCE.md](./GOVERNANCE.md) and [TRADEMARK.md](./TRADEMARK.md); the ICLA is in [CONTRIBUTING.md](./CONTRIBUTING.md#contributor-license-agreement-icla).
 
+## Organization
+
+Close Agent is developed and maintained by **NullVektor**. The organization was formerly known under a different name; because that name was already in use by another organization / partner, the organization was formally renamed to **NullVektor** and all copyright, authorship and licence notices were updated. See [NOTICE.md](./NOTICE.md) for the full notice.
+
 ## License
 
-Copyright (c) 2026 Cognition Assembly.
+Copyright (c) 2026 NullVektor.
 
 Close Agent is dual-licensed under either of
 

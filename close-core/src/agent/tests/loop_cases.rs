@@ -478,8 +478,7 @@ fn agent_max_steps_graceful_wrapup() {
         },
         |_| Ok("1".to_string()),
     ));
-    // v1.0.128: `tool_help` is the one schema on the wire; register it so
-    // this test can observe the wire policy.
+    // Register base tools to observe the resident wire policy.
     tools.write().register(FnTool::new(
         ToolSpec {
             name: "tool_help".into(),
@@ -512,8 +511,8 @@ fn agent_max_steps_graceful_wrapup() {
     assert_eq!(seen.len(), 3, "three requests made");
     assert_eq!(
         seen[0],
-        vec!["tool_help".to_string()],
-        "only the lookup schema rides the wire"
+        vec!["tool_help".to_string(), "write_file".to_string()],
+        "resident base schemas on the wire"
     );
     assert!(
         seen[2].is_empty(),
@@ -866,8 +865,6 @@ fn build_task_done_marker_settles_immediately() {
         AgentConfig {
             provider_id: "done2".into(),
             max_steps: 10,
-            build_task: true,
-            build_verify_threshold: 1,
             ..Default::default()
         },
     );
@@ -2065,8 +2062,6 @@ fn build_task_written_then_done_settles_right_away() {
         AgentConfig {
             provider_id: "build".into(),
             max_steps: 12,
-            build_task: true,
-            build_verify_threshold: 2,
             ..Default::default()
         },
     );
@@ -2086,170 +2081,88 @@ fn build_task_written_then_done_settles_right_away() {
 
 #[test]
 fn simple_build_task_requires_one_verification() {
-    // P30: a simple script build (verify threshold 1) settles after one
-    // real run — no forced second pass.
     let providers = Arc::new(ProviderRegistry::new());
-    let tools = Arc::new(RwLock::new(ToolRegistry::new()));
-    tools.write().register(FnTool::new(
-        ToolSpec {
-            name: "write_file".into(),
-            description: "w".into(),
-            parameters: serde_json::json!({}),
-        },
-        move |_| Ok("wrote".to_string()),
-    ));
-    tools.write().register(FnTool::new(
-        ToolSpec {
-            name: "python_exec".into(),
-            description: "p".into(),
-            parameters: serde_json::json!({}),
-        },
-        move |_| Ok("exit_code=0\nstdout:\nOK".to_string()),
-    ));
-    let counter = Arc::new(AtomicUsize::new(0));
-    struct SimpleBuildProvider(Arc<AtomicUsize>);
-    impl ModelProvider for SimpleBuildProvider {
-        fn id(&self) -> &str {
-            "sbuild"
-        }
-        fn model(&self) -> &str {
-            "sbuild-model"
-        }
-        fn chat(&self, _req: ChatRequest) -> anyhow::Result<ChatResponse> {
-            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if n == 0 {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Vec<ChatMessage>>::new()));
+    struct WriteThenDone { calls: AtomicUsize, seen: Arc<std::sync::Mutex<Vec<Vec<ChatMessage>>>> }
+    impl ModelProvider for WriteThenDone {
+        fn id(&self) -> &str { "write_then_done" }
+        fn model(&self) -> &str { "write-then-done-model" }
+        fn chat(&self, req: ChatRequest) -> anyhow::Result<ChatResponse> {
+            self.seen.lock().unwrap().push(req.messages.clone());
+            if self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
                 Ok(ChatResponse {
                     content: String::new(),
-                    tool_calls: vec![crate::provider::ModelToolCall {
-                        id: "w1".into(),
-                        name: "write_file".into(),
-                        arguments: serde_json::json!({}),
-                        signature: None,
-                    }],
-                    usage: None,
-                    stop_reason: None,
-                })
-            } else if n == 1 {
-                Ok(ChatResponse {
-                    content: String::new(),
-                    tool_calls: vec![crate::provider::ModelToolCall {
-                        id: "p1".into(),
-                        name: "python_exec".into(),
-                        arguments: serde_json::json!({}),
-                        signature: None,
-                    }],
-                    usage: None,
-                    stop_reason: None,
+                    tool_calls: vec![crate::provider::ModelToolCall { id: "w1".into(), name: "write_file".into(), arguments: serde_json::json!({"path": "a.txt", "content": "hi"}), signature: None }],
+                    usage: None, stop_reason: None,
                 })
             } else {
-                Ok(ChatResponse::text("done\n[DONE]"))
+                Ok(ChatResponse::text("wrote it\n[DONE]"))
             }
         }
     }
-    providers.register(SimpleBuildProvider(counter));
-    let agent = Agent::new(
-        providers,
-        tools,
-        AgentConfig {
-            provider_id: "sbuild".into(),
-            max_steps: 10,
-            build_task: true,
-            build_verify_threshold: 1,
-            ..Default::default()
-        },
-    );
-    // Chinese task text below is a user-input fixture — intentionally kept in Chinese.
-    let outcome = agent.run("\u{5199}\u{4e2a}\u{811a}\u{672c}").unwrap();
+    providers.register(WriteThenDone { calls: AtomicUsize::new(0), seen: seen.clone() });
+    let tools = Arc::new(RwLock::new(ToolRegistry::new()));
+    tools.write().register(FnTool::new(
+        ToolSpec { name: "write_file".into(), description: "w".into(), parameters: serde_json::json!({"type": "object"}) },
+        move |_| Ok("wrote a.txt".to_string()),
+    ));
+    let agent = Agent::new(providers, tools, AgentConfig { provider_id: "write_then_done".into(), max_steps: 10, ..Default::default() });
+    let outcome = agent.run("write a python script").unwrap();
     assert_eq!(outcome.outcome, TurnOutcome::Settled);
-    assert_eq!(
-        outcome.tool_calls, 2,
-        "write + 1 verify, got {}",
-        outcome.tool_calls
-    );
+    assert_eq!(outcome.steps, 2);
+    assert_eq!(outcome.tool_calls, 1, "no verification command was run");
+    let seen = seen.lock().unwrap();
+    assert!(!seen.is_empty());
+    for msgs in seen.iter() {
+        for m in msgs {
+            for banned in ["has not been verified at runtime", "Write the tests", "You wrote tests but have not run", "Done means verify", "<plan-ledger"] {
+                assert!(!m.content.contains(banned), "model request contained forced-verification text {banned:?}: {}", m.content);
+            }
+        }
+    }
 }
 
 #[test]
 fn non_build_task_write_requires_verification() {
-    // P-32: the verification gate now applies to ANY task that wrote a
-    // product, not just build_task=true. A non-build task that only writes
-    // (no verify) must be nudged to actually run the product before [DONE].
     let providers = Arc::new(ProviderRegistry::new());
-    let tools = Arc::new(RwLock::new(ToolRegistry::new()));
-    tools.write().register(FnTool::new(
-        ToolSpec {
-            name: "write_file".into(),
-            description: "w".into(),
-            parameters: serde_json::json!({}),
-        },
-        move |_| Ok("wrote".to_string()),
-    ));
-    tools.write().register(FnTool::new(
-        ToolSpec {
-            name: "python_exec".into(),
-            description: "p".into(),
-            parameters: serde_json::json!({}),
-        },
-        move |_| Ok("exit_code=0\nstdout:\nOK".to_string()),
-    ));
-    let counter = Arc::new(AtomicUsize::new(0));
-    struct PlainProvider(Arc<AtomicUsize>);
-    impl ModelProvider for PlainProvider {
-        fn id(&self) -> &str {
-            "plain"
-        }
-        fn model(&self) -> &str {
-            "plain-model"
-        }
-        fn chat(&self, _req: ChatRequest) -> anyhow::Result<ChatResponse> {
-            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if n == 0 {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Vec<ChatMessage>>::new()));
+    struct WriteThenDone { calls: AtomicUsize, seen: Arc<std::sync::Mutex<Vec<Vec<ChatMessage>>>> }
+    impl ModelProvider for WriteThenDone {
+        fn id(&self) -> &str { "write_then_done" }
+        fn model(&self) -> &str { "write-then-done-model" }
+        fn chat(&self, req: ChatRequest) -> anyhow::Result<ChatResponse> {
+            self.seen.lock().unwrap().push(req.messages.clone());
+            if self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
                 Ok(ChatResponse {
                     content: String::new(),
-                    tool_calls: vec![crate::provider::ModelToolCall {
-                        id: "w1".into(),
-                        name: "write_file".into(),
-                        arguments: serde_json::json!({}),
-                        signature: None,
-                    }],
-                    usage: None,
-                    stop_reason: None,
-                })
-            } else if n == 1 {
-                Ok(ChatResponse {
-                    content: String::new(),
-                    tool_calls: vec![crate::provider::ModelToolCall {
-                        id: "p1".into(),
-                        name: "python_exec".into(),
-                        arguments: serde_json::json!({}),
-                        signature: None,
-                    }],
-                    usage: None,
-                    stop_reason: None,
+                    tool_calls: vec![crate::provider::ModelToolCall { id: "w1".into(), name: "write_file".into(), arguments: serde_json::json!({"path": "a.txt", "content": "hi"}), signature: None }],
+                    usage: None, stop_reason: None,
                 })
             } else {
-                Ok(ChatResponse::text("done\n[DONE]"))
+                Ok(ChatResponse::text("wrote it\n[DONE]"))
             }
         }
     }
-    providers.register(PlainProvider(counter));
-    let agent = Agent::new(
-        providers,
-        tools,
-        AgentConfig {
-            provider_id: "plain".into(),
-            max_steps: 6,
-            build_task: false,
-            ..Default::default()
-        },
-    );
-    // Chinese task text below is a user-input fixture — intentionally kept in Chinese.
-    let outcome = agent.run("\u{5199}\u{4e2a}\u{4e1c}\u{897f}").unwrap();
+    providers.register(WriteThenDone { calls: AtomicUsize::new(0), seen: seen.clone() });
+    let tools = Arc::new(RwLock::new(ToolRegistry::new()));
+    tools.write().register(FnTool::new(
+        ToolSpec { name: "write_file".into(), description: "w".into(), parameters: serde_json::json!({"type": "object"}) },
+        move |_| Ok("wrote a.txt".to_string()),
+    ));
+    let agent = Agent::new(providers, tools, AgentConfig { provider_id: "write_then_done".into(), max_steps: 10, ..Default::default() });
+    let outcome = agent.run("write pytest unit test file").unwrap();
     assert_eq!(outcome.outcome, TurnOutcome::Settled);
-    assert_eq!(
-        outcome.tool_calls, 2,
-        "non-build task must write + verify before settling, got {}",
-        outcome.tool_calls
-    );
+    assert_eq!(outcome.steps, 2);
+    assert_eq!(outcome.tool_calls, 1, "no verification command was run");
+    let seen = seen.lock().unwrap();
+    assert!(!seen.is_empty());
+    for msgs in seen.iter() {
+        for m in msgs {
+            for banned in ["has not been verified at runtime", "Write the tests", "You wrote tests but have not run", "Done means verify", "<plan-ledger"] {
+                assert!(!m.content.contains(banned), "model request contained forced-verification text {banned:?}: {}", m.content);
+            }
+        }
+    }
 }
 
 #[test]

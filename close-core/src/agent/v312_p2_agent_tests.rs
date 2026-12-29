@@ -54,7 +54,7 @@ fn p2_4_request_that_cannot_fit_is_refused_locally() {
     let err = ensure_request_fits(&msgs, 16)
         .expect_err("an over-window request must be refused before sending");
     let msg = err.to_string();
-    assert!(msg.contains("未发出超窗请求"), "{msg}");
+    assert!(msg.contains("over-window request"), "{msg}");
     assert!(ensure_request_fits(&msgs, 0).is_ok(), "0 means unlimited");
 }
 

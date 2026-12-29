@@ -310,8 +310,8 @@ pub fn fit_request_to_window(messages: &mut [ChatMessage], window: usize) -> boo
 ///
 /// Extracted so the gate itself is testable: it is the only thing standing
 /// between "the model stopped talking" and "the task is done".
-pub fn may_settle_on_evidence(idle_rounds: usize, turn_text: &str, has_verification: bool) -> bool {
-    idle_rounds >= 2 && !turn_text.trim().is_empty() && has_verification
+pub fn may_settle_on_evidence(idle_rounds: usize, turn_text: &str) -> bool {
+    idle_rounds >= 2 && !turn_text.trim().is_empty()
 }
 
 /// Token total of a transcript, using the same per-message accounting the plan

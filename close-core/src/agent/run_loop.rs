@@ -157,10 +157,7 @@ impl Agent {
         let floor = prompt_floor_tokens(&self.config.system_prompt, &floor_specs);
         if context_window > 0 && floor >= context_window {
             anyhow::bail!(
-                "上下文窗口装不下这一次请求，已停止，未发出任何请求。\n\
-                     需要至少 {floor} tokens（系统提示词 + {} 个工具声明 + 保留量），\
-                     但当前模型的窗口只有 {context_window} tokens。\n\
-                     可选做法：换一个窗口更大的模型（≥ {suggest}），或在设置里减少工具面。",
+                "Context window too small: request needs at least {floor} tokens (system prompt + {} tool declarations + reserve), model window is {context_window} tokens. Stopped without sending an over-window request. Choose a model with a larger window (>= {suggest}) or reduce loaded tools.",
                 floor_specs.len(),
                 suggest = floor.saturating_mul(2).max(32_768),
             );
@@ -175,36 +172,11 @@ impl Agent {
             .map(|m| m.content.clone())
             .unwrap_or_default();
 
-        // ── v4.1.0: skill routing hook (minimal wiring; logic in skill_route.rs) ──
-        // Match the CURRENT user request (last user message) against the skill
-        // catalog. On a hit, inject one model-visible context hint (or the
-        // loaded body in "auto" mode). No match / routing off adds zero bytes.
-        let skill_input = messages
-            .iter()
-            .rev()
-            .find(|m| {
-                if m.role != crate::provider::Role::User {
-                    return false;
-                }
-                // Skip context messages other hooks already appended after the
-                // task; route on the user's actual request.
-                let c = m.content.trim_start();
-                !(c.starts_with("[HOOK CONTEXT]")
-                    || c.starts_with("[hook context]")
-                    || c.starts_with("<system-reminder>"))
-            })
-            .map(|m| m.content.clone())
-            .unwrap_or_default();
-        let skill_plan = crate::skill_route::plan_turn(
-            &skill_input,
-            std::path::Path::new(&self.config.cwd),
-            &self.config.skill_route,
-        );
-        if let Some(ctx) = skill_plan.context.clone() {
-            messages.push(crate::provider::ChatMessage::user(ctx));
-        }
-        let mut skill_nudged = false;
-        let mut skill_used = false;
+        // v5.2.0 (P0): keyword-based skill routing NEVER injects a
+        // <system-reminder> or auto-loaded body into the conversation. Words like
+        // "word" in a math problem must not pull in the office skill. The skill
+        // catalog stays in the system prompt index and use_skill stays callable
+        // so the model chooses a skill on its own judgment.
 
         // v1.1.22: the per-turn advisor budget. Kept local to the run so two
         // conversations never share a counter.
@@ -274,33 +246,19 @@ impl Agent {
         // a VISIBLE note (never silently).
         let mut truncation_count = 0usize;
         const TRUNCATION_CONTINUE_CAP: usize = 4;
+        // v5.2.0 (P0): consecutive finish=length replies that produced neither
+        // visible text nor tool calls. Two in a row downshift reasoning effort on
+        // the 3rd request; three in a row trip the circuit breaker and stop.
+        let mut consecutive_empty_length = 0usize;
         // v3.0 R11-A: was the LAST reply the model produced cut by the output
         // token limit? Sticky across the turn, because the terminal state is
         // decided after the loop and must know whether the answer the user is
         // about to read is complete.
         let mut turn_reply_truncated = false;
-        // P29: build tasks must verify (run/read-back) their product before
-        // settling. This counter tracks verification-style tool runs that
-        // actually SUCCEEDED (ok=true) — a failed or trivially-succeeding run
-        // does not count toward the verification gate.
-        let mut verified_count = 0usize;
-        // v1.0.72 (audit P0-6): reads are tracked but never satisfy `needs_verify`.
+        // v5.2.0: verification obligations are never counted or gated here.
         let mut read_count = 0usize;
-        // P29: whether the model has actually written/modified the product yet
-        // (write_file/edit_file/delete_file) — the polish gate only applies
-        // after a real product exists.
-        let mut wrote_once = false;
-        // P-32: step index of the last verification run and last product write.
-        // If the newest write happened AFTER the newest verification, the
-        // product changed since it was last run — the verification is stale and
-        // must be re-done before the task may settle.
-        let mut last_write_step: usize = 0;
-        let mut last_verify_step: usize = 0;
-        // P2.1: whether a test file was written and whether a test command ran
-        // (pytest / cargo test / unittest). A task that explicitly asked for
-        // tests must have written AND run them before settling on [DONE].
+        // Only used to attribute a failed test run's output (never a completion gate).
         let mut tests_written = false;
-        let mut tests_run = false;
         // P17 task 1: recent normalized search queries for the saturation guard.
         let mut search_queries: Vec<String> = Vec::new();
         // P13 task 3: signatures the user "allowed once" this task — identical
@@ -754,16 +712,8 @@ impl Agent {
                     // v1.1.10: bounding can cut a tool pair in half, so the bound and the
                     // repair travel together — see `wire_messages`.
                     let mut req_messages = wire_messages(req_messages, context_window);
-                    // v3.0.6 (plan ledger): the plan is re-stated on EVERY request.
-                    //
-                    // The ledger is deliberately not a transcript message: compaction
-                    // rewrites messages, and a plan that lives in the transcript is
-                    // exactly what v3.0.5 lost. Re-reading it here means the model sees
-                    // the current steps, the computed progress and the last edit reason
-                    // even after the history was folded, and the GUI's resident panel is
-                    // fed from the same state instead of from a replayed argument.
-                    let plan_block = crate::plan_ledger::prompt_block_for(&self.config.task_id);
-                    inject_plan_block(&mut req_messages, plan_block.as_deref());
+                    // v5.2.0: todo lists stay in the plan store for the user panel;
+                    // they are never injected as Role::System prompt messages.
 
                     // ── v1.1 (P0-3a/3b): budget, pressure, compaction ───────────────
                     // Measure what is ABOUT TO BE SENT, publish how full it is, and — at
@@ -923,10 +873,8 @@ impl Agent {
                         let target = compaction_target(context_window, floor);
                         let Some(target) = target else {
                             anyhow::bail!(
-                            "上下文窗口没有可压缩的空间，已停止，未发出任何请求。\n\
-                             窗口 {context_window} tokens，其中 {floor} tokens 是系统提示词与工具声明（不可压缩）。\n\
-                             可选做法：换一个窗口更大的模型，或在设置里减少工具面。",
-                        );
+                            "Context window has no compressible space: window is {context_window} tokens, of which {floor} tokens are system prompt and tool declarations (non-compressible). Stopped without sending any request. Choose a model with a larger context window or reduce loaded tools.",
+                            );
                         };
                         // v3.0 R11-B1: the round is allowed (checked above); note the
                         // step so the pace is measured from THIS round, not from zero.
@@ -1000,10 +948,7 @@ impl Agent {
                         }
                         if !report.ladder_fits && over_window {
                             anyhow::bail!(
-                                "压缩后请求仍超出窗口，已停止，未发出超窗请求。\n\
-                             窗口 {context_window} tokens，不可压缩下界 {floor} tokens，\
-                             压缩后仍未装下（overflow={} chars）。\n\
-                             可选做法：换一个窗口更大的模型，或在设置里减少工具面。",
+                                "Context window still exceeded after compaction: window is {context_window} tokens, non-compactable floor is {floor} tokens (overflow={} chars). Stopped without sending an over-window request. Choose a larger-window model or reduce loaded tools.",
                                 report.ladder_overflow_chars,
                             );
                         }
@@ -1079,9 +1024,6 @@ impl Agent {
                             rebuild.push(ChatMessage::assistant(MAX_STEPS_PROMPT.to_string()));
                         }
                         req_messages = wire_messages(rebuild, context_window);
-                        // Compaction just rewrote the transcript; the ledger is not in
-                        // it, so re-attach the current plan to the rebuilt request.
-                        inject_plan_block(&mut req_messages, plan_block.as_deref());
                     } else if physical > context_window {
                         // v3.0 R11-B1: the request is genuinely over the window and no
                         // round is due (the pace or the cap says so). THIS is the only
@@ -1093,11 +1035,8 @@ impl Agent {
                         // window with room to spare was refused here — and the message
                         // quoted a number the provider would never have seen.
                         anyhow::bail!(
-                        "上下文仍然装不下，已停止，未发出超窗请求。\n\
-                         窗口 {context_window} tokens，不可压缩下界 {floor} tokens，\n\
-                         本次请求约 {physical} tokens；已压缩 {compactions} 次（每 {COMPACTION_COOLDOWN_STEPS} 步最多一次）。\n\
-                         这不是历史太长的问题：换更大窗口的模型，或减少工具面。",
-                    );
+                            "Context window exceeded: window is {context_window} tokens, non-compactable floor is {floor} tokens, request is about {physical} tokens after {compactions} compactions. Stopped without sending an over-window request. Choose a larger-window model or reduce loaded tools."
+                        );
                     }
                     // v3.1.2 (P2-4): the request that is actually about to be sent must
                     // fit its window; refusing here is local and names the numbers.
@@ -1210,7 +1149,11 @@ impl Agent {
                         // `steps <= 1` cost gate silently disabled thinking during all
                         // tool-calling turns, which looked like "it stopped thinking".
                         reasoning: self.config.reasoning,
-                        reasoning_effort: self.config.reasoning_effort,
+                        reasoning_effort: if consecutive_empty_length >= 2 {
+                            Some(crate::config::ReasoningEffort::Low)
+                        } else {
+                            self.config.reasoning_effort
+                        },
                         vision,
                     };
 
@@ -1582,6 +1525,9 @@ impl Agent {
                     }
 
                     let turn_text: String = answer[turn_start..].to_string();
+                    if !turn_truncated || !tool_calls.is_empty() || !turn_text.trim().is_empty() {
+                        consecutive_empty_length = 0;
+                    }
                     // P-fix: an assistant message MUST precede role=tool results even
                     // when the model emitted NO text (pure tool call) — DeepSeek rejects
                     // a tool message that does not follow an assistant.tool_calls echo.
@@ -1607,6 +1553,22 @@ impl Agent {
                                 .with_thinking_blocks(turn_thinking.clone()),
                             );
                         }
+                    } else if turn_truncated && !turn_reasoning.trim().is_empty() {
+                        // v5.2.0 (P0): a length-truncated reply whose tokens all went
+                        // into reasoning has empty content and no tool calls. Never
+                        // leave it out of history or push an empty assistant bubble:
+                        // put the preserved reasoning trace into assistant CONTENT so
+                        // every wire template sees it on the next request.
+                        let chars: Vec<char> = turn_reasoning.chars().collect();
+                        let start = chars.len().saturating_sub(8_000);
+                        let tail: String = chars[start..].iter().collect();
+                        let preserved = format!(
+                            "[Prior reasoning preserved from a reply cut off by the output token limit; use this progress directly instead of re-deriving it]\n{tail}"
+                        );
+                        messages.push(
+                            ChatMessage::assistant(preserved)
+                                .with_thinking_blocks(turn_thinking.clone()),
+                        );
                     }
 
                     // P25 task 4: the final step already ran the wrap-up turn — the
@@ -1802,11 +1764,21 @@ impl Agent {
                         // v3.0 R11-A: a truncated reply is not a finished one, whatever
                         // evidence the run already holds. The truncation branch below
                         // continues it instead.
+                        let zero_tool_impl =
+                            tool_calls_total == 0 && looks_like_implementation(&input);
+                        // Explicit [DONE] stays the normal stop signal. A turn that
+                        // actually recorded side effects or commands (even with no
+                        // passing check run) may also settle after two tool-free
+                        // rounds; pure talk without any recorded work still follows
+                        // the explicit-marker rule.
+                        let has_recorded_work = turn_evidence.file_count() > 0
+                            || !turn_evidence.as_evidence().commands.is_empty()
+                            || !turn_evidence.as_evidence().verified_reads.is_empty();
                         if !turn_truncated
-                        // v3.0 R14-A: the second settle path sits behind the same
-                        // failure judgement as the marker path above.
                         && !turn_evidence.has_unrecovered_failure()
-                        && may_settle_on_evidence(idle_rounds, &turn_text, turn_evidence.has_verification())
+                        && !zero_tool_impl
+                        && has_recorded_work
+                        && may_settle_on_evidence(idle_rounds, &turn_text)
                         {
                             tracing::info!(
                                 steps = steps,
@@ -1837,14 +1809,25 @@ impl Agent {
                         // finished answer either: auto-continue it, bounded.
                         if turn_truncated {
                             truncation_count += 1;
-                            if truncation_count > TRUNCATION_CONTINUE_CAP {
+                            if turn_text.trim().is_empty() && tool_calls.is_empty() {
+                                consecutive_empty_length += 1;
+                            }
+                            if truncation_count > TRUNCATION_CONTINUE_CAP
+                                || consecutive_empty_length >= 3
+                            {
                                 // Cap reached — end with a VISIBLE note (never silent).
                                 // v3.0 R11-A: the FIXED line. Same sentence in the UI
                                 // and in history, so a truncated answer is never
                                 // presented as a finished one.
+                                let extra = if consecutive_empty_length >= 3 {
+                                    " Three consecutive replies hit the output token limit during reasoning with no visible content, so automatic continuation stopped to avoid spinning in place. Lower reasoning effort or raise max_tokens to continue."
+                                } else {
+                                    ""
+                                };
                                 let note = format!(
-                                    "\n\n[Close] {}",
-                                    crate::turn_outcome::TRUNCATED_ANSWER_NOTE
+                                    "\n\n[Close] {}{}",
+                                    crate::turn_outcome::TRUNCATED_ANSWER_NOTE,
+                                    extra
                                 );
                                 answer.push_str(&note);
                                 if let Some(cb) = &self.on_text_delta {
@@ -1855,10 +1838,16 @@ impl Agent {
                                 ended_by = "cap".to_string();
                                 // v1.1 (G): the CAP stopped it, not the model.
                                 claim = Terminal::NeedsInput;
-                                turn_evidence.note(
-                                    "output kept being truncated by the token limit; \
-                                 the automatic continuation cap was reached",
-                                );
+                                if consecutive_empty_length >= 3 {
+                                    turn_evidence.note(
+                                        "circuit breaker: three consecutive finish=length replies had empty visible content",
+                                    );
+                                } else {
+                                    turn_evidence.note(
+                                        "output kept being truncated by the token limit; \
+                                     the automatic continuation cap was reached",
+                                    );
+                                }
                                 tracing::warn!(
                                 steps = steps,
                                 truncation_count = truncation_count,
@@ -1873,41 +1862,19 @@ impl Agent {
                                 truncation_count = truncation_count,
                                 "finish_reason=length; auto-continuing the truncated turn"
                             );
-                            messages.push(ChatMessage::user(
-                            "<system-reminder>Your previous message was cut off by the output token limit. Continue EXACTLY where it stopped — do NOT repeat what you already wrote. End with [DONE] only when the task is truly complete.</system-reminder>",
-                        ));
+                            let cut_reminder = if turn_text.trim().is_empty() {
+                                if consecutive_empty_length >= 2 {
+                                    "<system-reminder>Your previous reply hit the output token limit twice in a row without visible content. Stop long reasoning now. Give the result immediately: call a tool to write or edit the code right away, or give a short final answer.</system-reminder>"
+                                } else {
+                                    "<system-reminder>Your previous reply was cut off by the output token limit and produced no visible content. Do not repeat long reasoning. Give the result now: immediately call a tool to write the code or make the edit, or give a concise answer.</system-reminder>"
+                                }
+                            } else {
+                                "<system-reminder>Your previous reply was cut off by the output token limit. Output only the remaining part concisely now without repeating what you already wrote. End with [DONE] only when the task is truly complete.</system-reminder>"
+                            };
+                            messages.push(ChatMessage::user(cut_reminder));
                             continue;
                         }
 
-                        let impl_flavor =
-                            self.config.build_task || looks_like_implementation(&input);
-                        // Build tasks: the artifact must have been run/read back at least
-                        // once. Used only to pick the most useful continue reminder.
-                        let needs_verify = self.config.build_task && wrote_once && {
-                            let threshold = self.config.build_verify_threshold.max(1);
-                            let verify_threshold_met = verified_count >= threshold;
-                            let stale_verify = last_verify_step < last_write_step;
-                            !verify_threshold_met || stale_verify
-                        };
-                        // An implementation-flavored task that has not called a single
-                        // tool yet is just paraphrasing the request.
-                        let zero_tool_impl = impl_flavor && tool_calls_total == 0;
-                        let input_lower = input.to_lowercase();
-                        let task_wants_tests = input_lower.contains("test_")
-                        || input_lower.contains("test.")
-                        || input_lower.contains("pytest")
-                        || input_lower.contains("unit test")
-                        // The Chinese literals in these input.contains(...) checks are input-matching data
-                        // against Chinese task text and are intentionally kept in Chinese.
-                        || input.contains("\u{6d4b}\u{8bd5}\u{6587}\u{4ef6}")
-                        || input.contains("\u{5199}\u{6d4b}\u{8bd5}")
-                        || input.contains("\u{7f16}\u{5199}\u{6d4b}\u{8bd5}")
-                        || input.contains("\u{5355}\u{5143}\u{6d4b}\u{8bd5}");
-                        let tests_unwritten = task_wants_tests && !tests_written;
-                        let tests_unrun =
-                            task_wants_tests && tests_written && !tests_run && !needs_verify;
-                        // Reasoning-only turn: the model thought but emitted NO visible
-                        // text. That is NOT an empty/finished answer — keep going.
                         let reasoning_only =
                             turn_text.trim().is_empty() && !turn_reasoning.trim().is_empty();
                         let empty_turn = turn_text.trim().is_empty() && tool_calls_total == 0;
@@ -1917,25 +1884,12 @@ impl Agent {
                         tracing::info!(
                             steps = steps,
                             nudge = nudge_count,
-                            needs_verify = needs_verify,
                             zero_tool_impl = zero_tool_impl,
                             reasoning_only = reasoning_only,
                             reason = "no_done_marker_continue",
                             "no [DONE] from the model; continuing"
                         );
-                        if needs_verify {
-                            messages.push(ChatMessage::user(
-                            "<system-reminder>The artifact has not been verified at runtime yet. Actually run the current version and confirm the output is correct, then end with [DONE].</system-reminder>",
-                        ));
-                        } else if tests_unwritten {
-                            messages.push(ChatMessage::user(
-                            "<system-reminder>The task explicitly requires tests, but you have not created any test file. Write the tests, run them green, then end with [DONE].</system-reminder>",
-                        ));
-                        } else if tests_unrun {
-                            messages.push(ChatMessage::user(
-                            "<system-reminder>You wrote tests but have not run them. Run the tests and confirm they all pass, then end with [DONE].</system-reminder>",
-                        ));
-                        } else if reasoning_only {
+                        if reasoning_only {
                             messages.push(ChatMessage::user(
                             "<system-reminder>Your last turn contained only internal reasoning and no visible answer. Continue now: put the actual work or the final answer in your VISIBLE output, and end with [DONE] when the task is complete.</system-reminder>",
                         ));
@@ -1961,11 +1915,11 @@ impl Agent {
                             // is the escalation that turns an unbounded run into a
                             // bounded one.
                             messages.push(ChatMessage::user(
-                            "<system-reminder>You have produced several rounds of text without calling a single tool, and the task is not done. Stop narrating. Either call the tools that do the work, or — if the task genuinely cannot be completed — say so and end with the failure marker [FAILED] (or [BLOCKED] when you are waiting on something external).</system-reminder>",
+                            "<system-reminder>You have produced several rounds of text without calling a single tool, and the task is not done. Stop narrating. Either call the tools that do the work, or - if the task genuinely cannot be completed - say so and end with the failure marker [FAILED] (or [BLOCKED] when you are waiting on something external).</system-reminder>",
                         ));
                         } else {
                             messages.push(ChatMessage::user(
-                            "Continue working until the task is truly finished; if blocked, explain why. End with [DONE] when complete.",
+                            "<system-reminder>Continue if work remains; if you are finished or blocked, end with [DONE], [BLOCKED], or [FAILED] on the last line.</system-reminder>",
                         ));
                         }
                         // v1.0.104 (audit **C-09**): the hard convergence bound. After
@@ -2501,30 +2455,22 @@ impl Agent {
                         // doom-loop gates — rejected calls must not inflate the total
                         // that feeds the fabricated-report detection.
                         tool_calls_total += 1;
-                        // P29: track verification vs. product-writing tool usage so the
-                        // build-task settle gate can require a real run/read-back.
-                        match call.name.as_str() {
-                            "write_file" | "edit_file" | "delete_file" => {
-                                wrote_once = true;
-                                last_write_step = steps;
-                                // P2.1: detect test files (test_*.py, *_test.py,
-                                // *.test.ts, tests/...) so the test-mandatory gate works.
-                                if let Some(p) = call.arguments.get("path").and_then(|v| v.as_str())
+                        // Record test-file writes only so a failing test run below can
+                        // explain test-vs-code failure attribution (no completion gate).
+                        if matches!(call.name.as_str(), "write_file" | "edit_file" | "delete_file") {
+                            if let Some(path) = call.arguments.get("path").and_then(|v| v.as_str()) {
+                                let fname = std::path::Path::new(path)
+                                    .file_name()
+                                    .map(|f| f.to_string_lossy().to_lowercase())
+                                    .unwrap_or_default();
+                                if fname.starts_with("test_")
+                                    || fname.ends_with("_test")
+                                    || fname.contains(".test.")
+                                    || fname == "test"
                                 {
-                                    let fname = std::path::Path::new(p)
-                                        .file_name()
-                                        .map(|f| f.to_string_lossy().to_lowercase())
-                                        .unwrap_or_default();
-                                    let is_test = fname.starts_with("test_")
-                                        || fname.ends_with("_test")
-                                        || fname.contains(".test.")
-                                        || fname == "test";
-                                    if is_test {
-                                        tests_written = true;
-                                    }
+                                    tests_written = true;
                                 }
                             }
-                            _ => {}
                         }
                         // v1.0.72 (audit P0-1): a call is a duplicate when the exact
                         // (tool, args) pair already ran this turn. Only duplicate-only
@@ -3039,8 +2985,8 @@ impl Agent {
                         // v3.0.6: feed the ledger. A successful MUTATING call is
                         // progress (the workspace changed, so a re-run is a new attempt);
                         // a failure counts against this exact operation. The Switch
-                        // verdict carries a concrete order, and it is injected as a
-                        // normal reminder so the very next request sees it.
+                        // verdict is logged only: no untagged user nudge is injected
+                        // into model context. The Exhausted hard stop stays intact.
                         match strategy.observe(
                             &call.name,
                             &call.arguments,
@@ -3053,9 +2999,9 @@ impl Agent {
                                 tracing::warn!(
                                     tool = %call.name,
                                     switches = strategy.switches(),
-                                    "strategy switch ordered after repeated failure"
+                                    instruction = %instruction,
+                                    "strategy switch observed after repeated failure (log only)"
                                 );
-                                reminders.push(ChatMessage::user(instruction));
                             }
                             crate::strategy::Verdict::Exhausted { conclusion } => {
                                 tracing::warn!(
@@ -3138,35 +3084,14 @@ impl Agent {
                         } else {
                             false
                         };
-                        // v1.0.72 (audit P0-6): only RUNNING something counts as
-                        // verification. `fetch_page` merely reads a URL, so it used to
-                        // satisfy the "artifact was verified" gate without executing a
-                        // single line — a build task could reach [DONE] having only
-                        // fetched documentation. It now feeds `read_count`, which
-                        // `needs_verify` deliberately ignores.
-                        match call.name.as_str() {
-                            "python_exec" | "cargo_exec" if ok => {
-                                verified_count += 1;
-                                last_verify_step = steps;
-                                if is_test_cmd {
-                                    tests_run = true;
-                                }
-                            }
-                            "run_shell" if ok && is_test_cmd => {
-                                verified_count += 1;
-                                last_verify_step = steps;
-                                tests_run = true;
-                            }
-                            "fetch_page" if ok => {
-                                read_count += 1;
-                            }
-                            _ => {}
+                        if call.name == "fetch_page" && ok {
+                            read_count += 1;
                         }
                         // P2.2: a test run that FAILED — guide the model to determine
                         // whether the test or the code is wrong before blindly retrying.
                         if is_test_cmd && !ok && tests_written {
                             reminders.push(ChatMessage::user(
-                            "<system-reminder>Test run failed. Do NOT blindly retry the same command: first read the failed assertion details and decide whether the TEST is wrong (assertion does not match the requirement → fix the test) or the CODE is buggy (fix the implementation). Fix, then re-run until all pass or you can state a clear failure reason.</system-reminder>",
+                            "<system-reminder>Test run failed. Do NOT blindly retry the same command: first read the failed assertion details and decide whether the TEST is wrong (assertion does not match the requirement -> fix the test) or the CODE is buggy (fix the implementation). Fix, then re-run until all pass or you can state a clear failure reason.</system-reminder>",
                         ));
                         }
                         // P34: still counted for the advisor's signals. v3.0.6 removed
@@ -3286,7 +3211,8 @@ impl Agent {
                                 "loop: the same call returned the same observation again"
                             );
                             let resets_stall = notice.resets_stall;
-                            reminders.push(ChatMessage::user(notice.message));
+                            // Recorded in session state and logs above; never injected
+                            // as an untagged [loop] user message into model context.
                             if resets_stall {
                                 no_progress.note_intervention();
                             }
@@ -3364,44 +3290,16 @@ impl Agent {
                                 .count();
                             if similar >= 3 {
                                 search_queries.clear();
-                                reminders.push(ChatMessage::user(
-                                "Search saturated: you have repeated similar queries too many times. Switch to fetch_page on the most relevant URL, or advance the task from existing knowledge.",
-                            ));
                                 tracing::warn!(
                                     similar = similar,
-                                    "search saturation guard triggered"
+                                    "search saturation guard triggered (log only)"
                                 );
                             }
                         }
                     }
 
-                    // v4.1.0: one-time skill routing reminder (see skill_route.rs). If a
-                    // skill matched and the model started calling other tools without
-                    // loading it, nudge it ONCE — never a loop, never when auto-loaded.
-                    if !skill_plan.matched.is_empty()
-                        && !skill_nudged
-                        && !skill_plan.auto_loaded
-                        && !response_tool_calls.is_empty()
-                    {
-                        let called_use_skill = response_tool_calls
-                            .iter()
-                            .any(|c| c.name == "use_skill");
-                        if called_use_skill {
-                            skill_used = true;
-                        } else if !skill_used {
-                            if let Some(note) = crate::skill_route::missed_skill_reminder(
-                                &skill_plan.matched,
-                                false,
-                                skill_plan.auto_loaded,
-                                &self.config.skill_route,
-                            ) {
-                                reminders.push(ChatMessage::user(note));
-                                skill_nudged = true;
-                            }
-                        }
-                    } else if response_tool_calls.iter().any(|c| c.name == "use_skill") {
-                        skill_used = true;
-                    }
+                    // v5.2.0 (P0): no keyword-driven "load this skill now" reminder is
+                    // injected when the model calls other tools.
 
                     // R24-C: the notes come AFTER the tool results they talk about, so
                     // every assistant's tool_calls is still followed by its own
@@ -3489,8 +3387,7 @@ impl Agent {
                     ) {
                         RoundAction::Continue => {}
                         RoundAction::Hint(msg) => {
-                            tracing::info!(steps = steps, "no-progress hint injected");
-                            messages.push(ChatMessage::user(msg));
+                            tracing::info!(steps = steps, hint = %msg, "no-progress hint observed (log only)");
                         }
                         RoundAction::Settle => {
                             let note = "\n\n[Close] Several rounds in a row repeated the same tool calls \
@@ -3727,7 +3624,6 @@ impl Agent {
         tracing::info!(
             ?outcome,
             steps = steps,
-            verified = verified_count,
             reads = read_count,
             "agent loop finished"
         );

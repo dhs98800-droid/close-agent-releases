@@ -206,70 +206,39 @@ fn items(rows: &[(&str, TodoStatus)]) -> Vec<TodoItem> {
 
 #[test]
 fn refused_completion_never_invents_a_second_in_progress_row() {
-    // The exact reported shape: 5 rows, the model marked row 1 completed
-    // (without evidence) and row 2 in_progress, rows 3-5 pending. Only row 2
-    // was truly in progress.
     let mut plan = Plan::new("v311-five-rows");
-    let report = plan
-        .apply(&PlanRequest {
-            items: items(&[
-                ("盘点目录", TodoStatus::Completed),
-                ("整理文件", TodoStatus::InProgress),
-                ("生成清单", TodoStatus::Pending),
-                ("读回验证", TodoStatus::Pending),
-                ("汇报结果", TodoStatus::Pending),
-            ]),
-            reason: String::new(),
-        })
-        .expect("creation");
+    let report = plan.apply(&PlanRequest {
+        items: items(&[
+            ("盘点目录", TodoStatus::Completed),
+            ("整理文件", TodoStatus::InProgress),
+            ("生成清单", TodoStatus::Pending),
+            ("读回验证", TodoStatus::Pending),
+            ("汇报结果", TodoStatus::Pending),
+        ]),
+        reason: String::new(),
+    }).expect("creation");
     assert_eq!(
         plan.items.iter().map(|i| i.status).collect::<Vec<_>>(),
-        vec![
-            TodoStatus::Pending,
-            TodoStatus::InProgress,
-            TodoStatus::Pending,
-            TodoStatus::Pending,
-            TodoStatus::Pending,
-        ],
-        "a refused completion must stay pending, not become in_progress:\n{}",
-        report.render
+        vec![TodoStatus::Completed, TodoStatus::InProgress, TodoStatus::Pending, TodoStatus::Pending, TodoStatus::Pending],
+        "statuses stored exactly as given without inventing or rewinding rows:\n{}", report.render
     );
     assert_eq!(report.progress.in_progress, 1, "{}", report.render);
-    assert_eq!(
-        report.render.matches("[>]").count(),
-        1,
-        "only the truly in-progress item may render [>]:\n{}",
-        report.render
-    );
-    assert!(report.render.contains("1. [ ] 盘点目录"), "{}", report.render);
+    assert_eq!(report.render.matches("[>]").count(), 1, "still exactly one running row:\n{}", report.render);
+    assert!(report.render.contains("1. [x] 盘点目录"), "{}", report.render);
     assert!(report.render.contains("2. [>] 整理文件"), "{}", report.render);
-
-    // Moving on from an already in-progress row without evidence must not
-    // leave the old row running beside the new one.
     let mut plan2 = Plan::new("v311-advance");
-    plan2
-        .apply(&PlanRequest {
-            items: items(&[
-                ("step one", TodoStatus::InProgress),
-                ("step two", TodoStatus::Pending),
-                ("step three", TodoStatus::Pending),
-            ]),
-            reason: String::new(),
-        })
-        .unwrap();
-    let report2 = plan2
-        .apply(&PlanRequest {
-            items: items(&[
-                ("step one", TodoStatus::Completed),
-                ("step two", TodoStatus::InProgress),
-                ("step three", TodoStatus::Pending),
-            ]),
-            reason: String::new(),
-        })
-        .unwrap();
+    plan2.apply(&PlanRequest {
+        items: items(&[("step one", TodoStatus::InProgress), ("step two", TodoStatus::Pending), ("step three", TodoStatus::Pending)]),
+        reason: String::new(),
+    }).unwrap();
+    let report2 = plan2.apply(&PlanRequest {
+        items: items(&[("step one", TodoStatus::Completed), ("step two", TodoStatus::InProgress), ("step three", TodoStatus::Pending)]),
+        reason: String::new(),
+    }).unwrap();
     assert_eq!(plan2.progress().in_progress, 1, "{}", report2.render);
-    assert_eq!(plan2.items[0].status, TodoStatus::Pending, "{}", report2.render);
+    assert_eq!(plan2.items[0].status, TodoStatus::Completed, "{}", report2.render);
     assert_eq!(plan2.items[1].status, TodoStatus::InProgress, "{}", report2.render);
+    assert_eq!(report2.render.matches("[>]").count(), 1, "{}", report2.render);
 }
 
 fn gui_plan_parser(src: &str) -> String {
@@ -283,36 +252,22 @@ fn gui_plan_parser(src: &str) -> String {
 #[test]
 fn gui_parser_reads_the_accepted_ledger_render_as_one_in_progress() {
     let mut plan = Plan::new("v311-gui-parse");
-    let report = plan
-        .apply(&PlanRequest {
-            items: items(&[
-                ("盘点目录", TodoStatus::Completed),
-                ("整理文件", TodoStatus::InProgress),
-                ("生成清单", TodoStatus::Pending),
-                ("读回验证", TodoStatus::Pending),
-                ("汇报结果", TodoStatus::Pending),
-            ]),
-            reason: String::new(),
-        })
-        .unwrap();
+    let report = plan.apply(&PlanRequest {
+        items: items(&[
+            ("盘点目录", TodoStatus::Completed),
+            ("整理文件", TodoStatus::InProgress),
+            ("生成清单", TodoStatus::Pending),
+            ("读回验证", TodoStatus::Pending),
+            ("汇报结果", TodoStatus::Pending),
+        ]),
+        reason: String::new(),
+    }).unwrap();
     let src = web("app-tools.js");
-    let script = format!(
-        "{parsers}\nvar rows = planItemsFromResult({ans});\nprint(JSON.stringify(rows));\n",
-        parsers = gui_plan_parser(&src),
-        ans = serde_json::to_string(&report.render).unwrap(),
-    );
+    let script = format!("{parsers}\nvar rows = planItemsFromResult({ans});\nprint(JSON.stringify(rows));\n", parsers = gui_plan_parser(&src), ans = serde_json::to_string(&report.render).unwrap());
     let out = common::eval(&script);
-    let rows: Vec<serde_json::Value> =
-        serde_json::from_str(&out).unwrap_or_else(|e| panic!("parser returned {out:?} ({e})"));
-    let statuses: Vec<&str> = rows
-        .iter()
-        .map(|r| r["status"].as_str().unwrap_or(""))
-        .collect();
-    assert_eq!(
-        statuses,
-        vec!["pending", "in_progress", "pending", "pending", "pending"],
-        "the GUI panel/strip must show exactly one running row: {out}"
-    );
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap_or_else(|e| panic!("parser returned {out:?} ({e})"));
+    let statuses: Vec<&str> = rows.iter().map(|r| r["status"].as_str().unwrap_or("")).collect();
+    assert_eq!(statuses, vec!["completed", "in_progress", "pending", "pending", "pending"], "GUI parser must read stored statuses with exactly one running row: {out}");
 }
 
 #[test]

@@ -56,9 +56,11 @@
 | `close tasks` | 其他会话中的任务 |
 | `close advisor` | 配置或咨询顾问模型 |
 | `close update status\|download\|cancel\|check\|install\|sign` | 查看运行中应用的更新状态、开始/取消下载、检查发布源、安装已暂存的包或签名清单 |
-| `close item` | Close items：list、show、new、dispatch [--wait]（应用未运行时走本地运行时）、cancel（停止单个任务）、stop-all（统一暂停）、status（todo/in_progress/done） |
-| `close close [goal]` | 打开 Close 对话（`--new` 新建）；没有桌面应用时在 CLI 进程内跑完整 Close 循环（`--wait` 打印最终回答）；`--status` 打印 item、tasks、结果与 brief |
-| `close super <goal>` | Atelier 本地超级代理（P0）：Frame → Forge → Prove → Land → Distill，带持久账本、可执行验收检查、独立验官与有界反例修复；`--json` 输出任务记录，`--no-verify` 跳过验官，`--rework N` 限制修复轮数，`--resume` 继续未完成的使命（与重跑同一目标等价） |
+| `close item` | 旧 Close items（仅兼容；由 Atelier 取代）：list、show、new、dispatch [--wait]（应用未运行时走本地运行时）、cancel（停止单个任务）、stop-all（统一暂停）、status（todo/in_progress/done） |
+| `close close [goal]` | 旧 Close 对话（仅兼容；由 Atelier 取代）：`--new` 新建、`--wait` 打印最终回答、`--status` 打印 item、tasks、结果与 brief |
+| `close super <goal>` | Atelier（正式本地自治/编排模式，P0–P5）：Frame → Forge → Prove → Land → Distill，带持久账本、可执行验收检查、独立验官与有界反例修复；`--json` 输出任务记录，`--no-verify` 跳过验官，`--rework N` 限制修复轮数，`--resume` 继续未完成的使命（与重跑同一目标等价），`--max-parallel`、`--slice-tokens`、`--approve-risk`、`--offline`、`--pause`、`--stop` |
+| `close mission new <goal> --contracts FILE` | 用显式 JSON 契约创建 Atelier 使命（`--contracts -` 读标准输入；`--workspace DIR`、`--max-tokens`、`--max-checks`、`--wall-secs`、`--json`）；`close super "<goal>"` 会继续该使命并执行契约 |
+| `close mission list\|show\|dag\|deliverables\|approve\|read\|events\|pause\|resume\|stop\|promotions` | Atelier 使命视图与控制（只看账本，无需 GUI）：list、完整 show（DAG/证据/预算/回执）、DAG 视图、交付物/结果、风险审批、有界 read、events、pause/resume/stop、记忆晋升队列 |
 | `close schedule` | 定时任务：list、view、create、edit、delete、run、tick、history |
 | `close goal` | 持久目标：show、create、edit、pause、resume、complete、block、clear、drive |
 | `close team` | 共享任务板：enable、disable、list、create、show、update、claim、complete、release、reopen、delete |

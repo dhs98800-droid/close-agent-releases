@@ -1,7 +1,8 @@
 # Atelier — the local contract workshop paradigm
 
-> Status in 5.1.0: **P0–P5 implemented** (`close super` + `close mission`), see "Stages P1–P5 in 5.1.0" below and the honest caveats at the end.
+> Status in 5.1.1: **P0–P5 implemented** (`close super` + `close mission`), see "Stages P1–P5 in 5.1.0" below and the honest caveats at the end.
 > Scope: local single user, offline by default, provider-neutral, zero cloud dependencies.
+> 5.1.1: Atelier is the formal local autonomy/orchestration mode and entry in the GUI (sidebar **Atelier** entry + mission workspace); the legacy Close conversation mode is disabled in the GUI and remains only as CLI compatibility shims.
 
 Atelier (the contract workshop) is Close's original local Super Agent design. Its motto: *one workshop, every job under a contract, nothing delivered without proof.* It does not copy any external agent mechanism. The control plane is a deterministic Rust kernel with no model in it; models only propose. Every state transition, every acceptance decision and every recovery step is taken by the kernel from an append-only ledger.
 
@@ -48,6 +49,16 @@ Running `close super "<goal>"` again:
 4. continues until the mission is landed or blocked.
 
 This is what makes Atelier *persistent autonomy*: a task handed over today keeps moving across invocations and restarts until the acceptance evidence exists, without a human prompting each step.
+
+## GUI entry (5.1.1)
+
+The sidebar **Atelier** entry (and the new-task menu **Atelier** option) opens the
+Atelier mission workspace: mission list, mission detail, budget bars, contract and
+witness cards, receipts and memory proposals, all read from the same ledger the
+CLI reads. The legacy Close conversation mode is switched off in the product page
+(`CloseAtelierMode.legacyCloseEnabled = false`): its list tab, entry and task rail
+are not exposed. `close-gui/web/close-missions.js`, `close-gui/web/sidebar-ia.js`,
+`close-gui/src/server/atelier.rs`.
 
 ## Entry points (5.0.0 P0)
 

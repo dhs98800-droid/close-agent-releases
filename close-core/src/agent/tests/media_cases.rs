@@ -2,9 +2,13 @@ use super::*;
 
 #[test]
 fn system_prompt_tells_the_model_how_to_look_at_an_image() {
-    // The 1.0.88 attach mode is useless if the model is never told about it.
-    assert!(TOOL_CHOICE_PROMPT.contains("path:"));
-    assert!(TOOL_CHOICE_PROMPT.contains("never to you"));
+    let reg = crate::tool::ToolRegistry::new();
+    crate::tools::register_builtins(&reg);
+    let spec = reg.spec("read_file").expect("read_file registered");
+    assert!(spec.description.contains("raster image"), "{}", spec.description);
+    assert!(spec.description.contains("image-attachment"), "{}", spec.description);
+    let wire = crate::tool_docs::wire_summary("read_file", &spec.description);
+    assert!(wire.contains("raster image") && wire.contains("image-attachment"), "{wire}");
 }
 
 #[test]

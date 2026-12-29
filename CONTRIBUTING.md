@@ -76,7 +76,7 @@ and link targets must be identical in both files.
 By submitting a pull request that contains code, a patch, documentation or other
 material intended for inclusion in Close Agent (a "Contribution"), and checking
 the acceptance box in the pull request template, You accept this Individual
-Contributor License Agreement ("ICLA") with Cognition Assembly (the
+Contributor License Agreement ("ICLA") with NullVektor (the
 "Maintainer"). No separate signature, form or service is required.
 
 You keep ownership of Your Contribution. This ICLA does not assign copyright to

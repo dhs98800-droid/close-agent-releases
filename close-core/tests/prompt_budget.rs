@@ -137,9 +137,10 @@ fn system_prompt_and_wire_tools_stay_compact() {
     // at 19_000 (unchanged, still met); the wire and REAL ceilings are
     // re-recorded from the measured content with the same ~700-1_000 headroom
     // as before — no tool row was deleted or shortened to game the number.
-    assert!(prompt_chars < 19_000, "system prompt grew to {prompt_chars} chars");
+    assert!(prompt_chars < 12_500, "system prompt grew to {prompt_chars} chars (ceiling tightened from 19_000)");
     assert!(wire_chars < 35_000, "wire tool docs grew to {wire_chars} chars");
     assert!(real < 20_500, "fixed per-turn cost grew to {real} chars");
+    assert!(real * 10 / 30 < 7_000, "real static prefix c3 must stay under 7_000 tokens, got {real} chars");
 }
 
 /// v1.0.104: the trim must not have cost a single tool's discoverability.
@@ -171,7 +172,7 @@ fn trimming_did_not_hide_any_tool() {
     }
     // And the prompt really ships that index (not a stale copy).
     assert!(
-        prompt.contains("Only `tool_help` carries a schema"),
+        prompt.contains("load a tool's schema onto the wire"),
         "the system prompt must advertise the lookup contract"
     );
 }

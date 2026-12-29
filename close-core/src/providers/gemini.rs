@@ -207,8 +207,8 @@ impl GeminiProvider {
                 .map(|t| {
                     json!({
                         "name": t.name,
-                        "description": t.description,
-                        "parameters": sanitize_schema(&t.parameters),
+                        "description": crate::tool_docs::wire_summary(&t.name, &t.description),
+                        "parameters": sanitize_schema(&crate::tool_docs::compact_schema(&t.parameters)),
                     })
                 })
                 .collect();

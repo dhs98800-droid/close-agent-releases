@@ -9,6 +9,16 @@
 (function () {
   "use strict";
 
+  // v5.1.1: Atelier is the formal mode. Loading the Atelier mode module in the
+  // product page also turns the legacy Close conversation mode OFF: the rail
+  // and its composer contract no longer activate for any conversation. The
+  // standalone rail tests do not load this file, so their harness is unchanged.
+  try {
+    if (typeof window !== "undefined" && window) {
+      window.CloseAtelierMode = { legacyCloseEnabled: false };
+    }
+  } catch (eMode) { /* ignore */ }
+
   var panel = null;
   var bodyEl = null;
   var toggleEl = null;
@@ -633,8 +643,7 @@
   }
 
   function open() {
-    showPanel();
-    return loadList();
+    return enterAtelierStage({ drawer: "open", focusComposer: false });
   }
 
   function togglePanel() {
@@ -711,6 +720,22 @@
         togglePanel();
       });
     }
+    var panelNewBtn = byId("atelier-panel-new");
+    if (panelNewBtn) panelNewBtn.addEventListener("click", function () {
+      enterAtelierStage({ drawer: false, focusComposer: true });
+    });
+    var stageNewBtn = byId("atelier-stage-new-btn");
+    if (stageNewBtn) stageNewBtn.addEventListener("click", function () {
+      enterAtelierStage({ drawer: false, focusComposer: true });
+    });
+    var stageFocusBtn = byId("atelier-stage-focus-btn");
+    if (stageFocusBtn) stageFocusBtn.addEventListener("click", function () { focusStageInput(); });
+    var stageLedgerBtn = byId("atelier-stage-ledger-btn");
+    if (stageLedgerBtn) stageLedgerBtn.addEventListener("click", function () { openDrawerPanel(); });
+    var stageExitBtn = byId("atelier-stage-exit-btn");
+    if (stageExitBtn) stageExitBtn.addEventListener("click", function () { leaveAtelierStage(); });
+    var sendBtnStage = byId("send-btn");
+    if (sendBtnStage) sendBtnStage.addEventListener("click", function () { if (stageActive) leaveAtelierStage(); });
     var refreshBtn = byId("atelier-refresh");
     if (refreshBtn) refreshBtn.addEventListener("click", function () { refresh(); });
     var closeBtn = byId("atelier-close");
@@ -723,8 +748,194 @@
         onKeydown(e);
       });
       document.addEventListener("close:langchange", relang);
+      document.addEventListener("close:langchange", function () {
+        if (stageActive) {
+          paintStageStatic();
+          renderStageMissions(state.missions || []);
+        }
+      });
     }
     probe();
+  }
+
+
+  // ---- main-stage Atelier workspace (v5.2.0) -------------------------------
+  // Entering Atelier must move the MAIN STAGE into an explicit Atelier view,
+  // never leave "Hi, I'm Close Agent" sitting alone on the main screen.
+  var stageActive = false;
+  var stageSaved = null;
+  var stageReqSeq = 0;
+
+  function hasClass(el, cls) {
+    return !!(el && el.classList && el.classList.contains(cls));
+  }
+  function setHiddenNode(el, hide) {
+    if (!el || !el.classList) return;
+    if (hide) el.classList.add("hidden"); else el.classList.remove("hidden");
+  }
+
+  function focusStageInput() {
+    var inp = byId("task-input");
+    if (inp && typeof inp.focus === "function") {
+      try { inp.focus(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function paintStageStatic() {
+    var map = {
+      "atelier-stage-greet": "atelier.stage.greeting",
+      "atelier-stage-subtitle": "atelier.stage.subtitle",
+      "atelier-stage-new-btn": "atelier.stage.newBtn",
+      "atelier-stage-ledger-btn": "atelier.stage.openLedger",
+      "atelier-stage-exit-btn": "atelier.stage.backChat",
+      "atelier-stage-form-title": "atelier.stage.formTitle",
+      "atelier-stage-form-desc": "atelier.stage.formDesc",
+      "atelier-stage-focus-btn": "atelier.stage.focusComposer",
+      "atelier-stage-list-title": "atelier.title",
+      "atelier-panel-new": "atelier.stage.newShort"
+    };
+    for (var id in map) {
+      if (Object.prototype.hasOwnProperty.call(map, id)) {
+        var n = byId(id);
+        if (n) n.textContent = tt(map[id]);
+      }
+    }
+    if (stageActive) {
+      var title = byId("chat-title");
+      if (title) { title.textContent = tt("atelier.stage.title"); }
+      var inp = byId("task-input");
+      if (inp) { var ph = tt("atelier.stage.placeholder"); inp.placeholder = ph; if (inp.setAttribute) inp.setAttribute("placeholder", ph); }
+    }
+  }
+
+  function renderStageMissions(missions) {
+    var host = byId("atelier-stage-missions");
+    var list = Array.isArray(missions) ? missions : [];
+    var count = byId("atelier-stage-count");
+    if (count) count.textContent = list.length ? String(list.length) : "";
+    if (!host) return;
+    renderList(host, list, {
+      onSelect: function (id) {
+        selectMission(id);
+        openDrawerPanel();
+      }
+    });
+  }
+
+  function loadStageMissions() {
+    var seq = ++stageReqSeq;
+    renderStageMissions(state.missions || []);
+    if (!hasFetch()) return Promise.resolve();
+    return request("/api/atelier/missions").then(function (data) {
+      if (seq !== stageReqSeq) return;
+      if (data && data.ok !== false && Array.isArray(data.missions)) {
+        state.missions = data.missions;
+        state.probed = true;
+        updateToggle();
+        if (stageActive) renderStageMissions(state.missions);
+      }
+    }).catch(function () { /* stage hero stays usable even if list load fails */ });
+  }
+
+  function openDrawerPanel() {
+    showPanel();
+    return loadList();
+  }
+
+  function enterAtelierStage(opts) {
+    opts = opts || {};
+    var body = document.body || null;
+    if (!stageActive) {
+      var stage = byId("stage");
+      var emptyA = byId("empty-state-a");
+      var dialogue = byId("dialogue");
+      var tail = byId("welcome-tail");
+      var titleEl = byId("chat-title");
+      var brand = (document.querySelector) ? document.querySelector(".brand-mark") : null;
+      var inp = byId("task-input");
+      stageSaved = {
+        emptyAHidden: hasClass(emptyA, "hidden"),
+        dialogueHidden: hasClass(dialogue, "hidden"),
+        tailHidden: hasClass(tail, "hidden"),
+        stageIsEmpty: hasClass(stage, "is-empty"),
+        titleI18n: titleEl && titleEl.getAttribute ? titleEl.getAttribute("data-i18n") : null,
+        brandText: brand ? brand.textContent : "",
+        placeholder: inp ? ((inp.placeholder != null && inp.placeholder !== "") ? inp.placeholder : (inp.getAttribute ? inp.getAttribute("placeholder") : "")) : ""
+      };
+    }
+    stageActive = true;
+    if (body && body.classList) {
+      body.classList.add("atelier-stage-mode");
+      if (body.setAttribute) body.setAttribute("data-workspace-mode", "atelier");
+    }
+    var stageEl = byId("stage");
+    if (stageEl) {
+      if (stageEl.classList) stageEl.classList.add("is-empty");
+      if (stageEl.setAttribute) stageEl.setAttribute("data-stage-mode", "atelier");
+    }
+    // Hide the generic Normal empty greeting (and message flow) while the
+    // Atelier workspace owns the main stage.
+    setHiddenNode(byId("empty-state-a"), true);
+    setHiddenNode(byId("dialogue"), true);
+    setHiddenNode(byId("welcome-tail"), true);
+    var view = byId("atelier-stage");
+    setHiddenNode(view, false);
+    if (view && view.setAttribute) view.setAttribute("aria-hidden", "false");
+
+    var titleEl = byId("chat-title");
+    if (titleEl) {
+      if (titleEl.setAttribute) titleEl.setAttribute("data-i18n", "atelier.stage.title");
+      titleEl.textContent = tt("atelier.stage.title");
+    }
+    var brandEl = (document.querySelector) ? document.querySelector(".brand-mark") : null;
+    if (brandEl) brandEl.textContent = "Atelier";
+
+    paintStageStatic();
+
+    if (opts.drawer === "open" || opts.drawer === undefined) {
+      openDrawerPanel();
+    } else {
+      closePanel();
+    }
+    if (opts.focusComposer !== false) focusStageInput();
+    return loadStageMissions();
+  }
+
+  function leaveAtelierStage() {
+    if (!stageActive) return;
+    stageActive = false;
+    stageReqSeq += 1;
+    var body = document.body || null;
+    if (body && body.classList) {
+      body.classList.remove("atelier-stage-mode");
+      if (body.removeAttribute) body.removeAttribute("data-workspace-mode");
+    }
+    var stageEl = byId("stage");
+    if (stageEl) {
+      if (stageEl.setAttribute) stageEl.setAttribute("data-stage-mode", "chat");
+      if (stageSaved && stageEl.classList) {
+        if (stageSaved.stageIsEmpty) stageEl.classList.add("is-empty");
+        else stageEl.classList.remove("is-empty");
+      }
+    }
+    if (stageSaved) {
+      setHiddenNode(byId("empty-state-a"), stageSaved.emptyAHidden);
+      setHiddenNode(byId("dialogue"), stageSaved.dialogueHidden);
+      setHiddenNode(byId("welcome-tail"), stageSaved.tailHidden);
+      var titleEl = byId("chat-title");
+      if (titleEl && titleEl.setAttribute && titleEl.removeAttribute) {
+        if (stageSaved.titleI18n) titleEl.setAttribute("data-i18n", stageSaved.titleI18n);
+        else titleEl.removeAttribute("data-i18n");
+      }
+      var brandEl = (document.querySelector) ? document.querySelector(".brand-mark") : null;
+      if (brandEl) brandEl.textContent = stageSaved.brandText || "Close Agent";
+      var inp = byId("task-input");
+      if (inp) { inp.placeholder = stageSaved.placeholder || ""; if (inp.setAttribute) inp.setAttribute("placeholder", stageSaved.placeholder || ""); }
+    }
+    var view = byId("atelier-stage");
+    setHiddenNode(view, true);
+    if (view && view.setAttribute) view.setAttribute("aria-hidden", "true");
+    stageSaved = null;
   }
 
   var CloseMissions = {
@@ -739,6 +950,10 @@
     relang: relang,
     isOpen: isVisible,
     init: init,
+    enterAtelierStage: enterAtelierStage,
+    leaveAtelierStage: leaveAtelierStage,
+    isStageActive: function () { return stageActive; },
+    openDrawer: openDrawerPanel,
     state: function () { return state; }
   };
   // Same dual export as activity.js: the real browser global is window, while

@@ -68,7 +68,7 @@ python3 scripts/i18n-docs-check.py .
 ## 贡献者许可协议（ICLA）
 
 提交包含代码、补丁、文档或其他拟纳入 Close Agent 的材料的拉取请求（下称“贡献”），
-并在 PR 模板中勾选接受框，即表示你接受与 Cognition Assembly（下称“维护者”）之间的
+并在 PR 模板中勾选接受框，即表示你接受与 NullVektor（下称“维护者”）之间的
 本《个人贡献者许可协议》（ICLA）。不需要额外的签名、表单或服务。
 
 你保留对你贡献的版权所有权。本 ICLA 不要求版权转让。

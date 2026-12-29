@@ -1,6 +1,6 @@
 # Close Agent Governance
 
-Copyright (c) 2026 Cognition Assembly.
+Copyright (c) 2026 NullVektor.
 
 This document records how decisions are made in the Close Agent project. It is
 kept short on purpose and is changed only with a public record.
@@ -8,7 +8,7 @@ kept short on purpose and is changed only with a public record.
 ## BDFL and decision roles
 
 Close Agent is led by a Benevolent Dictator For Life (BDFL) — the project
-founder, acting through Cognition Assembly. The BDFL has final authority on
+founder, acting through NullVektor. The BDFL has final authority on
 licensing, trademark, roadmap, releases, security and changes to this document.
 
 Day to day the BDFL acts as a fallback decision role, not as a chief executive:

@@ -96,12 +96,14 @@ fn every_registered_tool_description_is_english_and_a_complete_sentence() {
         );
         let wire = wire_summary(&spec.name, &spec.description);
         assert_english(&format!("{label} wire summary"), &wire);
-        assert_eq!(wire, first, "{label}: wire summary must be the complete first sentence");
         assert!(
-            wire.chars().count() <= 200,
-            "{label}: wire summary is {} chars: {wire}",
+            wire.chars().count() <= 400,
+            "{label}: wire summary is {} chars (cap 400): {wire}",
             wire.chars().count()
         );
+        assert!(wire.starts_with(&first), "{label}: wire summary must start with the complete first sentence: {wire}");
+        assert!(complete_sentence(&wire), "{label}: wire summary must end on a complete sentence: {wire}");
+        assert!(!wire.ends_with("..."), "{label}: wire summary ends with ellipsis: {wire}");
         let mut params = Vec::new();
         walk_descriptions(&spec.parameters, &label, &mut params);
     }
@@ -228,7 +230,7 @@ fn system_prompts_are_english_and_list_every_tool_with_its_purpose() {
                 "wire {wire:?}: {name} is missing its complete purpose row: {row:?}"
             );
         }
-        assert!(prompt.contains("Only `tool_help` carries a schema"));
+        assert!(prompt.contains("load a tool's schema onto the wire"));
         assert!(!prompt.contains("{{"), "wire {wire:?}: unrendered template token");
     }
 }
@@ -237,9 +239,7 @@ fn system_prompts_are_english_and_list_every_tool_with_its_purpose() {
 fn prompt_assets_embedded_documents_and_skill_texts_are_english() {
     use close_core::prompt_pack::*;
     for (name, text) in [
-        ("openai contract", OPENAI_PROMPT),
-        ("anthropic contract", ANTHROPIC_PROMPT),
-        ("local contract", LOCAL_PROMPT),
+        ("normal charter", close_core::prompt_pack::NORMAL_PROMPT),
         ("manual template", close_core::manual::MANUAL_TEMPLATE),
         ("summary template", close_core::prompts::SUMMARY_TEMPLATE),
         ("summary update", close_core::prompts::SUMMARY_UPDATE_INSTRUCTIONS),
@@ -255,15 +255,11 @@ fn prompt_assets_embedded_documents_and_skill_texts_are_english() {
         ("inline file links", close_core::agent::INLINE_FILE_LINKS_PROMPT),
         ("inline chart", close_core::agent::INLINE_CHART_PROMPT),
         ("context self", close_core::agent::CONTEXT_SELF_PROMPT),
-        ("think first", close_core::agent::THINK_FIRST_PROMPT),
-        ("act first", close_core::agent::ACT_FIRST_PROMPT),
-        ("hard constraint", close_core::agent::HARD_CONSTRAINT_PROMPT),
-        ("todo discipline", close_core::agent::TODO_DISCIPLINE_PROMPT),
-        ("advisor prompt", close_core::agent::ADVISOR_PROMPT),
-        ("token economy", close_core::agent::TOKEN_ECONOMY_PROMPT),
-        ("tool choice", close_core::agent::TOOL_CHOICE_PROMPT),
-        ("tool flow", close_core::agent::TOOL_FLOW_PROMPT),
-        ("craft loop", close_core::agent::CRAFT_LOOP_PROMPT),
+        ("atelier core", close_core::atelier_prompts::ATELIER_CORE),
+        ("atelier planner card", close_core::atelier_prompts::ATELIER_PLANNER),
+        ("atelier artisan card", close_core::atelier_prompts::ATELIER_ARTISAN),
+        ("atelier inspector card", close_core::atelier_prompts::ATELIER_INSPECTOR),
+        ("atelier clerk card", close_core::atelier_prompts::ATELIER_CLERK),
     ] {
         assert_english(name, text);
     }
@@ -300,4 +296,65 @@ fn model_facing_runtime_messages_are_english() {
     }
     let empty: Vec<close_core::tool_search::Hit> = Vec::new();
     assert_english("empty tool_search answer", &close_core::tool_search::format_hits(&empty));
+}
+
+#[test]
+fn atelier_system_prompts_are_english_and_carry_only_one_card() {
+    use close_core::atelier_prompts::{build_atelier_system_prompt, AtelierRole};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cwd = dir.path().to_str().unwrap();
+    for role in AtelierRole::ALL {
+        let p = build_atelier_system_prompt(role, cwd);
+        assert_english(&format!("atelier {} system prompt", role.as_str()), &p);
+        assert!(p.contains(role.card().lines().next().unwrap()));
+        assert!(!p.contains("load a tool's schema onto the wire"));
+    }
+}
+
+#[test]
+fn prompt_charters_have_no_vendor_or_competitor_names() {
+    const VENDORS: &[&str] = &[
+        "openai", "anthropic", "claude", "deepseek", "gemini", "gpt", "codex",
+        "minimax", "mavis", "qwen", "mistral", "llama", "ollama", "kimi", "glm",
+        "grok", "google", "copilot", "cursor", "azure", "vertex", "bedrock",
+    ];
+    let has_vendor = |text: &str| -> Option<String> {
+        for tok in text.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty()) {
+            let low = tok.to_lowercase();
+            if VENDORS.contains(&low.as_str()) {
+                return Some(low);
+            }
+        }
+        None
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_str().unwrap();
+    let mut texts: Vec<(&str, String)> = vec![
+        ("NORMAL_PROMPT", close_core::prompt_pack::NORMAL_PROMPT.to_string()),
+        ("MANUAL_TEMPLATE", close_core::manual::MANUAL_TEMPLATE.to_string()),
+        ("DONE_CONTRACT", close_core::prompts::DONE_CONTRACT.to_string()),
+    ];
+    for (name, text) in [
+        ("ATELIER_CORE", close_core::atelier_prompts::ATELIER_CORE),
+        ("ATELIER_PLANNER", close_core::atelier_prompts::ATELIER_PLANNER),
+        ("ATELIER_ARTISAN", close_core::atelier_prompts::ATELIER_ARTISAN),
+        ("ATELIER_INSPECTOR", close_core::atelier_prompts::ATELIER_INSPECTOR),
+        ("ATELIER_CLERK", close_core::atelier_prompts::ATELIER_CLERK),
+    ] {
+        texts.push((name, text.to_string()));
+        assert!(text.is_ascii(), "{name} must be pure ASCII");
+    }
+    assert!(close_core::prompt_pack::NORMAL_PROMPT.is_ascii());
+    for wire in ["", "openai", "anthropic", "local"] {
+        texts.push(("system prompt", close_core::agent::build_system_prompt_for_wire(
+            close_core::config::AutonomyLevel::Balanced, cwd, wire,
+        )));
+    }
+    use close_core::atelier_prompts::{build_atelier_system_prompt, AtelierRole};
+    for role in AtelierRole::ALL {
+        texts.push(("atelier system prompt", build_atelier_system_prompt(role, cwd)));
+    }
+    for (name, text) in texts {
+        assert!(has_vendor(&text).is_none(), "{name} contains vendor token {:?}", has_vendor(&text));
+    }
 }

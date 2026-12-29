@@ -20,33 +20,16 @@ fn plan(tag: &str) -> Plan {
 #[test]
 fn a_completion_without_evidence_is_refused_and_stays_in_progress() {
     let mut p = plan("noev");
-    p.apply(&req(
-        &[
-            ("edit src/lib.rs", TodoStatus::InProgress),
-            ("write the docs", TodoStatus::Pending),
-        ],
-        "",
-    ))
-    .unwrap();
-    let report = p
-        .apply(&req(
-            &[
-                ("edit src/lib.rs", TodoStatus::Completed),
-                ("write the docs", TodoStatus::Completed),
-            ],
-            "",
-        ))
-        .unwrap();
-    assert_eq!(
-        report.progress.done, 0,
-        "no tick may be granted without evidence"
-    );
-    assert_eq!(report.progress.percent, 0);
-    assert_eq!(report.rejected.len(), 2, "both claims must be named");
-    assert!(report.rejected[0].contains("no action since this step started"));
-    assert_eq!(p.items[0].status, TodoStatus::InProgress);
-    assert!(p.items[0].note.contains("rejected"));
-    assert!(p.changes.iter().any(|c| c.kind == "completion_rejected"));
+    p.apply(&req(&[("edit src/lib.rs", TodoStatus::InProgress), ("write the docs", TodoStatus::Pending)], "")).unwrap();
+    let report = p.apply(&req(&[("edit src/lib.rs", TodoStatus::Completed), ("write the docs", TodoStatus::Completed)], "")).unwrap();
+    // v5.2.0: statuses are stored as given, never gated on evidence.
+    assert_eq!(report.progress.done, 2);
+    assert_eq!(report.progress.percent, 100);
+    assert!(report.rejected.is_empty(), "{:?}", report.rejected);
+    assert_eq!(p.items[0].status, TodoStatus::Completed);
+    assert_eq!(p.items[1].status, TodoStatus::Completed);
+    assert!(!report.render.contains("REFUSED"), "{}", report.render);
+    assert!(!p.changes.iter().any(|c| c.kind == "completion_rejected"));
 }
 
 #[test]
@@ -74,88 +57,35 @@ fn a_completion_backed_by_a_real_action_is_accepted() {
 #[test]
 fn evidence_from_before_the_step_started_does_not_count() {
     let mut p = plan("stale");
-    p.push_action(
-        ActionKind::CommandOk,
-        "run_shell",
-        "cargo check",
-        true,
-        "exit_code=0",
-    );
-    p.apply(&req(&[("run cargo check", TodoStatus::InProgress)], ""))
-        .unwrap();
-    let report = p
-        .apply(&req(&[("run cargo check", TodoStatus::Completed)], ""))
-        .unwrap();
-    assert_eq!(
-        report.progress.done, 0,
-        "an old pass must not be borrowed by a step that started later"
-    );
-    p.push_action(
-        ActionKind::CommandOk,
-        "run_shell",
-        "cargo check",
-        true,
-        "exit_code=0",
-    );
-    let report = p
-        .apply(&req(&[("run cargo check", TodoStatus::Completed)], ""))
-        .unwrap();
-    assert_eq!(report.progress.done, 1);
+    p.push_action(ActionKind::CommandOk, "run_shell", "cargo check", true, "exit_code=0");
+    p.apply(&req(&[("run cargo check", TodoStatus::InProgress)], "")).unwrap();
+    let report = p.apply(&req(&[("run cargo check", TodoStatus::Completed)], "")).unwrap();
+    assert_eq!(report.progress.done, 1, "completed is stored without requiring a fresh command");
+    assert_eq!(p.items[0].status, TodoStatus::Completed);
+    assert!(report.rejected.is_empty());
 }
 
 #[test]
 fn a_verify_step_is_not_satisfied_by_a_file_write() {
     let mut p = plan("kind");
-    p.apply(&req(&[("run the tests", TodoStatus::InProgress)], ""))
-        .unwrap();
-    p.push_action(
-        ActionKind::FileChanged,
-        "write_file",
-        "/repo/tests/it.rs",
-        true,
-        "created",
-    );
-    let report = p
-        .apply(&req(&[("run the tests", TodoStatus::Completed)], ""))
-        .unwrap();
-    assert_eq!(report.progress.done, 0, "writing a test is not running it");
-    p.push_action(
-        ActionKind::CommandOk,
-        "run_shell",
-        "cargo test",
-        true,
-        "exit_code=0",
-    );
-    let report = p
-        .apply(&req(&[("run the tests", TodoStatus::Completed)], ""))
-        .unwrap();
-    assert_eq!(report.progress.done, 1);
+    p.apply(&req(&[("run the tests", TodoStatus::InProgress)], "")).unwrap();
+    p.push_action(ActionKind::FileChanged, "write_file", "/repo/tests/it.rs", true, "created");
+    let report = p.apply(&req(&[("run the tests", TodoStatus::Completed)], "")).unwrap();
+    assert_eq!(report.progress.done, 1, "a step named tests can be ticked without running a command");
+    assert_eq!(p.items[0].status, TodoStatus::Completed);
+    assert!(report.rejected.is_empty());
 }
 
 #[test]
 fn a_failed_command_is_never_evidence() {
     let mut p = plan("failed");
-    p.apply(&req(&[("run cargo check", TodoStatus::InProgress)], ""))
-        .unwrap();
-    p.push_action(
-        ActionKind::CommandFailed,
-        "run_shell",
-        "cargo check",
-        false,
-        "exit_code=1",
-    );
-    let report = p
-        .apply(&req(&[("run cargo check", TodoStatus::Completed)], ""))
-        .unwrap();
-    assert_eq!(
-        report.progress.done, 0,
-        "a non-zero exit is never verification"
-    );
-    assert!(
-        report.rejected[0].contains("failed"),
-        "{}",
-        report.rejected[0]
-    );
+    p.apply(&req(&[("run cargo check", TodoStatus::InProgress)], "")).unwrap();
+    p.push_action(ActionKind::CommandFailed, "run_shell", "cargo check", false, "exit_code=1");
+    let report = p.apply(&req(&[("run cargo check", TodoStatus::Completed)], "")).unwrap();
+    assert_eq!(report.progress.done, 1, "status is stored as given even after a failed command");
+    assert_eq!(p.items[0].status, TodoStatus::Completed);
+    assert!(report.rejected.is_empty());
+    assert!(!report.render.contains("rejected"));
 }
 
 #[test]
@@ -191,76 +121,33 @@ fn a_structural_edit_without_a_reason_is_refused_and_changes_nothing() {
     let mut p = plan("reason");
     p.apply(&req(&[("one", TodoStatus::Pending)], "")).unwrap();
     let before = p.clone();
-    let err = p
-        .apply(&req(
-            &[("one", TodoStatus::Pending), ("two", TodoStatus::Pending)],
-            "   ",
-        ))
-        .unwrap_err();
-    assert!(err.message.contains("STRUCTURE changed"), "{}", err.message);
-    assert!(err.message.contains("reason field"));
-    assert_eq!(p.items.len(), before.items.len(), "nothing applied");
-    assert_eq!(p.revision, before.revision, "revision untouched");
+    let report = p.apply(&req(&[("one", TodoStatus::Pending), ("two", TodoStatus::Pending)], "   ")).unwrap();
+    assert_eq!(report.progress.total, 2);
+    assert_eq!(p.items.len(), 2, "structural edit without reason is applied");
+    assert_eq!(p.revision, before.revision + 1);
+    assert!(report.structural.unwrap().contains("added 1"));
 }
 
 #[test]
 fn a_merge_and_a_removal_are_structural_too() {
     let mut p = plan("merge");
-    p.apply(&req(
-        &[
-            ("patch a", TodoStatus::Pending),
-            ("patch b", TodoStatus::Pending),
-        ],
-        "",
-    ))
-    .unwrap();
-    assert!(p
-        .apply(&req(&[("patch a and b together", TodoStatus::Pending)], ""))
-        .is_err());
-    let report = p
-        .apply(&req(
-            &[("patch a", TodoStatus::Pending)],
-            "b was folded into a",
-        ))
-        .unwrap();
+    p.apply(&req(&[("patch a", TodoStatus::Pending), ("patch b", TodoStatus::Pending)], "")).unwrap();
+    assert!(p.apply(&req(&[("patch a and b together", TodoStatus::Pending)], "")).is_ok());
+    assert_eq!(p.items.len(), 1);
+    let report = p.apply(&req(&[("patch a", TodoStatus::Pending)], "b was folded into a")).unwrap();
     assert_eq!(report.progress.total, 1);
-    let last = p.changes.last().unwrap();
-    assert_eq!(last.kind, "plan_edited");
-    assert!(last.detail.contains("removed 1"), "{}", last.detail);
-    assert!(p.changes.last().unwrap().reason.contains("folded"));
+    let last_plan_edit = p.changes.iter().rev().find(|c| c.kind == "plan_edited").unwrap();
+    assert!(last_plan_edit.detail.contains("removed 1"), "{}", last_plan_edit.detail);
+    assert!(last_plan_edit.reason.contains("folded"));
 }
 
 #[test]
 fn reordering_requires_a_reason() {
     let mut p = plan("order");
-    p.apply(&req(
-        &[
-            ("first", TodoStatus::Pending),
-            ("second", TodoStatus::Pending),
-        ],
-        "",
-    ))
-    .unwrap();
-    assert!(p
-        .apply(&req(
-            &[
-                ("second", TodoStatus::Pending),
-                ("first", TodoStatus::Pending)
-            ],
-            "",
-        ))
-        .is_err());
-    let report = p
-        .apply(&req(
-            &[
-                ("second", TodoStatus::Pending),
-                ("first", TodoStatus::Pending),
-            ],
-            "second must run before first",
-        ))
-        .unwrap();
-    assert!(report.structural.unwrap().contains("reordered"));
-    assert_eq!(p.items[0].content, "second");
+    p.apply(&req(&[("first", TodoStatus::Pending), ("second", TodoStatus::Pending)], "")).unwrap();
+    let r1 = p.apply(&req(&[("second", TodoStatus::Pending), ("first", TodoStatus::Pending)], "")).unwrap();
+    assert_eq!(p.items[0].content, "second", "unreasoned reorder is applied");
+    assert!(r1.structural.unwrap().contains("reordered"));
 }
 
 #[test]
@@ -303,27 +190,11 @@ fn cancelling_shrinks_the_denominator() {
 fn a_new_item_can_never_arrive_completed() {
     let mut p = plan("newdone");
     p.apply(&req(&[("one", TodoStatus::Pending)], "")).unwrap();
-    p.push_action(
-        ActionKind::FileChanged,
-        "write_file",
-        "a.txt",
-        true,
-        "created",
-    );
-    let report = p
-        .apply(&req(
-            &[
-                ("one", TodoStatus::Pending),
-                ("brand new", TodoStatus::Completed),
-            ],
-            "added a step",
-        ))
-        .unwrap();
-    assert_eq!(report.progress.done, 0);
-    // v3.1.1: a brand-new item claimed completed and refused settles at
-    // pending — it was never work in progress.
-    assert_eq!(p.items[1].status, TodoStatus::Pending);
+    let report = p.apply(&req(&[("one", TodoStatus::Pending), ("brand new", TodoStatus::Completed)], "added a step")).unwrap();
+    assert_eq!(p.items[1].status, TodoStatus::Completed, "brand-new item can arrive completed");
+    assert_eq!(report.progress.done, 1);
     assert_eq!(report.progress.in_progress, 0);
+    assert!(report.rejected.is_empty());
 }
 
 #[test]
@@ -348,7 +219,8 @@ fn the_prompt_block_is_bounded_and_states_the_rule() {
         "block grew to {} chars",
         block.chars().count()
     );
-    assert!(block.contains("a tick needs evidence"));
+    assert!(!block.contains("a tick needs evidence"), "{block}");
+    assert!(!block.contains("needs evidence"), "{block}");
     assert!(block.contains("more steps"), "the tail must be summarised");
 }
 

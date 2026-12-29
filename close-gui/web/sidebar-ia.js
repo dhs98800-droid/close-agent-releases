@@ -17,28 +17,15 @@
   function tt(key) { return (typeof t === "function") ? t(key) : key; }
 
 
-  // Open the ONE persistent Close conversation. Shared by the nav entry and the
-  // "New task" menu so the two can never diverge.
-  // v1.6.2: `fresh` really starts a new Close conversation. Without it the
-  // server hands back the latest one, which made "New task -> Close" look
-  // broken: the same conversation reopened and nothing new appeared.
-  function openClose(fresh) {
-    var path = "/api/close/session" + (fresh ? "?new=1" : "");
-    fetch(apiUrl(path), { method: "POST" })
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        if (!d || !d.ok || !d.session_id) {
-          if (typeof showError === "function") showError(tt("close.new.fail"));
-          return;
-        }
-        if (typeof selectSession !== "function") return;
-        var go = function () { selectSession(d.session_id); };
-        if (typeof loadSessions === "function") loadSessions().then(go, go);
-        else go();
-      })
-      .catch(function (e) {
-        if (typeof softFail === "function") softFail("Close.open", e);
-      });
+  // v5.1.1: Atelier is the formal local autonomy / orchestration mode. The
+  // legacy Close conversation mode is disabled in the GUI; its entry and
+  // "New task -> Close" option were replaced by this single Atelier entry,
+  // which opens the Atelier mission workspace.
+  function openAtelier() {
+    if (window.CloseMissions && typeof window.CloseMissions.open === "function") {
+      return window.CloseMissions.open();
+    }
+    return null;
   }
 
   function openNewChat() {
@@ -107,20 +94,14 @@
   // exact defect this release removes.
   var ENTRIES = [
     {
-      id: "close",
+      id: "atelier",
       icon: "i-bot",
       label: "side.close",
-      // v1.7.0: the entry is "Close list", not "the Close conversation" — the
-      // subtitle says what clicking it does.
+      // v5.1.1: the entry is the Atelier mode (local autonomy and
+      // orchestration). It replaces the retired Close mode entry.
       sub: "side.close.sub",
-      available: function () { return true; }, // /api/close/session ships in this build
-      // v1.7.0: clicking the entry shows the Close LIST (kindFilter=close). It
-      // never silently opens an existing conversation and only creates one when
-      // the list is empty.
-      run: function () {
-        if (typeof openCloseList === "function") { openCloseList(); return; }
-        openClose();
-      }
+      available: function () { return !!window.CloseMissions; },
+      run: function () { openAtelier(); }
     },
     {
       id: "workspace",
@@ -217,9 +198,9 @@
     var newBtn = byId("new-session-btn");
     if (newBtn) newBtn.addEventListener("click", function (e) { e.stopPropagation(); toggleMenu(); });
     var chatOpt = byId("new-chat-option");
-    if (chatOpt) chatOpt.addEventListener("click", function () { setMenu(false); openNewChat(); });
-    var closeOpt = byId("new-close-option");
-    if (closeOpt) closeOpt.addEventListener("click", function () { setMenu(false); openClose(true); });
+    if (chatOpt) chatOpt.addEventListener("click", function () { setMenu(false); if (window.CloseMissions && typeof window.CloseMissions.leaveAtelierStage === "function") window.CloseMissions.leaveAtelierStage(); openNewChat(); });
+    var atelierOpt = byId("new-atelier-option");
+    if (atelierOpt) atelierOpt.addEventListener("click", function () { setMenu(false); openAtelier(); });
     document.addEventListener("click", function (e) {
       var wrap = byId("new-task-wrap");
       if (wrap && !wrap.contains(e.target)) setMenu(false);
@@ -249,9 +230,8 @@
     render: build,
     init: init,
     openEntry: openEntry,
-    // v1.7.0: the Close LIST entry defers creation to this, so "create only when
-    // the list is empty" lives in one place.
-    openClose: openClose,
+    // v5.1.1: the sidebar Atelier entry opens the mission workspace.
+    openAtelier: openAtelier,
     // No collapse state exists any more: the sidebar is always expanded.
   };
 

@@ -511,13 +511,9 @@ pub struct AgentConfig {
     /// and require the model to `ask_user` before high-risk operations. Default
     /// false ⇒ identical to prior behaviour.
     pub paranoid_mode: bool,
-    /// P29: build/product task — write→verify→polish loop is MANDATORY. A
-    /// one-shot write + syntax check must not settle; the product must be read
-    /// back and actually run before [DONE].
-    pub build_task: bool,
-    /// P30: how many runtime verifications this build task needs (1 simple, 2
-    /// complex). Default 0 (no gate) for non-build tasks.
-    pub build_verify_threshold: usize,
+    /// v5.2.0: which prompt charter family this run belongs to. Default Normal
+    /// (Set A); Atelier roles receive Set B core + their single role card.
+    pub prompt_mode: crate::atelier_prompts::PromptMode,
     /// P13 task 2: legacy confirmation timeout (kept for API compatibility;
     /// the in-place approval uses `approval_timeout_secs`).
     pub confirm_timeout_secs: u32,
@@ -622,18 +618,11 @@ pub struct AgentConfig {
 /// loop, which made it impossible to assert on; the behaviour is unchanged.
 pub const MAX_MODEL_TOOL_RESULT_CHARS: usize = 200_000;
 
-/// The identity fallback and the "caller did not customise" sentinel.
-///
-/// v1.1.0 (P0-1): the assembled system prompt no longer starts with this text —
-/// it starts with the contract for the run's wire (`prompt_pack`). This constant
-/// is still what `AgentConfig::default()` carries, so `Agent::new` can tell an
-/// untouched prompt from a customised one, and it remains the shortest statement
-/// of the permission contract. `prompt_is_short_goal_contract` pins its shape.
-pub const DEFAULT_SYSTEM_PROMPT: &str = r#"You are Close Agent, a local execution agent. The user gives a goal; the method is yours.
-
-Permission contract: reads are free; writes stay in the workspace, are journaled and reversible; deletes go to trash; the Close data directory is untouchable. Use ask_user for real ambiguity or high-risk confirmation.
-
-Done means verify with a real check; otherwise fix and recheck. Reply in the user's language, cite file_path:line_number, and never commit or push unless asked."#;
+/// The sentinel stored in `AgentConfig::default().system_prompt` so `Agent::new`
+/// can tell an untouched prompt from a caller-supplied one. Never sent to a
+/// model verbatim on the default path (it expands to Set A via
+/// `build_system_prompt_for_wire`, or to Set B for `PromptMode::Atelier`).
+pub const DEFAULT_SYSTEM_PROMPT: &str = "You are Close Agent, a local execution agent. The user gives a goal; the method is yours. Sensitive actions are settled by the runtime approval prompt and sandbox; ask_user is only for real blockers or irreversible choices. Reply in the user's language and never commit or push unless asked.";
 
 /// v1.0.109: files belong in the sentence that talks about them.
 ///
@@ -653,68 +642,6 @@ pub const INLINE_FILE_LINKS_PROMPT: &str = r#"WORKSPACE: use workspace_open/work
 pub const CONTEXT_SELF_PROMPT: &str = r#"CONTEXT: context_budget reports pressure; context_checkpoint folds work; new_context_window needs a handoff."#;
 
 pub const INLINE_CHART_PROMPT: &str = r#"CHARTS: fenced `chart` block (bar/line/pie, JSON, real data), e.g. {"type":"bar","labels":["Mon"],"values":[120]}."#;
-
-/// P-bench task 2: ACT-FIRST discipline — the model must act through tools and
-/// never fabricate completion. Kept out of DEFAULT_SYSTEM_PROMPT (short-goal
-/// contract test) and injected by build_system_prompt, which every real run uses.
-/// v1.0.107: depth of thinking before the first action.
-///
-/// Field report from the owner: with the same model and the same reasoning
-/// setting as a comparable app, Close Agent decided on the first move almost
-/// instantly and thought *afterwards* — faster, but visibly worse on a design
-/// task. The cause was this prompt: `ACT_FIRST_PROMPT` says "a plan alone is
-/// not work" with highest priority, and weaker models read that as "do not
-/// plan". This block sits in FRONT of it and separates the two ideas: thinking
-/// before acting is work, and the reasoning channel is where it belongs.
-pub const THINK_FIRST_PROMPT: &str = r#"THINK BEFORE YOU ACT: settle artifact, parts, order, verification, risk first on multi-step work; if you cannot, you are not ready to act. One step: act at once, no ceremony."#;
-
-pub const ACT_FIRST_PROMPT: &str = r#"ACT-FIRST DISCIPLINE: act: read, edit, run, read output; a plan alone is not work. NEVER fabricate completion."#;
-
-/// HARD-CONSTRAINT discipline — verify every explicit restriction before [DONE].
-pub const HARD_CONSTRAINT_PROMPT: &str = r#"HARD CONSTRAINTS: verify explicit must/must not/never/as-is/keep limits before [DONE]."#;
-
-/// P19 task 4: the craft loop, injected only for build-like tasks.
-pub const CRAFT_LOOP_PROMPT: &str = r#"CRAFT LOOP (build task): research, setup, core, interactions, runtime verification, polish. Use spawn_agent for parallel exploration when unsure; complex products (HTML/JS/game/site) get one real runtime check, not only syntax. Scene tasks must be complete, not shells. Fix defects and re-verify before [DONE]."#;
-
-/// P32: TODO checklist discipline.
-pub const TODO_DISCIPLINE_PROMPT: &str = r#"TODO CHECKLIST (3+ steps): todo_write first; one in_progress; tick completed after verification."#;
-
-/// v1.1.22: how the worker should treat the advisor. Kept short because the
-/// tool description already explains the tool; this only fixes the RELATIONSHIP
-/// (the advisor is a reviewer, not a permission slip).
-///
-/// Only appended when the run actually has an advisor, so a plain CLI install
-/// does not pay for a paragraph about a feature it never enabled.
-pub const ADVISOR_PROMPT: &str = r#"ADVISOR: [ADVISOR REVIEW notes are internal, not user permission. Call consult_advisor before irreversible choices or repeated failures; never skip verification because it said GO."#;
-
-/// TOKEN ECONOMY discipline — minimal, non-redundant tool arguments.
-pub const TOKEN_ECONOMY_PROMPT: &str = r#"TOKEN ECONOMY: needed fields only; read line ranges; tool_help after an argument error."#;
-
-/// v1.0.59: TOOL CHOICE discipline — pick the most specific tool instead of
-/// reaching for `python_exec` for every file/command task. Python is the LAST
-/// resort, not the default: dedicated tools are journaled/undoable and cheaper.
-pub const TOOL_CHOICE_PROMPT: &str = r#"TOOL CHOICE (Python is the LAST resort):
-- Files: read_file, write_file, apply_patch, grep_files, list_dir; run_shell. Never with Python.
-- Images render for the user, never to you; read_file on an image attaches it (`path:`; binary=true skips) and reports if attached. Audio/video: listed media tool or run_shell.
-- Screen capture is disabled; no click-to-enlarge overlay."#;
-
-/// v1.0.68: TOOL FLOW discipline — how to SEQUENCE tool calls, not merely
-/// which tool to pick. The 1.0.68 audit showed the model already knew the
-/// tool list, yet still drove tools one call per turn, re-read files it had
-/// just written, and met the read-before-edit guard blind. This block states
-/// the flow explicitly so the model plans the pipeline instead of reacting
-/// call-by-call.
-pub const TOOL_FLOW_PROMPT: &str = r#"TOOL FLOW: batch independent reads; read before apply_patch; trust writes; `dir` is a directory; background long commands."#;
-
-/// Wire-independent approval rule that must survive every per-wire contract.
-///
-/// v1.1.0 (P0-1): the per-wire contract owns tone, autonomy, editing, sandbox,
-/// verification and the answer format (see `prompt_pack`). The approval gate is
-/// different: it is enforced by code (HIGH_RISK_TABLE + intercept + approval),
-/// so it is stated once, outside the contract files, and stays identical for
-/// every wire. A contract file is prose a model reads; this line is the mirror
-/// of a deterministic gate, and the two must never drift apart.
-const APPROVAL_INVARIANT_PROMPT: &str = "Self-discipline: before running a task, judge whether it needs a high-risk tool or operation; if so, stop and confirm with the user first.";
 
 // ===========================================================================
 // Project memory injection + per-segment prompt accounting
@@ -758,7 +685,7 @@ const PROMPT_ACCOUNTING_BUDGET_TOKENS: usize = 128_000;
 /// long-tail tool did from its name. The index is now the map and `tool_help`
 /// is the one lookup tool. `CLOSE_TOOL_WIRE=full` restores every schema as the
 /// escape hatch.
-pub const CORE_WIRE_TOOLS: &[&str] = &["tool_help"];
+pub const CORE_WIRE_TOOLS: &[&str] = &["read_file", "grep_files", "list_dir", "apply_patch", "write_file", "run_shell", "ask_user", "tool_help"];
 
 /// Below this window a schema-heavy tool surface cannot fit at all.
 ///
@@ -1088,7 +1015,6 @@ use compaction::plan_role;
 use compaction::reduction_view;
 use compaction::transcript_tokens;
 use compaction::truncate_tool_message;
-pub use config::build_verify_threshold;
 use config::extract_embedded_tool_calls;
 use config::extract_report_path;
 pub use config::find_marker_span;
@@ -1157,8 +1083,6 @@ pub use permissions::plan_allowed;
 use prompt::active_memory_store;
 pub use prompt::build_system_prompt;
 pub use prompt::build_system_prompt_for_wire;
-use prompt::close_core_journal_dir;
-use prompt::close_core_trash_dir;
 use prompt::load_project_instructions;
 use prompt::log_prompt_segments;
 use prompt::memory_section_from;
@@ -1169,7 +1093,6 @@ pub use prompt::set_active_memory_store;
 pub use prompt::set_tool_wire_mode;
 use prompt::tool_wire_mode;
 pub use wire::ensure_request_fits;
-pub use wire::inject_plan_block;
 pub use wire::sanitize_tool_pairing;
 use wire::surface_checkpoint_on_the_wire;
 pub use wire::wire_messages;

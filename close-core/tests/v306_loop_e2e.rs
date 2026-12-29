@@ -175,24 +175,8 @@ fn six_identical_reads_are_reported_to_the_model_and_to_session_state() {
     let seen = bodies.lock().unwrap().clone();
     assert!(seen.len() >= reads, "the endpoint must have seen one request per round: {}", seen.len());
 
-    // ── the model must have been TOLD, not silently retried ────────────────
-    let notice = seen
-        .iter()
-        .find(|b| b.contains("loop") && b.contains("read_file"));
-    assert!(
-        notice.is_some(),
-        "no request carried a loop notice. Requests seen: {:#?}",
-        seen.iter().map(|b| b.chars().take(400).collect::<String>()).collect::<Vec<_>>()
-    );
-    let notice = notice.unwrap();
-    assert!(
-        notice.contains('4') || notice.contains('5'),
-        "the notice must state how many times the road was tried: {notice}"
-    );
-
-    // The raw material a reviewer checks: what the model was told, and the
-    // readable session line. Printed with --nocapture into the evidence log.
-    let as_model_saw_it = seen
+    // ── repetition is recorded in state, never nudged into model context ──
+    let all_contents: Vec<String> = seen
         .iter()
         .flat_map(|b| {
             let v: serde_json::Value = serde_json::from_str(b).unwrap_or_default();
@@ -201,10 +185,15 @@ fn six_identical_reads_are_reported_to_the_model_and_to_session_state() {
                 .filter_map(|m| m.get("content").and_then(|c| c.as_str()).map(|s| s.to_string()))
                 .collect::<Vec<_>>()
         })
-        .find(|c| c.contains("[loop]"))
-        .expect("the [loop] message must be in a request body");
-    println!("---- what the model received ----");
-    println!("{as_model_saw_it}");
+        .collect();
+    assert!(
+        all_contents.iter().all(|c| !c.contains("[loop]")),
+        "no request may carry an untagged [loop] nudge"
+    );
+    assert!(
+        all_contents.iter().all(|c| !c.contains("Search saturated")),
+        "no request may carry a search-saturation nudge"
+    );
 
     // ── and the session state must carry a readable line ──────────────────
     let state = data_dir.join("loop_state").join("loop-e2e-loop-session.jsonl");

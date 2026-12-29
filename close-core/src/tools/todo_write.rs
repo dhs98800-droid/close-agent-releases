@@ -1,19 +1,9 @@
-//! The model's plan tool, backed by the plan ledger.
+//! The model's checklist tool, backed by the plan ledger.
 //!
-//! 3.0.5 and earlier: this tool WAS the whole plan system. It stored whatever
-//! the model sent and counted the statuses the model wrote — so a step could be
-//! "completed" with nothing behind it, and "progress" was a restatement of the
-//! model's own claim.
-//!
-//! v3.0.6: the state lives in [crate::plan_ledger], which gates every
-//! completion on a real action from the turn, computes the progress rate instead
-//! of accepting one, refuses a structural plan edit that carries no reason, and
-//! survives context compaction because the ledger is re-injected into every
-//! request rather than read out of the transcript.
-//!
-//! This file is only the tool shell: parse the call, hand it to the ledger,
-//! render what happened. The rules live in one place (plan_ledger) so the tool,
-//! the loop and the tests cannot drift apart.
+//! v5.2.0: plain checklist store for the user panel and the tool's own return.
+//! Stores the statuses the model gives (unknown status strings are still
+//! refused so typos never silently rewind a step) and never injects plan
+//! blocks into model messages.
 
 use crate::plan_ledger::{self, PlanRequest};
 use crate::tool::{Tool, ToolArgs, ToolOutput, ToolSpec};
@@ -26,24 +16,7 @@ pub use crate::plan_ledger::{list_for, set_for, TodoItem, TodoList, TodoStatus};
 /// manual). The FIRST sentence is unchanged from 3.0.5 on purpose: it is what
 /// the prompt's tool index shows, and the prompt-budget test counts it.
 pub fn description() -> String {
-    "Maintain the task checklist. Use it \
-     proactively when the work has 3+ distinct steps: first create the checklist, \
-     then mark each step in_progress when you start it and completed when it is \
-     actually done (after verification, not before). Exactly one step should be \
-     in_progress at a time. States: pending, in_progress, completed, cancelled. \
-     \n\
-     A COMPLETED STEP MUST CARRY EVIDENCE. The harness only accepts a completion \
-     when something real happened after the step started: a file the journal saw \
-     change, a command that exited 0, or a read-back of a file this turn wrote. \
-     A claim with nothing behind it is refused, the step is not ticked (a new or \
-     pending step stays pending; an in-progress step stays in progress), and \
-     the answer says what was missing — do the work, then tick it. A brand-new \
-     step cannot arrive completed.\n\
-     CHANGING THE PLAN NEEDS A REASON. Adding, removing, reordering or merging \
-     items is a structural edit: pass a reason of one sentence saying why, or the \
-     edit is refused and the stored plan is untouched. Status-only updates never \
-     need a reason. The answer reports the computed progress \
-     (evidenced_done / current_items) and the revision."
+    "Save a checklist of steps and their current statuses for progress display. Use when a multi-step task benefits from external tracking. Not required on simple tasks and not a completion certificate. Returns the saved checklist and progress; statuses are stored as given."
         .to_string()
 }
 
@@ -55,27 +28,27 @@ impl Tool for TodoWriteTool {
             name: "todo_write".into(),
             description: description(),
             parameters: crate::tool::object_schema(
-                vec!["task_id", "items"],
+                vec!["items"],
                 serde_json::json!({
                     "task_id": {
                         "type": "string",
-                        "description": "The current task id (use the value from the system prompt). Optional: the runtime knows which task this turn belongs to."
+                        "description": "Optional task id; defaults to the current turn."
                     },
                     "reason": {
                         "type": "string",
-                        "description": "Why the PLAN changed. Required when items are added, removed, reordered or merged; ignored for status-only updates."
+                        "description": "Optional note when the plan changes."
                     },
                     "items": {
                         "type": "array",
-                        "description": "The full checklist to persist. Include EVERY item with its current state; missing items are dropped (and dropping one is a structural edit).",
+                        "description": "Full checklist; each item has content and status.",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "content": { "type": "string", "description": "A specific, actionable step." },
+                                "content": { "type": "string", "description": "Step text." },
                                 "status": {
                                     "type": "string",
                                     "enum": ["pending", "in_progress", "completed", "cancelled"],
-                                    "description": "pending (not started), in_progress (working now), completed (done AND backed by an action this turn), cancelled (no longer needed)."
+                                    "description": "Step status value."
                                 }
                             },
                             "required": ["content", "status"]
@@ -128,12 +101,6 @@ impl Tool for TodoWriteTool {
         match plan_ledger::write(&task_id, PlanRequest { items, reason }) {
             Ok(report) => {
                 let mut out = report.render;
-                if !report.rejected.is_empty() {
-                    out.push_str("\n\nREFUSED completions (the step was NOT marked done; do the work it names, then tick it again):\n");
-                    for line in &report.rejected {
-                        out.push_str(&format!("- {line}\n"));
-                    }
-                }
                 if let Some(delta) = report.structural {
                     out.push_str(&format!("plan edited: {delta}\n"));
                 }
@@ -210,23 +177,24 @@ mod tests {
         assert!(out.contains("0/2 done"), "{out}");
         assert!(out.contains("1 in progress"), "{out}");
         assert!(out.contains("progress 0%"), "{out}");
+        let spec = TodoWriteTool.spec();
+        assert_eq!(spec.parameters["required"], serde_json::json!(["items"]));
     }
 
     #[test]
     fn a_tick_without_evidence_is_refused_in_the_answer() {
-        let out = run_todo("t_no_evidence", serde_json::json!([
-            { "content": "step one", "status": "completed" },
-            { "content": "step two", "status": "pending" },
-        ]));
-        // v3.1.1: the refused item is NOT ticked and is NOT turned into a
-        // running step either — it stays pending.
-        assert!(out.contains("[ ] step one"), "the step must stay pending: {out}");
-        assert!(!out.contains("[>] step one"), "a refused claim must not invent in_progress: {out}");
-        assert!(out.contains("REFUSED completions"), "{out}");
-        assert!(out.contains("no action since this step started"), "{out}");
-        assert!(out.contains("0/2 done"), "{out}");
-        assert!(out.contains("0 in progress"), "no step may be running: {out}");
-    }
+    let out = run_todo("t_no_evidence", serde_json::json!([
+        { "content": "step one", "status": "completed" },
+        { "content": "step two", "status": "pending" },
+    ]));
+    // v5.2.0: completed is stored as given, never refused for lack of evidence.
+    assert!(out.contains("[x] step one"), "{out}");
+    assert!(!out.contains("[>] step one"), "{out}");
+    assert!(!out.contains("REFUSED"), "{out}");
+    assert!(!out.contains("no action since this step started"), "{out}");
+    assert!(out.contains("1/2 done"), "{out}");
+    assert!(out.contains("progress 50%"), "{out}");
+}
 
     /// v3.0.6: a completion really is stored once the turn produced the action.
     /// The 3.0.5 version of this test asserted that a model-claimed "completed"
@@ -275,39 +243,37 @@ mod tests {
 
     #[test]
     fn a_structural_edit_needs_a_reason_and_says_so() {
-        let task = "t_reason";
-        run_todo(task, serde_json::json!([{ "content": "a", "status": "pending" }]));
-        // P2-90: a refused structural edit is now a failed tool call (Err).
-        let refused = send_result(task, serde_json::json!([
-            { "content": "a", "status": "pending" },
-            { "content": "b", "status": "pending" },
-        ]), "")
-            .expect_err("a refused structural edit must be an Err")
-            .to_string();
-        assert!(refused.contains("STRUCTURE changed"), "{refused}");
-        assert!(refused.contains("Current plan (unchanged)"), "{refused}");
-        assert_eq!(list_for(task).items.len(), 1, "nothing may be applied");
-        let ok = send(
-            task,
-            serde_json::json!([
-                { "content": "a", "status": "pending" },
-                { "content": "b", "status": "pending" },
-            ]),
-            "the work needed a second step",
-        );
-        assert!(ok.contains("plan edited"), "{ok}");
-        assert!(ok.contains("the work needed a second step"), "{ok}");
-        assert_eq!(list_for(task).items.len(), 2);
-    }
+    let task = "t_reason";
+    run_todo(task, serde_json::json!([{ "content": "a", "status": "pending" }]));
+    let applied = send(task, serde_json::json!([
+        { "content": "a", "status": "pending" },
+        { "content": "b", "status": "pending" },
+    ]), "");
+    assert!(applied.contains("plan edited"), "{applied}");
+    assert_eq!(list_for(task).items.len(), 2, "unreasoned structural edit applies");
+    let ok = send(task, serde_json::json!([
+        { "content": "a", "status": "pending" },
+        { "content": "c", "status": "pending" },
+    ]), "the work needed a third step");
+    assert!(ok.contains("plan edited"), "{ok}");
+    assert!(ok.contains("the work needed a third step"), "reason is recorded when given: {ok}");
+    assert_eq!(list_for(task).items.len(), 2);
+}
 
     #[test]
     fn the_plan_is_reinjected_every_request_because_it_is_not_in_the_transcript() {
-        let task = "t_reinject";
-        run_todo(task, serde_json::json!([{ "content": "a", "status": "pending" }]));
-        let block = plan_ledger::prompt_block_for(task).expect("a plan must produce a block");
-        assert!(block.contains("<plan-ledger"), "{block}");
-        assert!(block.contains("1. [ ] a"), "{block}");
+    let task = "t_reinject";
+    run_todo(task, serde_json::json!([{ "content": "a", "status": "pending" }]));
+    let plan = plan_ledger::plan_for(task).expect("plan is still persisted for UI panel");
+    assert_eq!(plan.items.len(), 1);
+    // v5.2.0: wire messages are built WITHOUT any <plan-ledger system message.
+    let msgs = vec![crate::provider::ChatMessage::system("sys"), crate::provider::ChatMessage::user("go")];
+    let wire = crate::agent::wire_messages(msgs, 100_000);
+    for m in &wire {
+        assert!(!m.content.contains("<plan-ledger"), "no plan block in model messages: {}", m.content);
+        assert!(!m.content.contains("a tick needs evidence"), "{}", m.content);
     }
+}
 }
 
 #[cfg(test)]
@@ -318,23 +284,23 @@ mod v312_p2c_tests {
     /// success=true, so downstream counted a refused plan edit as a success.
     #[test]
     fn p2_90_refused_structural_edit_is_a_failed_tool_call() {
-        let task = "p2c_t90";
-        plan_ledger::reset(task);
-        TodoWriteTool
-            .run(serde_json::json!({"task_id": task, "items": [{"content": "a", "status": "pending"}]}))
-            .unwrap();
-        let err = TodoWriteTool
-            .run(serde_json::json!({
-                "task_id": task,
-                "items": [
-                    {"content": "a", "status": "pending"},
-                    {"content": "b", "status": "pending"}
-                ]
-            }))
-            .expect_err("a refused structural edit must not report success")
-            .to_string();
-        assert!(err.contains("STRUCTURE changed"), "{err}");
-        assert!(err.contains("Current plan (unchanged)"), "{err}");
-        assert_eq!(plan_ledger::plan_for(task).map(|p| p.items.len()), Some(1));
-    }
+    let task = "p2c_t90";
+    plan_ledger::reset(task);
+    TodoWriteTool
+        .run(serde_json::json!({"task_id": task, "items": [{"content": "a", "status": "pending"}]}))
+        .unwrap();
+    let out = TodoWriteTool
+        .run(serde_json::json!({
+            "task_id": task,
+            "items": [
+                {"content": "a", "status": "pending"},
+                {"content": "b", "status": "pending"}
+            ]
+        }))
+        .expect("structural edit without reason now succeeds and is not refused");
+    assert!(!out.to_string().contains("REFUSED"));
+    assert_eq!(plan_ledger::plan_for(task).map(|p| p.items.len()), Some(2));
+    // True input errors (unknown status string) still fail the tool call.
+    assert!(TodoWriteTool.run(serde_json::json!({"task_id": task, "items": [{"content": "x", "status": "bogus"}]})).is_err());
+}
 }

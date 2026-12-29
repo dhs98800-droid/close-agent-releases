@@ -33,7 +33,7 @@ impl Tool for ReadFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "read_file".into(),
-            description: "Read text or attach a raster image. Reads any text file (.txt/.md/.csv/.json/.xml/source code) and extracts text from PDF, DOCX, XLSX, PPTX and RTF; supports start_line/end_line, keyword/pattern filters and binary=true for base64. For raster images (png/jpeg/gif/webp/bmp/avif) it returns metadata and the tool result states truthfully whether the image was attached to your request; with vision disabled the image is NOT attached. It cannot read audio/video as text: use read_media when it is listed in your tools, otherwise run_shell (file, ffprobe/ffmpeg). For archives/binaries use run_shell (file, head -c, xxd, unzip -l). Secret files (.env/.env.*) and system directories are refused."
+            description: "Read a text file, extract document text, or attach a raster image by path. Use for known paths with start_line, end_line, keyword, or pattern. Not for directories (list_dir), archives (run_shell), or audio/video (read_media when listed, else run_shell). Returns numbered text or image-attachment status; read-only; secrets are refused."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["path"],
@@ -41,8 +41,8 @@ impl Tool for ReadFileTool {
                     "path": { "type": "string", "description": "Absolute or relative file path" },
                     "start_line": { "type": "integer", "description": "First line (1-based)" },
                     "end_line": { "type": "integer", "description": "Last line (inclusive)" },
-                    "keyword": { "type": "string", "description": "Return only the lines containing this text (case-insensitive), with context_lines around each hit" },
-                    "pattern": { "type": "string", "description": "Return only the lines matching this regex, with context_lines around each hit" },
+                    "keyword": { "type": "string", "description": "Return lines containing this text (case-insensitive) with context." },
+                    "pattern": { "type": "string", "description": "Return lines matching this regex with context." },
                     "context_lines": { "type": "integer", "description": "Lines of context around each keyword/pattern hit (default 2)" },
                     "binary": { "type": "boolean", "description": "If true, return base64 of the raw bytes" }
                 }),
@@ -718,7 +718,9 @@ mod tests {
     fn reads_embedded_manual() {
         let t = ReadFileTool;
         let out = t.run(serde_json::json!({"path": "/manual"})).unwrap();
-        assert!(out.contains("The Manual"), "manual must be served: {out}");
+        assert!(out.contains("# Close Agent - Tool Facts"), "manual must be served: {out}");
+        assert!(out.contains("tool_help"), "{out}");
+        assert!(!out.contains("read -> apply_patch"), "workflow chain removed from manual: {out}");
     }
 
     #[test]

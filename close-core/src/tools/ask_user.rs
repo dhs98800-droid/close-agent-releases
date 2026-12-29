@@ -52,7 +52,7 @@ impl Tool for AskUserTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "ask_user".into(),
-            description: "Ask the user and wait for the answer. Use this when the goal is ambiguous OR before a high-risk operation (see the high-risk table in your instructions). The question must be at most 100 characters — think it through before asking. Ask at most once per task unless a NEW ambiguity arises. Provide 2-5 short options, or leave options empty for free text."
+            description: "Ask the user one short question and wait for the answer. Use only for a decision only the user can make, missing input, or required approval. Not for facts you can look up with tools or routine reversible steps. Returns the user's answer; keep question at most 100 characters with 2-5 options."
                 .into(),
             parameters: object_schema(
                 vec!["question"],

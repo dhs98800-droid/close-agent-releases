@@ -527,6 +527,19 @@ pub(crate) fn sanitize_schema(value: &Value) -> Value {
     if let Some(items) = obj.get("items") {
         out.insert("items".into(), sanitize_schema(items));
     }
+    for key in ["minimum", "maximum"] {
+        if let Some(n) = obj.get(key).filter(|v| v.is_number()) {
+            out.insert(key.to_string(), n.clone());
+        }
+    }
+    for key in ["minItems", "maxItems"] {
+        if let Some(n) = obj.get(key).filter(|v| v.is_u64()) {
+            out.insert(key.to_string(), n.clone());
+        }
+    }
+    if let Some(ap) = obj.get("additionalProperties").filter(|v| v.is_boolean()) {
+        out.insert("additionalProperties".into(), ap.clone());
+    }
     if out.get("type").is_none() {
         out.insert("type".into(), Value::String("object".into()));
     }

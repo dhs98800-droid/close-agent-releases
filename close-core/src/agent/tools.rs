@@ -41,6 +41,7 @@ impl Agent {
         if media_enabled {
             loaded.insert("read_media".to_string());
         }
+        let base = self.base_wire_tools();
         select_wire_specs(all, &loaded, &tool_wire_mode(), {
             let resolved = self
                 .resolved_window
@@ -50,7 +51,24 @@ impl Agent {
             } else {
                 self.config.context_window as usize
             }
-        })
+        }, &base)
+    }
+
+    /// v5.2.0 (FINAL-SPEC §5.5): resident wire tools for this run's prompt mode.
+    /// Normal gets T0 (8) + todo_write + present (present is filtered out of the
+    /// registry on surfaces where it is hidden). Atelier roles get their role set.
+    pub(super) fn base_wire_tools(&self) -> Vec<&'static str> {
+        match self.config.prompt_mode {
+            crate::atelier_prompts::PromptMode::Normal => {
+                let mut v = CORE_WIRE_TOOLS.to_vec();
+                v.push("todo_write");
+                v.push("present");
+                v
+            }
+            crate::atelier_prompts::PromptMode::Atelier(role) => {
+                role.base_wire_tools().to_vec()
+            }
+        }
     }
 
     /// v4.0.2: the wire the currently selected provider actually speaks.

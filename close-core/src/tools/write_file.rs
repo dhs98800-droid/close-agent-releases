@@ -13,7 +13,7 @@ impl Tool for WriteFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "write_file".into(),
-            description: "Write a text file (create or overwrite). Any text type is accepted (.txt, .md, .csv, .json, .xml, source code and more). Creates it if missing, overwrites if present. Changes are tracked and can be undone. Optional: `append:true` to add to the end, `encoding` = \"utf-8\" (default) or \"gbk\". Prefer this over python for file writes."
+            description: "Create, overwrite, or append a text file at a given path. Use for new files or full-file rewrites; pass append=true to append. Not for small edits to an existing file (apply_patch). Returns write status; writes are journaled and reversible."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["path", "content"],

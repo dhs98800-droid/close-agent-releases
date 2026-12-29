@@ -2734,6 +2734,8 @@ function todoSessionFor(evt) {
 function syncSessionPanels(sid) {
   var id = sid == null ? "" : String(sid);
   if (window.TodoPanel) window.TodoPanel.setSession(id);
+  // v5.1.1: the rail itself honours CloseAtelierMode.legacyCloseEnabled=false
+  // and hides immediately for the retired Close mode.
   if (window.CloseRail) window.CloseRail.setSession(id);
 }
 
@@ -3170,12 +3172,11 @@ function afterSessionLoad() {
   if (sessionLocalQuery === sessionSearchQuery) sessionLocalQuery = "";
   var cur = currentSessionId ? findSession(currentSessionId) : null;
   if (cur) {
-    var want = (cur.kind === "close" || cur.kind === "close_task") ? "close" : "chat";
-    if (want !== kindFilter) {
-      // The open conversation lives under the other tab; load that tab instead
-      // of leaving the list showing a kind this client did not ask the server for.
-      setKindFilter(want);
-      return;
+    // v5.1.1: legacy Close / dispatched-task conversations are not listed in
+    // the GUI sidebar. Viewing one never flips the list to a retired Close tab
+    // (which would reload forever); the ordinary chat list stays in place.
+    if (cur.kind !== "close" && cur.kind !== "close_task") {
+      if (kindFilter !== "chat") { setKindFilter("chat"); return; }
     }
     chatTitleEl.textContent = cur.title;
   }
@@ -3453,29 +3454,22 @@ function cancelSession(id) {
 //   close     -> the persistent Close orchestrator
 //   close_task-> one worker dispatched from Close (shown under Close, indented)
 // The old scope split was removed; this is a real, working filter.
+// v5.1.1: the legacy Close mode list is retired from the GUI. The sidebar
+// shows ordinary conversations only; Atelier missions live in their own
+// workspace (close-missions.js), opened from the Atelier entry.
 let kindFilter = "chat";
-try {
-  if (localStorage.getItem("sidebar-kind") === "close") kindFilter = "close";
-} catch (e) {}
 function setKindFilter(kind, opts) {
-  var nextKind = kind === "close" ? "close" : "chat";
-  var changed = nextKind !== kindFilter;
-  kindFilter = nextKind;
+  kindFilter = "chat";
   document.querySelectorAll(".kind-tab").forEach(function (b) {
-    const on = b.dataset.kind === kindFilter;
+    const on = b.dataset.kind === "chat";
     b.classList.toggle("active", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
   });
-  // v1.7.0: folders belong to ordinary conversations only, so the "new folder"
-  // action is not offered while the Close list is showing.
   const folderBtn = document.getElementById("new-folder-btn");
-  if (folderBtn) folderBtn.classList.toggle("hidden", kindFilter === "close");
-  try { localStorage.setItem("sidebar-kind", kindFilter); } catch (e2) {}
+  if (folderBtn) folderBtn.classList.remove("hidden");
+  try { localStorage.setItem("sidebar-kind", "chat"); } catch (e2) {}
   if (opts && opts.silent) return;
-  // v2.2.0: the server filters by kind, so a real tab switch starts a new paged
-  // view at page 1; re-rendering the old cache would show the wrong kind.
   if (sessionPaging.mode === "legacy") { renderSessions(sessionsCache); return; }
-  if (changed) { resetSessionPaging(); loadSessions({ reset: true }); return; }
   renderSessions(sessionsCache);
 }
 // Category filter state (canonical keys; labels are language-dependent).
@@ -3705,9 +3699,8 @@ function renderSessions(sessions) {
   // Filter by conversation kind first, then category, then name.
   var filtered = sessions.filter(function (s) {
     const isClose = s.kind === "close" || s.kind === "close_task";
-    // v3.0.6 (I-57): a dispatched close_task IS a Close conversation; leaving it
-    // out of both lists made every dispatched task invisible in the sidebar.
-    if (kindFilter === "close") return isClose;
+    // v5.1.1: legacy Close / dispatched-task conversations are no longer
+    // exposed in the GUI sidebar; ordinary chats only.
     return !isClose;
   });
   if (currentCategoryFilter !== "all") {
@@ -3741,19 +3734,10 @@ function renderSessions(sessions) {
   // v2.2.0: a server-side search that matched nothing comes back as an EMPTY
   // page, so the hint can no longer require a non-empty cache.
   var searching = !!(sessionSearchQuery || sessionLocalQuery);
-  var hintWanted = filtered.length === 0 && (kindFilter === "close" || searching);
+  var hintWanted = filtered.length === 0 && searching;
   if (hintWanted && (sessions.length > 0 || (searching && sessionPagedMode()))) {
-    // v2.0: icon + one sentence, and an action only where it actually helps —
-    // an empty Close list is one click away from being useful.
-    var hintText = searching
-      ? t("session.noMatch")
-      : (kindFilter === "close" ? t("side.close.empty") : t("session.empty"));
-    var hintAction = (kindFilter === "close" && !searching) ? t("side.close.new") : "";
-    // v3.1.2: an empty Close list creates a CLOSE conversation, not an ordinary chat.
-    var hintRun = kindFilter === "close"
-      ? function () { if (window.SidebarIA && SidebarIA.openClose) SidebarIA.openClose(true); }
-      : function () { newSession(); };
-    sessionListEl.appendChild(emptyStateNode(kindFilter === "close" ? "list" : "chat", hintText, hintAction, hintRun));
+    var hintText = t("session.noMatch");
+    sessionListEl.appendChild(emptyStateNode("chat", hintText, "", function () { newSession(); }));
   }
   // v1.5.0: the list renders every conversation; no per-row shortcut hints
   // (they were a macOS-only affordance and are gone).
@@ -3775,13 +3759,6 @@ function renderSessions(sessions) {
 // v1.7.0: rows are placed either flat (the Close list) or grouped by folder
 // (ordinary conversations, which are the only kind folders apply to).
 function renderRows(filtered, keepTicks) {
-  if (kindFilter === "close") {
-    filtered.forEach(function (s) { sessionListEl.appendChild(buildSessionRow(s, keepTicks)); });
-    // The Close list is one stream, so its paging footer closes the list.
-    var flatFoot = sessionPageFooter(SESSION_FLAT_KEY);
-    if (flatFoot) sessionListEl.appendChild(flatFoot);
-    return;
-  }
   renderFolderGroups(filtered, keepTicks);
 }
 function buildSessionRow(s, keepTicks) {

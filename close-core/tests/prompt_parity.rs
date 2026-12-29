@@ -98,6 +98,8 @@ fn the_marker_may_be_padded_or_full_width() {
 
 #[test]
 fn the_marked_limitation_is_shared_by_every_layer() {
+    assert!(!DONE_CONTRACT.to_lowercase().contains("verified"), "DONE_CONTRACT must not promise verified");
+    assert!(close_core::prompt_pack::NORMAL_PROMPT.contains(DONE_CONTRACT), "normal.md must embed DONE_CONTRACT verbatim");
     // The manual and the prompt must not disagree about placement: the manual
     // is rendered into the same prompt, so a difference here is a real bug in
     // what the model reads.

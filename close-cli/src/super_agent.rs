@@ -28,6 +28,7 @@ use close_core::atelier::{
     self, Acceptance, AttemptRecord, Budget, Contract, ContractSpec, GateOutcome,
     InspectorVerdict, Ledger, MissionState, RiskTier, Snapshot, Witness,
 };
+use close_core::atelier_prompts::{self, AtelierRole, PromptMode};
 use close_core::config::Config;
 use close_gui::db::Db;
 use close_gui::items;
@@ -98,7 +99,9 @@ fn run_turn_sync(
     schema: Option<Value>,
     steps: usize,
     provider: &str,
+    role: AtelierRole,
 ) -> Result<TurnResult, String> {
+    let task = atelier_prompts::bound_role_task(role, &task);
     let opts = TurnOptions {
         cwd: cwd.to_path_buf(),
         task,
@@ -106,6 +109,7 @@ fn run_turn_sync(
         steps,
         output_schema: schema,
         provider: provider.to_string(),
+        prompt_mode: PromptMode::Atelier(role),
         ..Default::default()
     };
     let emit: Arc<dyn Fn(headless::RunEvent) + Send + Sync> = Arc::new(|_| {});
@@ -143,20 +147,15 @@ fn extract_json_object(text: &str) -> Option<Value> {
 
 fn planner_prompt(goal: &str, cwd: &Path, feedback: &str) -> String {
     let mut s = String::new();
-    s.push_str("ATELIER FRAME — Planner role.\n");
-    s.push_str("You are the Planner of the local Atelier. Turn the user's goal into 1-5 frozen contract cards. You do not execute anything.\n\n");
-    s.push_str("Return ONLY a JSON object of the form {\"contracts\": [ ... ]}; each contract has:\n");
-    s.push_str("- id: short identifier ([A-Za-z0-9_-]+), unique\n- title: one short line\n- trace_to_goal: why this contract exists\n- deliverable: the concrete artifact path or outcome\n- prompt: instructions for the Artisan who will do the work (self-contained)\n- acceptance: { checks: [{ command, expect_exit?, timeout_secs?, stdout_contains? }], artifacts?: [paths], write_scope?: [globs], forbid?: [globs], before?: \"n/a\"|\"pass\"|\"fail\", rubric?: \"...\", max_diff_lines?: number, requires_new_test?: bool, artifact_schema?: [{ path, min_bytes?, must_contain?, must_not_contain? }] }\n- context?: [workspace-relative paths whose excerpts the Artisan should read]\n- deps: ids that must land first (default empty)\n- attempt_limit: 1-3\n\n");
-    s.push_str("Hard rules enforced by the kernel:\n");
-    s.push_str("1. Every contract needs at least one executable acceptance check (a shell command run in the workspace) unless a short semantic rubric is unavoidable.\n");
-    s.push_str("2. Use before=\"fail\" only when the checks must fail before the work (bug fix, new regression test). The kernel runs the baseline probe and refuses vacuous checks that already pass.\n");
-    s.push_str("3. write_scope lists glob patterns for the paths the Artisan may change; forbid lists paths that must never change.\n");
-    s.push_str("4. Keep contracts small and concrete; express real ordering with deps.\n\n");
+    s.push_str("ATELIER FRAME\n");
     s.push_str(&format!("Goal: {}\nWorkspace: {}\n", goal.trim(), cwd.display()));
     if !feedback.trim().is_empty() {
-        s.push_str(&format!("\nKernel feedback on your previous plan: {}\nRevise the contracts and return only the JSON object.\n", feedback.trim()));
+        s.push_str(&format!(
+            "\nKernel feedback on your previous plan: {}\nRevise the contracts and return the JSON object.\n",
+            feedback.trim()
+        ));
     }
-    s
+    atelier_prompts::bound_role_task(AtelierRole::Planner, &s)
 }
 
 fn planner_schema() -> Value {
@@ -270,7 +269,7 @@ fn describe_acceptance(acc: &Acceptance) -> String {
 /// P1: bounded context excerpts shown to the Artisan (<= 4000 chars total,
 /// explicit truncation marker).
 fn format_context_excerpts(paths: &[String], cwd: &Path) -> String {
-    const MAX_TOTAL: usize = 4000;
+    const MAX_TOTAL: usize = 1800;
     let mut out = String::new();
     let mut used = 0usize;
     out.push_str("Context excerpts (read-only reference, bounded):\n");
@@ -302,29 +301,25 @@ fn format_context_excerpts(paths: &[String], cwd: &Path) -> String {
 
 fn artisan_prompt(state: &MissionState, contract: &Contract, cwd: &Path, prior_error: &str) -> String {
     let mut s = String::new();
-    s.push_str("ATELIER FORGE — Artisan role.\n");
+    s.push_str("ATELIER FORGE\n");
     s.push_str(&format!("Mission goal: {}\n", state.goal));
     s.push_str(&format!("Contract {}: {}\n", contract.id, contract.title));
     if !contract.trace_to_goal.is_empty() {
         s.push_str(&format!("Why it exists: {}\n", contract.trace_to_goal));
     }
     s.push_str(&format!("Deliverable: {}\n", contract.deliverable));
-    if !contract.context.is_empty() {
-        s.push_str(&format!("Context files: {}\n", contract.context.join(", ")));
-    }
-    s.push_str("Acceptance the kernel will verify in this workspace after you finish:\n");
+    s.push_str("Acceptance (checked by the kernel after your turn):\n");
     s.push_str(&format!("  - {}\n", describe_acceptance(&contract.acceptance)));
+    s.push_str(&format!("Workspace: {}\n", cwd.display()));
+    if !prior_error.trim().is_empty() {
+        s.push_str(&format!("\nPrevious attempt counterexample (Witness):\n{}\n", prior_error.trim()));
+    }
+    s.push_str(&format!("\nContract instructions:\n{}\n", contract.prompt));
     if !contract.context.is_empty() {
+        s.push_str(&format!("\nContext files: {}\n", contract.context.join(", ")));
         s.push_str(&format_context_excerpts(&contract.context, cwd));
     }
-    s.push_str("You own this contract only: stay inside the write scope, never touch forbidden paths, and do not claim a result you did not verify.\n");
-    s.push_str(&format!("Workspace: {}\n", cwd.display()));
-    s.push_str(&format!("\nContract instructions:\n{}\n", contract.prompt));
-    s.push_str("\nWork now with your tools. When finished, report what changed and the exact commands you ran.\n");
-    if !prior_error.trim().is_empty() {
-        s.push_str(&format!("\nPrevious attempt failed: {}\n", clip(prior_error, 600)));
-    }
-    s
+    atelier_prompts::bound_role_task(AtelierRole::Artisan, &s)
 }
 
 fn inspector_prompt(
@@ -336,8 +331,7 @@ fn inspector_prompt(
     cwd: &Path,
 ) -> String {
     let mut s = String::new();
-    s.push_str("ATELIER PROVE — Inspector role (independent).\n");
-    s.push_str("You are an independent inspector. Do not trust the Artisan's report. Judge only whether the contract acceptance was met, using the deterministic results the kernel recorded and the workspace.\n\n");
+    s.push_str("ATELIER PROVE\n");
     s.push_str(&format!("Mission goal: {}\n", state.goal));
     s.push_str(&format!("Contract {}: {} (attempt {})\n", contract.id, contract.title, attempt));
     s.push_str(&format!("Deliverable: {}\n", contract.deliverable));
@@ -352,12 +346,11 @@ fn inspector_prompt(
         ));
     }
     if gate.checks.is_empty() {
-        s.push_str("  - (no executable checks were declared; judge the rubric)\n");
+        s.push_str("  - (no executable checks were declared)\n");
     }
-    s.push_str(&format!("Artisan report (untrusted): {}\n", clip(answer, 1200)));
-    s.push_str(&format!("Workspace: {}\n\n", cwd.display()));
-    s.push_str("Return ONLY a JSON object: {\"verdict\": \"pass\" | \"fail\", \"reason\": \"one short sentence\", \"evidence\": [\"...\"]}. Answer \"fail\" when the acceptance is not met or the report disagrees with the evidence.\n");
-    s
+    s.push_str(&format!("Artisan report (untrusted data): {}\n", clip(answer, 1200)));
+    s.push_str(&format!("Workspace: {}\n", cwd.display()));
+    atelier_prompts::bound_role_task(AtelierRole::Inspector, &s)
 }
 
 fn inspector_schema() -> Value {
@@ -374,15 +367,10 @@ fn inspector_schema() -> Value {
 
 fn fold_prompt(state: &MissionState, summary_lines: &str) -> String {
     let mut s = String::new();
-    s.push_str("ATELIER LAND — Clerk role.\n");
-    s.push_str("Report the verified result of this Atelier mission to the user in a few short sentences. Mention only what the ledger below proves; list blocked or unverified contracts explicitly. Do not invent work or evidence.\n\n");
+    s.push_str("ATELIER LAND\n");
     s.push_str(&format!("Mission goal: {}\n\nLedger summary:\n{}\n", state.goal, summary_lines));
-    s
+    atelier_prompts::bound_role_task(AtelierRole::Clerk, &s)
 }
-
-// ---------------------------------------------------------------------------
-// Mission setup: resume an active run or Frame a new one
-// ---------------------------------------------------------------------------
 
 fn register_task(db: &Db, link: &mut RunLink, contract: &ContractSpec) -> Result<(), String> {
     let sid = uuid::Uuid::new_v4().to_string();
@@ -408,7 +396,7 @@ fn frame_mission(
     let mut commissioned: Option<(String, Ledger, MissionState, Vec<ContractSpec>)> = None;
     for _round in 0..2 {
         let task = planner_prompt(goal, cwd, &feedback);
-        let res = match run_turn_sync(cwd, &lead_session, "Atelier planner", task, Some(planner_schema()), PLANNER_STEPS, provider) {
+        let res = match run_turn_sync(cwd, &lead_session, "Atelier planner", task, Some(planner_schema()), PLANNER_STEPS, provider, AtelierRole::Planner) {
             Ok(r) => r,
             Err(e) => {
                 last_err = format!("planner turn failed: {e}");
@@ -513,7 +501,7 @@ fn run_inspector(
 ) -> Result<InspectorVerdict, String> {
     let session = uuid::Uuid::new_v4().to_string();
     let prompt = inspector_prompt(state, contract, attempt, gate, answer, cwd);
-    let res = run_turn_sync(cwd, &session, "Atelier inspector", prompt, Some(inspector_schema()), INSPECTOR_STEPS, provider)?;
+    let res = run_turn_sync(cwd, &session, "Atelier inspector", prompt, Some(inspector_schema()), INSPECTOR_STEPS, provider, AtelierRole::Inspector)?;
     let v = json_from_result(&res)?;
     let verdict = v
         .get("verdict")
@@ -1288,7 +1276,7 @@ pub fn cmd_super_with(goal: &str, opts: SuperOptions) -> anyhow::Result<()> {
                 eprintln!("[atelier] forge {} — {} (attempt {})", contract.id, contract.title, attempt);
                 let before = atelier::snapshot_full(&cwd);
                 let prompt = artisan_prompt(&state, &contract, &cwd, "");
-                let turn = run_turn_sync(&cwd, &session_id, &contract.title, prompt, None, ARTISAN_STEPS, &artisan_provider);
+                let turn = run_turn_sync(&cwd, &session_id, &contract.title, prompt, None, ARTISAN_STEPS, &artisan_provider, AtelierRole::Artisan);
                 let after = atelier::snapshot_full(&cwd);
                 if let Ok(fresh) = reload(&ledger, &mission_id) {
                     let _ = atelier::heartbeat_lease(&ledger, &fresh, &contract.id, &lease_id, LEASE_SECS);
@@ -1386,7 +1374,7 @@ pub fn cmd_super_with(goal: &str, opts: SuperOptions) -> anyhow::Result<()> {
                         let sid = job.session_id.clone();
                         let prompt = job.prompt.clone();
                         scope.spawn(move || {
-                            let turn = run_turn_sync(cwd_ref, &sid, &title, prompt, None, ARTISAN_STEPS, &provider);
+                            let turn = run_turn_sync(cwd_ref, &sid, &title, prompt, None, ARTISAN_STEPS, &provider, AtelierRole::Artisan);
                             let after = atelier::snapshot_full(cwd_ref);
                             (after, turn)
                         })
@@ -1454,7 +1442,7 @@ pub fn cmd_super_with(goal: &str, opts: SuperOptions) -> anyhow::Result<()> {
         }
         let _ = items::set_item_status(&db, &link.item_id, "done");
         let lines = summary_lines(&state);
-        match run_turn_sync(&cwd, &link.lead_session, "Atelier clerk", fold_prompt(&state, &lines), None, FOLD_STEPS, &artisan_provider) {
+        match run_turn_sync(&cwd, &link.lead_session, "Atelier clerk", fold_prompt(&state, &lines), None, FOLD_STEPS, &artisan_provider, AtelierRole::Clerk) {
             Ok(r) => {
                 fold_answer = r.answer.clone();
                 let _ = items::append_brief(&db, &link.item_id, &format!("Atelier final report:\n\n{}", clip(&r.answer, 1200)));
@@ -1525,13 +1513,177 @@ pub fn mission_cli_list(json: bool) -> anyhow::Result<()> {
 }
 
 pub fn mission_cli_show(id: &str, json: bool) -> anyhow::Result<()> {
+    let v = atelier::mission_show_json(id).map_err(|e| anyhow::anyhow!("{e}"))?;
     if json {
-        let v = atelier::mission_show_json(id).map_err(|e| anyhow::anyhow!("{e}"))?;
         println!("{}", serde_json::to_string_pretty(&v)?);
         return Ok(());
     }
-    let text = atelier::mission_read(id, atelier::MISSION_READ_DEFAULT).map_err(|e| anyhow::anyhow!("{e}"))?;
-    println!("{text}");
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let n = |k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+    let budget = &v["budget"];
+    let max_tokens = budget["max_tokens"].as_u64().unwrap_or(0);
+    let max_checks = budget["max_checks"].as_u64().unwrap_or(0);
+    let wall = budget["wall_secs"].as_u64().unwrap_or(0);
+    let created = n("created_at");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(created);
+    let elapsed = now.saturating_sub(created);
+    println!("Atelier mission {}", s("mission_id"));
+    println!("  goal: {}", s("goal"));
+    let reason = s("status_reason");
+    if reason.is_empty() {
+        println!("  status: {}", s("status"));
+    } else {
+        println!("  status: {} ({})", s("status"), reason);
+    }
+    println!("  workspace: {}", s("workspace"));
+    println!("  created_at: {}", created);
+    println!(
+        "  Budget: tokens {}/{}  checks {}/{}  wall {}s/{}s",
+        n("tokens_used"),
+        if max_tokens == 0 { "unlimited".to_string() } else { max_tokens.to_string() },
+        n("checks_run"),
+        if max_checks == 0 { "unlimited".to_string() } else { max_checks.to_string() },
+        elapsed,
+        wall
+    );
+    println!(
+        "  roots landed: {}/{}  ledger: {}",
+        n("verified"),
+        n("total"),
+        s("ledger")
+    );
+    let contracts = v["contracts"].as_array().cloned().unwrap_or_default();
+    println!("Contract DAG ({}):", contracts.len());
+    for c in &contracts {
+        let deps: Vec<&str> = c["deps"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|d| d.as_str()).collect())
+            .unwrap_or_default();
+        let deps_s = if deps.is_empty() {
+            "-".to_string()
+        } else {
+            deps.join(",")
+        };
+        let risk = c["risk_tier"].as_str().unwrap_or("-");
+        let risk = if risk.is_empty() { "-" } else { risk };
+        println!(
+            "  {} [{}] {}  risk={} deps={} attempts={}/{} deliverable={}",
+            c["id"].as_str().unwrap_or(""),
+            c["status"].as_str().unwrap_or(""),
+            c["title"].as_str().unwrap_or(""),
+            risk,
+            deps_s,
+            c["attempts"].as_u64().unwrap_or(0),
+            c["attempt_limit"].as_u64().unwrap_or(0),
+            c["deliverable"].as_str().unwrap_or(""),
+        );
+        if let Some(t) = c["approved_tier"].as_str() {
+            println!("    approved: {t}");
+        }
+        if let Some(r) = c["blocked_reason"].as_str() {
+            println!("    blocked: {r}");
+        }
+        if let Some(r) = c["rollback_reason"].as_str() {
+            println!("    rolled back: {r}");
+        }
+        let changed: Vec<&str> = c["changed_files"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+            .unwrap_or_default();
+        if !changed.is_empty() {
+            println!("    changed files: {}", changed.join(", "));
+        }
+        println!(
+            "    checks {}/{}  witnesses {}  tokens {}",
+            c["checks_passed"].as_u64().unwrap_or(0),
+            c["checks_total"].as_u64().unwrap_or(0),
+            c["witnesses"].as_u64().unwrap_or(0),
+            c["tokens"].as_u64().unwrap_or(0),
+        );
+    }
+    let witnesses = v["witnesses"].as_array().cloned().unwrap_or_default();
+    if !witnesses.is_empty() {
+        println!("Witnesses ({}):", witnesses.len());
+        for w in &witnesses {
+            println!(
+                "  {} attempt {} [{}] expected: {} | actual: {}",
+                w["contract_id"].as_str().unwrap_or(""),
+                w["attempt"].as_u64().unwrap_or(0),
+                w["obligation"].as_str().unwrap_or(""),
+                w["expected"].as_str().unwrap_or(""),
+                w["actual"].as_str().unwrap_or(""),
+            );
+        }
+    }
+    let receipts = v["receipts"].as_array().cloned().unwrap_or_default();
+    if !receipts.is_empty() {
+        println!("Receipts ({}):", receipts.len());
+        for r in &receipts {
+            println!(
+                "  {} - {} (attempts {}, risk {})",
+                r["contract_id"].as_str().unwrap_or(""),
+                r["title"].as_str().unwrap_or(""),
+                r["attempts"].as_u64().unwrap_or(0),
+                r["risk_tier"].as_str().unwrap_or("-"),
+            );
+            let changed: Vec<&str> = r["changed_files"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+                .unwrap_or_default();
+            println!(
+                "    changed files ({}): {}",
+                changed.len(),
+                if changed.is_empty() { "-".to_string() } else { changed.join(", ") }
+            );
+            for k in r["checks"].as_array().cloned().unwrap_or_default() {
+                println!(
+                    "    check [{}] {} (exit {})",
+                    if k["passed"].as_bool().unwrap_or(false) { "pass" } else { "fail" },
+                    k["command"].as_str().unwrap_or(""),
+                    k["exit_code"].as_i64().map(|c| c.to_string()).unwrap_or_else(|| "none".to_string()),
+                );
+                let tail = k["stdout_tail"].as_str().unwrap_or("");
+                if !tail.trim().is_empty() {
+                    println!("      output: {}", clip(tail.trim(), 200));
+                }
+            }
+            for a in r["artifacts"].as_array().cloned().unwrap_or_default() {
+                println!(
+                    "    artifact: {} ({}, {} bytes)",
+                    a["path"].as_str().unwrap_or(""),
+                    a["kind"].as_str().unwrap_or("artifact"),
+                    a["bytes"].as_u64().unwrap_or(0),
+                );
+            }
+        }
+    }
+    if let Some(approvals) = v["approvals"].as_object() {
+        if !approvals.is_empty() {
+            let list: Vec<String> = approvals
+                .iter()
+                .map(|(k, t)| format!("{k}={}", t.as_str().unwrap_or("")))
+                .collect();
+            println!("Approvals: {}", list.join(", "));
+        }
+    }
+    if let Some(blocks) = v["blocks"].as_object() {
+        if !blocks.is_empty() {
+            println!("Blocks:");
+            for (k, r) in blocks {
+                println!("  {k}: {}", r.as_str().unwrap_or(""));
+            }
+        }
+    }
+    let proposals = v["memory_proposals"].as_array().cloned().unwrap_or_default();
+    let queue = v["promotion_queue"].as_array().cloned().unwrap_or_default();
+    println!(
+        "Memory proposals: {}  promotion queue: {}",
+        proposals.len(),
+        queue.len()
+    );
     Ok(())
 }
 
@@ -1611,5 +1763,452 @@ pub fn mission_cli_promotions(id: Option<&str>, json: bool) -> anyhow::Result<()
             e.id, e.mission_id, e.status, clip(&e.text, 100), e.confidence, e.provenance
         );
     }
+    Ok(())
+}
+
+/// v5.1.1: create a mission with explicit contract cards from a JSON file (or
+/// stdin with "-"). The cards are validated and frozen in the hash-chained
+/// ledger by the kernel; `close super "<goal>"` later resumes this active
+/// mission and forges its contracts. This is the CLI parity surface for
+/// creating missions/contracts without a GUI or a model planning turn.
+pub fn mission_cli_new(
+    goal: &str,
+    contracts_path: &str,
+    workspace: Option<&str>,
+    max_tokens: u64,
+    max_checks: u32,
+    wall_secs: u64,
+    json: bool,
+) -> anyhow::Result<()> {
+    use std::io::Read;
+    let raw = if contracts_path == "-" {
+        let mut s = String::new();
+        std::io::stdin()
+            .read_to_string(&mut s)
+            .map_err(|e| anyhow::anyhow!("read contracts from stdin: {e}"))?;
+        s
+    } else {
+        std::fs::read_to_string(contracts_path)
+            .map_err(|e| anyhow::anyhow!("read {contracts_path}: {e}"))?
+    };
+    let value: Value =
+        serde_json::from_str(&raw).map_err(|e| anyhow::anyhow!("contracts JSON: {e}"))?;
+    let plan_value = if value.is_array() {
+        json!({ "contracts": value })
+    } else {
+        value
+    };
+    let specs = atelier::parse_plan(&plan_value).map_err(|e| anyhow::anyhow!("{e}"))?;
+    if specs.is_empty() {
+        anyhow::bail!("invalid_contract: plan has no contracts");
+    }
+    let ws = match workspace {
+        Some(w) => std::path::PathBuf::from(w),
+        None => std::env::current_dir().map_err(|e| anyhow::anyhow!("cwd: {e}"))?,
+    };
+    let budget = Budget {
+        max_tokens,
+        wall_secs,
+        max_checks,
+        contract_max_tokens: 0,
+    };
+    let (mission_id, ledger, state) =
+        atelier::commission(goal, &ws, specs, budget).map_err(|e| anyhow::anyhow!("{e}"))?;
+    if json {
+        let contracts: Vec<Value> = state
+            .order
+            .iter()
+            .filter_map(|id| state.contracts.get(id))
+            .map(|c| {
+                json!({
+                    "id": c.id,
+                    "title": c.title,
+                    "deps": c.deps,
+                    "deliverable": c.deliverable,
+                    "risk_tier": c.risk_tier,
+                    "attempt_limit": c.attempt_limit,
+                    "write_scope": c.acceptance.write_scope,
+                    "checks": c.acceptance.checks.len(),
+                    "artifacts": c.acceptance.artifacts,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "mission_id": mission_id,
+                "goal": state.goal,
+                "workspace": state.workspace,
+                "status": state.status,
+                "ledger": ledger.path().to_string_lossy(),
+                "budget": state.budget,
+                "contracts": contracts,
+            }))?
+        );
+        return Ok(());
+    }
+    println!(
+        "mission {} commissioned: {} contract(s), goal: {}",
+        mission_id,
+        state.order.len(),
+        state.goal
+    );
+    println!("  workspace: {}", state.workspace);
+    for id in &state.order {
+        if let Some(c) = state.contracts.get(id) {
+            let st = state
+                .contract_status
+                .get(id)
+                .map(String::as_str)
+                .unwrap_or("ready");
+            let deps = if c.deps.is_empty() {
+                "-".to_string()
+            } else {
+                c.deps.join(",")
+            };
+            let risk = if c.risk_tier.is_empty() {
+                "-"
+            } else {
+                c.risk_tier.as_str()
+            };
+            println!(
+                "  [{st}] {:<16} risk={risk} deps={deps} deliverable={} {}",
+                c.id, c.deliverable, c.title
+            );
+        }
+    }
+    println!(
+        "next: close mission approve {mission_id} <contract> --tier <L0..L4>  (optional risk pre-approval)"
+    );
+    println!(
+        "      close super \"{}\"  (resumes this active mission and forges its contracts)",
+        state.goal
+    );
+    Ok(())
+}
+
+fn dag_depth(
+    id: &str,
+    deps_map: &BTreeMap<String, Vec<String>>,
+    memo: &mut BTreeMap<String, u32>,
+    stack: &mut Vec<String>,
+) -> u32 {
+    if let Some(d) = memo.get(id) {
+        return *d;
+    }
+    if stack.iter().any(|s| s == id) {
+        return 0;
+    }
+    stack.push(id.to_string());
+    let mut depth = 0u32;
+    if let Some(deps) = deps_map.get(id) {
+        for dep in deps {
+            depth = depth.max(dag_depth(dep, deps_map, memo, stack) + 1);
+        }
+    }
+    stack.pop();
+    memo.insert(id.to_string(), depth);
+    depth
+}
+
+/// v5.1.1: contract DAG view (nodes, dependencies, status, risk, attempts).
+pub fn mission_cli_dag(id: &str, json: bool) -> anyhow::Result<()> {
+    let v = atelier::mission_show_json(id).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let contracts = v["contracts"].as_array().cloned().unwrap_or_default();
+    if json {
+        let nodes: Vec<Value> = contracts
+            .iter()
+            .map(|c| {
+                json!({
+                    "id": c["id"],
+                    "title": c["title"],
+                    "status": c["status"],
+                    "deps": c["deps"],
+                    "parent": c["parent"],
+                    "risk_tier": c["risk_tier"],
+                    "attempts": c["attempts"],
+                    "attempt_limit": c["attempt_limit"],
+                    "deliverable": c["deliverable"],
+                    "blocked_reason": c["blocked_reason"],
+                    "children": c["children"],
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "mission_id": v["mission_id"],
+                "status": v["status"],
+                "verified": v["verified"],
+                "total": v["total"],
+                "nodes": nodes,
+            }))?
+        );
+        return Ok(());
+    }
+    let mut deps_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for c in &contracts {
+        let cid = c["id"].as_str().unwrap_or("").to_string();
+        let deps: Vec<String> = c["deps"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|d| d.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        deps_map.insert(cid, deps);
+    }
+    let mut memo: BTreeMap<String, u32> = BTreeMap::new();
+    let mut rows: Vec<(u32, usize, &Value)> = Vec::new();
+    for (i, c) in contracts.iter().enumerate() {
+        let cid = c["id"].as_str().unwrap_or("");
+        let mut stack = Vec::new();
+        let d = dag_depth(cid, &deps_map, &mut memo, &mut stack);
+        rows.push((d, i, c));
+    }
+    rows.sort_by_key(|(d, i, _)| (*d, *i));
+    println!(
+        "Atelier mission {} [{}] - contract DAG ({} contract(s), {}/{} root(s) landed)",
+        v["mission_id"].as_str().unwrap_or(id),
+        v["status"].as_str().unwrap_or(""),
+        contracts.len(),
+        v["verified"].as_u64().unwrap_or(0),
+        v["total"].as_u64().unwrap_or(0),
+    );
+    for (depth, _, c) in rows {
+        let deps: Vec<&str> = c["deps"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|d| d.as_str()).collect())
+            .unwrap_or_default();
+        let deps_s = if deps.is_empty() {
+            "-".to_string()
+        } else {
+            deps.join(",")
+        };
+        let risk = c["risk_tier"].as_str().unwrap_or("-");
+        let risk = if risk.is_empty() { "-" } else { risk };
+        println!(
+            "{}{} [{}] {}  deps: {}  risk: {}  attempts: {}/{}",
+            "  ".repeat(depth as usize + 1),
+            c["id"].as_str().unwrap_or(""),
+            c["status"].as_str().unwrap_or(""),
+            c["title"].as_str().unwrap_or(""),
+            deps_s,
+            risk,
+            c["attempts"].as_u64().unwrap_or(0),
+            c["attempt_limit"].as_u64().unwrap_or(0),
+        );
+        if let Some(r) = c["blocked_reason"].as_str() {
+            println!("{}  blocked: {}", "  ".repeat(depth as usize + 1), r);
+        }
+    }
+    Ok(())
+}
+
+/// v5.1.1: results and deliverables per contract: changed files, artifacts,
+/// checks and witnesses (recording a mission landed with evidence, or the
+/// current partial state of an active mission).
+pub fn mission_cli_deliverables(id: &str, json: bool) -> anyhow::Result<()> {
+    let v = atelier::mission_show_json(id).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let contracts = v["contracts"].as_array().cloned().unwrap_or_default();
+    let receipts = v["receipts"].as_array().cloned().unwrap_or_default();
+    let mut items: Vec<Value> = Vec::new();
+    for c in &contracts {
+        let cid = c["id"].as_str().unwrap_or("");
+        let receipt = receipts
+            .iter()
+            .find(|r| r["contract_id"].as_str() == Some(cid));
+        let mut changed: Vec<String> = c["changed_files"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let mut artifacts: Vec<Value> = Vec::new();
+        let mut checks: Vec<Value> = Vec::new();
+        if let Some(r) = receipt {
+            if changed.is_empty() {
+                changed = r["changed_files"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+            }
+            for a in r["artifacts"].as_array().cloned().unwrap_or_default() {
+                artifacts.push(json!({
+                    "kind": a["kind"],
+                    "path": a["path"],
+                    "sha256": a["sha256"],
+                    "bytes": a["bytes"],
+                }));
+            }
+            for k in r["checks"].as_array().cloned().unwrap_or_default() {
+                checks.push(json!({
+                    "command": k["command"],
+                    "passed": k["passed"],
+                    "exit_code": k["exit_code"],
+                    "expected_exit": k["expected_exit"],
+                    "stdout_tail": k["stdout_tail"],
+                }));
+            }
+        }
+        items.push(json!({
+            "contract_id": cid,
+            "title": c["title"],
+            "status": c["status"],
+            "deliverable": c["deliverable"],
+            "risk_tier": c["risk_tier"],
+            "changed_files": changed,
+            "artifacts": artifacts,
+            "checks": checks,
+            "witnesses": c["witnesses"],
+            "blocked_reason": c["blocked_reason"],
+            "rollback_reason": c["rollback_reason"],
+            "landed": receipt.is_some(),
+            "attempts": c["attempts"],
+            "attempt_limit": c["attempt_limit"],
+        }));
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "mission_id": v["mission_id"],
+                "goal": v["goal"],
+                "status": v["status"],
+                "workspace": v["workspace"],
+                "verified": v["verified"],
+                "total": v["total"],
+                "budget": v["budget"],
+                "tokens_used": v["tokens_used"],
+                "checks_run": v["checks_run"],
+                "deliverables": items,
+            }))?
+        );
+        return Ok(());
+    }
+    let budget = &v["budget"];
+    println!(
+        "Atelier mission {} [{}] - results and deliverables ({}/{} root(s) landed)",
+        v["mission_id"].as_str().unwrap_or(id),
+        v["status"].as_str().unwrap_or(""),
+        v["verified"].as_u64().unwrap_or(0),
+        v["total"].as_u64().unwrap_or(0),
+    );
+    println!("  goal: {}", v["goal"].as_str().unwrap_or(""));
+    println!(
+        "  budget: tokens {}/{}  checks {}/{}  wall {}s/{}s",
+        v["tokens_used"].as_u64().unwrap_or(0),
+        budget["max_tokens"]
+            .as_u64()
+            .map(|n| if n == 0 { "unlimited".to_string() } else { n.to_string() })
+            .unwrap_or_else(|| "unlimited".to_string()),
+        v["checks_run"].as_u64().unwrap_or(0),
+        budget["max_checks"]
+            .as_u64()
+            .map(|n| if n == 0 { "unlimited".to_string() } else { n.to_string() })
+            .unwrap_or_else(|| "unlimited".to_string()),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+            .saturating_sub(v["created_at"].as_u64().unwrap_or(0)),
+        budget["wall_secs"].as_u64().unwrap_or(0),
+    );
+    if items.is_empty() {
+        println!("  no contracts in this mission");
+        return Ok(());
+    }
+    for it in &items {
+        let status = it["status"].as_str().unwrap_or("");
+        println!(
+            "[{}] {} - {} (deliverable: {})",
+            status,
+            it["contract_id"].as_str().unwrap_or(""),
+            it["title"].as_str().unwrap_or(""),
+            it["deliverable"].as_str().unwrap_or("")
+        );
+        let changed: Vec<&str> = it["changed_files"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+            .unwrap_or_default();
+        println!(
+            "  changed files ({}): {}",
+            changed.len(),
+            if changed.is_empty() { "-".to_string() } else { changed.join(", ") }
+        );
+        let arts: Vec<String> = it["artifacts"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|x| {
+                        format!(
+                            "{} ({}, {} bytes)",
+                            x["path"].as_str().unwrap_or(""),
+                            x["kind"].as_str().unwrap_or("artifact"),
+                            x["bytes"].as_u64().unwrap_or(0)
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        println!(
+            "  artifacts ({}): {}",
+            arts.len(),
+            if arts.is_empty() { "-".to_string() } else { arts.join(", ") }
+        );
+        let checks = it["checks"].as_array().cloned().unwrap_or_default();
+        if checks.is_empty() {
+            println!("  checks (0): -");
+        } else {
+            println!("  checks ({}):", checks.len());
+            for k in checks {
+                println!(
+                    "    [{}] {} (exit {})",
+                    if k["passed"].as_bool().unwrap_or(false) { "pass" } else { "fail" },
+                    k["command"].as_str().unwrap_or(""),
+                    k["exit_code"]
+                        .as_i64()
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "none".to_string())
+                );
+            }
+        }
+        println!(
+            "  witnesses: {}  attempts: {}/{}",
+            it["witnesses"].as_u64().unwrap_or(0),
+            it["attempts"].as_u64().unwrap_or(0),
+            it["attempt_limit"].as_u64().unwrap_or(0)
+        );
+        if let Some(r) = it["blocked_reason"].as_str() {
+            println!("  blocked: {r}");
+        }
+        if let Some(r) = it["rollback_reason"].as_str() {
+            println!("  rolled back: {r}");
+        }
+    }
+    Ok(())
+}
+
+/// v5.1.1: record an explicit risk-tier approval for one contract BEFORE
+/// `close super` forges it (parity with the GUI approval flow; the ledger
+/// records ApprovalGranted and the driver honours it on the next run).
+pub fn mission_cli_approve(
+    id: &str,
+    contract_id: &str,
+    tier: &str,
+    approved_by: &str,
+) -> anyhow::Result<()> {
+    let parsed = RiskTier::parse(tier)
+        .ok_or_else(|| anyhow::anyhow!("--tier expects L0..L4, got {tier:?}"))?;
+    let (ledger, _records, st) = atelier::open_mission(id).map_err(|e| anyhow::anyhow!("{e}"))?;
+    if !st.contracts.contains_key(contract_id) {
+        anyhow::bail!("unknown contract {contract_id} in mission {id}");
+    }
+    let by = if approved_by.trim().is_empty() { "cli" } else { approved_by.trim() };
+    atelier::record_approval(&ledger, &st, contract_id, parsed.as_str(), by)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    println!(
+        "approval recorded: mission {id} contract {contract_id} tier {} by {by}",
+        parsed.as_str()
+    );
     Ok(())
 }

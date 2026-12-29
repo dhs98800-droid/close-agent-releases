@@ -45,7 +45,7 @@
 ## 3. 个人路径 / 邮箱 / 个人痕迹审计
 
 - 全仓 tracked 文件检索个人用户名、个人邮箱与家目录绝对路径：
-  - 源码、配置、构建脚本、workflow、README 与 docs（除 `docs/evidence/`）中**没有任何个人路径或私人邮箱**；配置与文档署名为团队名 **Cognition Assembly** 或通用占位。
+  - 源码、配置、构建脚本、workflow、README 与 docs（除 `docs/evidence/`）中**没有任何个人路径或私人邮箱**；配置与文档署名为团队名 **NullVektor** 或通用占位。
   - `docs/evidence/` 历史日志中有 58 个文件出现本机家目录绝对路径（共 365 处、无邮箱）；已统一中性化为通用占位用户名 `user`（该目录本就由 `package-source.sh` 排除、`verify-source-package.py` 也禁止进入源码包）。
 - 测试夹具里的家目录路径使用 verify 允许名单内的通用占位符（me / x / user / example 等）。
 - **Git 历史**未改写（旧提交作者信息含本机机器名与个人用户名）；如确需公开重写历史，建议单独执行 `git filter-repo --replace-refs delete-no-add --mailmap <team mailmap>` 并重新打 tag/通知协作者，本轮只记录方案，不执行。
@@ -62,7 +62,7 @@
 ## 5. 全域升版与交付
 
 - 版本 4.4.0 同步：根与全部成员 `Cargo.toml`、`Cargo.lock`、`close-core/src/lib.rs` CORE_VERSION、`close-app/tauri.conf.json`、`build/runtime-manifest.toml`、7 份 `build/runtime-lock/*.json`、`COMMIT.txt`、`AGENT_ATLAS.md`、`docs/ARCHITECTURE.md`、`sdk/python/pyproject.toml`、`sdk/ts/package.json`、README / 文档索引与本 CHANGELOG。
-- 提交作者：`Cognition Assembly`（按任务约定 `git -c user.name/user.email`，仅影响新提交，不改历史）。
+- 提交作者：`NullVektor`（按任务约定 `git -c user.name/user.email`，仅影响新提交，不改历史）。
 - 交付：`Close Agent_4.4.0_aarch64.dmg`（仅 DMG，不产 DMG ZIP）、中立源码包 ZIP（verify PASS，无竞品名、无个人路径、平台中立、单文件 ≤10,000 行）、安装说明、CHANGELOG、REVIEW-PROMPT、logs/、SHA256SUMS、FILE-SIZES；安装到 `/Applications/Close Agent.app` 并核对版本/codesign/build-info 与 `~/.close-code/config.toml` 哈希不变。
 
 ## 6. 验证记录

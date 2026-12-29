@@ -345,8 +345,8 @@ impl AnthropicProvider {
                 .map(|t| {
                     json!({
                         "name": t.name,
-                        "description": t.description,
-                        "input_schema": sanitize_schema(&t.parameters),
+                        "description": crate::tool_docs::wire_summary(&t.name, &t.description),
+                        "input_schema": sanitize_schema(&crate::tool_docs::compact_schema(&t.parameters)),
                     })
                 })
                 .collect();
@@ -1648,5 +1648,36 @@ mod tests {
             out.iter().all(|c| c.preparing.is_empty()),
             "no tool_use block, no skeleton: {out:?}"
         );
+    }
+
+
+    #[test]
+    fn wire_tools_serialize_four_element_description_and_compact_schema() {
+        let reg = crate::tool::ToolRegistry::new();
+        crate::tools::register_builtins(&reg);
+        let tools: Vec<ToolSpec> = crate::agent::CORE_WIRE_TOOLS
+            .iter()
+            .map(|n| reg.spec(n).unwrap())
+            .collect();
+        let req = ChatRequest {
+            model: "model-test".into(),
+            messages: vec![ChatMessage::user("hi")],
+            tools,
+            max_tokens: None,
+            temperature: None,
+            reasoning: false,
+            reasoning_effort: None,
+            vision: Vec::new(),
+        };
+        let body = provider().build_body(&req, true);
+        let arr = body["tools"].as_array().expect("tools array");
+        assert_eq!(arr.len(), crate::agent::CORE_WIRE_TOOLS.len());
+        for item in arr {
+            let name = item["name"].as_str().unwrap();
+            let spec = reg.spec(name).unwrap();
+            assert_eq!(item["description"].as_str().unwrap(), crate::tool_docs::wire_summary(name, &spec.description));
+            assert_eq!(item["description"].as_str().unwrap(), spec.description.trim(), "full four-element text on wire");
+            assert_eq!(item["input_schema"], crate::providers::sanitize_schema(&crate::tool_docs::compact_schema(&spec.parameters)));
+        }
     }
 }

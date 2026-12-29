@@ -121,9 +121,10 @@ fn real_shared_surface_fits_the_recorded_prompt_budget() {
     //   REAL fixed per-turn 21_254 chars (was 19_429).
     // Headroom stays the same ~700 chars as before; no row was deleted or
     // shortened to game the number.
-    assert!(prompt_chars < 21_500, "system prompt grew to {prompt_chars} chars");
+    assert!(prompt_chars < 14_000, "system prompt grew to {prompt_chars} chars (ceiling tightened from 21_500 to 14_000)");
     assert!(wire_chars < 43_500, "wire tool docs grew to {wire_chars} chars");
     assert!(real < 22_000, "fixed per-turn cost grew to {real} chars");
+    assert!(real * 10 / 30 < 7_000, "real static prefix c3 must stay under 7_000 tokens, got {real} chars");
 }
 
 #[test]
@@ -143,7 +144,7 @@ fn trimming_did_not_hide_any_shared_tool() {
             s.name
         );
     }
-    assert!(prompt.contains("Only `tool_help` carries a schema"));
+    assert!(prompt.contains("load a tool's schema onto the wire"));
 }
 
 #[test]
