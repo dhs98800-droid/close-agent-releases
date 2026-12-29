@@ -1,6 +1,6 @@
 [package]
 name = "close-core"
-version = "4.5.0"
+version = "5.1.0"
 edition = "2021"
 description = "Close-Code core services"
 
@@ -71,6 +71,12 @@ ignore = "0.4"
 # legacy "platform-native" feature stays only as the opt-in gate for the
 # experimental PTY backend in unified_exec so existing --features invocations
 # keep working; nothing about the sandbox reads it.
+# v5.0.0: on Linux, keyring's secret-service backend links libdbus. Building it
+# from source (vendored) keeps the crate self-contained — no libdbus-1-dev
+# pkg-config needed, and cross-compiles with the same zig C toolchain.
+[target.'cfg(target_os = "linux")'.dependencies]
+libdbus-sys = { version = "0.2", features = ["vendored"] }
+
 [features]
 default = []
 platform-native = []

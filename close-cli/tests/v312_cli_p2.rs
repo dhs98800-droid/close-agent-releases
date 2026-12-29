@@ -657,9 +657,10 @@ mod tui_p2 {
         a.drain_events();
         let f = frame_of(&mut a, 80, 24);
         let all = f.join("\n");
-        assert!(all.contains("Enter 提交回答"), "{all}");
+        // v5.0.0: the CLI/TUI is English only.
+        assert!(all.contains("Enter submit answer"), "{all}");
         assert!(
-            all.contains("Ctrl+C 中断"),
+            all.contains("Ctrl+C interrupt"),
             "the free-text prompt is read cooked; Ctrl+C is the interrupt it honours: {all}"
         );
         assert!(

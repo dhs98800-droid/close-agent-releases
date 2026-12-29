@@ -8,6 +8,7 @@
 const CORE: &str = include_str!("../web/app-core.js");
 const CHAT: &str = include_str!("../web/app-chat.js");
 const TOOLS: &str = include_str!("../web/app-tools.js");
+const ACTIVITY: &str = include_str!("../web/activity.js");
 const SESSIONS: &str = include_str!("../web/app-sessions.js");
 const SHELL: &str = include_str!("../web/app-shell.js");
 const INDEX_HTML: &str = include_str!("../web/index.html");
@@ -23,6 +24,7 @@ fn slices() -> Vec<(&'static str, &'static str)> {
         ("core", CORE),
         ("chat", CHAT),
         ("tools", TOOLS),
+        ("activity", ACTIVITY),
         ("sessions", SESSIONS),
         ("shell", SHELL),
     ]
@@ -57,7 +59,7 @@ fn the_cut_dropped_nothing() {
 
 #[test]
 fn the_page_loads_the_slices_in_the_same_order() {
-    let order = ["app-core.js", "app-chat.js", "app-tools.js", "app-sessions.js", "app-shell.js"];
+    let order = ["app-core.js", "app-chat.js", "app-tools.js", "activity.js", "app-sessions.js", "app-shell.js"];
     let mut at = 0;
     for name in order {
         let tag = format!("<script src=\"{name}\"></script>");
@@ -78,7 +80,7 @@ fn every_slice_is_served_without_a_token() {
     // A slice that exists on disk but is missing from the asset table is a 404
     // in the middle of the program: the page keeps running with half of its
     // functions undefined, which reads as a mysterious UI bug.
-    for path in ["/app-core.js", "/app-chat.js", "/app-tools.js", "/app-sessions.js", "/app-shell.js"] {
+    for path in ["/app-core.js", "/app-chat.js", "/app-tools.js", "/activity.js", "/app-sessions.js", "/app-shell.js"] {
         let entry = format!("path: \"{path}\"");
         assert!(SERVER_RS.contains(&entry), "{path} is not registered in EMBEDDED_ASSETS");
     }
@@ -91,7 +93,7 @@ fn every_slice_is_served_without_a_token() {
     let end = body.find("fn embedded_asset").expect("boundary moved");
     let body = &body[..end];
     let mut at = 0;
-    for name in ["app-core.js", "app-chat.js", "app-tools.js", "app-sessions.js", "app-shell.js"] {
+    for name in ["app-core.js", "app-chat.js", "app-tools.js", "activity.js", "app-sessions.js", "app-shell.js"] {
         let found = body
             .find(&format!("../web/{name}"))
             .unwrap_or_else(|| panic!("{name} missing from app_js_source"));

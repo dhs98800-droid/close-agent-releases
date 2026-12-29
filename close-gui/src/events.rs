@@ -133,6 +133,19 @@ pub enum AgentEvent {
         task_id: String,
         text: String,
     },
+    /// v5.0.0: model-authored narration — a `[SAY] <sentence>` control line
+    /// the framework extracted from the answer. It is shown beside the chat
+    /// (near the related tool card when `call_id` is set, otherwise on the
+    /// current/last assistant bubble). Never a tool result.
+    ///
+    /// Wire shape is fixed: `{"type":"narration","task_id":<string|null>,
+    /// "call_id":<string|null>,"text":"..."}` — field order `task_id`,
+    /// `call_id`, `text`; both ids serialize as `null` when absent.
+    Narration {
+        task_id: Option<String>,
+        call_id: Option<String>,
+        text: String,
+    },
     AssistantDone {
         task_id: String,
     },
@@ -658,6 +671,12 @@ impl AgentEvent {
                 turn: v.get("turn")?.as_u64()?,
                 step: v.get("step")?.as_u64()?,
                 retry: v.get("retry")?.as_u64()? as u32,
+            }),
+            // v5.0.0: a narration note forwarded as a raw event-sink frame.
+            "narration" => Some(AgentEvent::Narration {
+                task_id: v.get("task_id").and_then(|x| x.as_str()).map(str::to_string),
+                call_id: v.get("call_id").and_then(|x| x.as_str()).map(str::to_string),
+                text: v.get("text")?.as_str()?.to_string(),
             }),
             "turn_heartbeat" => Some(AgentEvent::TurnHeartbeat {
                 // Filled in from the live snapshot at the broadcast boundary,

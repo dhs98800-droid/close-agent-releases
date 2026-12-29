@@ -258,14 +258,14 @@ fn new_tool_families_render_identically_in_gui_and_cli() {
     for (name, args, status, result) in cases {
         let ok = status == "ok";
         let script = format!(
-            "var self = {{}};\n{table}\n{js}\nprint(self.CloseToolCard.toolLine({name:?}, {args}, {status:?}, {result:?}));",
+            "var self = {{}};\nvar currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.toolLine({name:?}, {args}, {status:?}, {result:?}));",
         );
         let gui = common::eval(&script);
         let cli = close_cli::tool_row::tool_row_text(name, args, ok, Some(result));
         assert_eq!(gui, cli, "{name} ({status}) GUI/CLI disagree");
         if !ok {
-            assert!(gui.contains("失败"), "{name}: failed row must say 失败: {gui:?}");
-            assert!(!gui.contains("已"), "{name}: failed row claims completion: {gui:?}");
+            assert!(gui.contains("failed"), "{name}: failed row must say failed: {gui:?}");
+            assert!(!gui.contains(" done") && !gui.contains("Edited ") && !gui.contains("Read file ") && !gui.contains("Ran ") && !gui.contains("Opened ") && !gui.contains("Started "), "{name}: failed row claims completion: {gui:?}");
         }
     }
 }

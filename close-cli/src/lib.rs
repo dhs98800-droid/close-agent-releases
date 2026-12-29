@@ -1,4 +1,5 @@
 //! Close-Code CLI library
+#![recursion_limit = "1024"]
 
 pub const CLI_NAME: &str = "close";
 pub const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -27,3 +28,7 @@ pub mod serve_cmd;
 pub mod web_cmd;
 /// v3.0 R6-C: the one row renderer both front ends call.
 pub mod tool_row;
+/// v5.0.0: Atelier — the local Super Agent paradigm (plan, fan-out, verify, fold, persist).
+pub mod super_agent;
+/// v5.0.0: GUI-free local Close runtime (dispatch, settle, review, summary).
+pub mod close_local;

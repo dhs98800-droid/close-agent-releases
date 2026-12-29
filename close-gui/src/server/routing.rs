@@ -97,6 +97,10 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/api/sessions/{id}/archive", post(api_session_archive))
         .route("/api/sessions/{id}/unarchive", post(api_session_unarchive))
         .route("/api/sessions/search", get(api_sessions_search))
+        // v5.1.0 Atelier: the mission view reads the ledger under the data root.
+        // Read-only; both routes sit behind the same /api/* bearer-token gate.
+        .route("/api/atelier/missions", get(api_atelier_missions))
+        .route("/api/atelier/mission", get(api_atelier_mission))
         // v1.4.0 Close (Beta): durable items + the sessions dispatched from
         // them. Local-first: SQLite only, no cloud, no external scheduler.
         // v1.5.0 Close is a CONVERSATION with an orchestrator; these two routes

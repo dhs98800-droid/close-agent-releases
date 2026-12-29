@@ -158,6 +158,12 @@ const EMBEDDED_ASSETS: &[EmbeddedAsset] = &[
         content_type: JAVASCRIPT,
         source: include_str!("../web/app-tools.js"),
     },
+    // v5.0: turn activity blocks, live fold summary, narration, think streamer.
+    EmbeddedAsset {
+        path: "/activity.js",
+        content_type: JAVASCRIPT,
+        source: include_str!("../web/activity.js"),
+    },
     // v4.2.2: cross-platform file drag-and-drop helpers (native Tauri path
     // import + browser HTML5 fallback). Own file so the five slices stay
     // inside their 4000-line budget.
@@ -403,6 +409,13 @@ const EMBEDDED_ASSETS: &[EmbeddedAsset] = &[
         path: "/session-log.js",
         content_type: JAVASCRIPT,
         source: include_str!("../web/session-log.js"),
+    },
+    // v5.1.0: the Atelier mission view (mission cards, witnesses, receipts,
+    // budget bars). Own file; read-only over /api/atelier/*.
+    EmbeddedAsset {
+        path: "/close-missions.js",
+        content_type: JAVASCRIPT,
+        source: include_str!("../web/close-missions.js"),
     },
 ];
 
@@ -692,6 +705,7 @@ pub fn app_js_source() -> String {
         include_str!("../web/app-core.js"),
         include_str!("../web/app-chat.js"),
         include_str!("../web/app-tools.js"),
+        include_str!("../web/activity.js"),
         include_str!("../web/app-sessions.js"),
         include_str!("../web/app-shell.js"),
     ];
@@ -699,6 +713,7 @@ pub fn app_js_source() -> String {
 }
 
 mod assets;
+mod atelier;
 mod automation;
 pub(crate) mod files;
 mod folders;
@@ -722,6 +737,8 @@ use assets::path_is_under_impl;
 use assets::resolve_asset_path;
 use assets::resolve_deepest;
 use assets::serve_embedded_asset;
+use atelier::api_atelier_mission;
+use atelier::api_atelier_missions;
 use automation::api_goal_command;
 use automation::api_goal_create;
 use automation::api_goal_get;

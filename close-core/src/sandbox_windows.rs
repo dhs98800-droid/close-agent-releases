@@ -545,7 +545,8 @@ mod windows_impl {
         if needed == 0 {
             return Err(fail(&format!(
                 "GetTokenInformation(class {class}) size query failed (Win32 {})",
-                GetLastError()
+                // SAFETY: GetLastError has no preconditions; called right after the failing API.
+                unsafe { GetLastError() }
             )));
         }
         let mut buf = vec![0u8; needed as usize];
@@ -562,7 +563,8 @@ mod windows_impl {
         if ok == 0 {
             return Err(fail(&format!(
                 "GetTokenInformation(class {class}) failed (Win32 {})",
-                GetLastError()
+                // SAFETY: GetLastError has no preconditions; called right after the failing API.
+                unsafe { GetLastError() }
             )));
         }
         Ok(buf)
@@ -692,7 +694,8 @@ mod windows_impl {
         if ok == 0 {
             return Err(fail(&format!(
                 "SetTokenInformation(TokenIntegrityLevel) failed (Win32 {})",
-                GetLastError()
+                // SAFETY: GetLastError has no preconditions; called right after the failing API.
+                unsafe { GetLastError() }
             )));
         }
         Ok(())

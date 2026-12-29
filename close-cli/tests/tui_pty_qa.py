@@ -283,7 +283,14 @@ def scenario_ctrlc(binary):
                         pass
             assert t.proc.poll() is None, "app exited after cancel:\n" + t.text()[-2000:]
             assert settled, "the cancelled turn was not persisted:\n" + t.text()[-2000:]
-            assert "已停止" in t.plain(), "screen did not show 已停止:\n" + t.plain()[-2000:]
+            # v5.0.0: the status row is now English and ratatui repaints only the
+            # cells that changed ("Streaming..." shares the S/t cells with
+            # "Stopped"), so a diff stream never carries the whole word. A window
+            # resize forces a full repaint of the same screen; then assert the
+            # word is visibly on screen.
+            fcntl.ioctl(t.master, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 101, 0, 0))
+            t.pump(0.6)
+            assert "Stopped" in t.plain(), "screen did not show Stopped:\n" + t.plain()[-2000:]
             t.send("\x03")
             code = t.wait_exit(6)
             assert code == 0, "second Ctrl+C did not exit cleanly: %r\n%s" % (code, t.text()[-2000:])

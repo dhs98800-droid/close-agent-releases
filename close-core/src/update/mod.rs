@@ -187,13 +187,19 @@ pub struct Asset {
     /// Bytes. 0 means "not stated"; the download is then only hash-checked.
     #[serde(default)]
     pub size: u64,
-    /// `app-bundle-zip` | `portable-zip` | `appimage`.
+    /// `app-bundle-zip` | `portable-zip` | `appimage` | `executable`.
     #[serde(default)]
     pub kind: String,
 }
 
 /// What the manifest is allowed to contain, per kind.
-pub const KINDS: [&str; 3] = ["app-bundle-zip", "portable-zip", "appimage"];
+///
+/// v5.0.0: `executable` is a single self-contained CLI executable (the Linux
+/// and Windows command-line builds). Platform keys are no longer restricted to
+/// a fixed list: an OS-family key (`linux`, `windows`, `macos`) or a generic
+/// key (`generic`, `portable`, `any`, `all`) lets an uncommon platform update
+/// from the same manifest.
+pub const KINDS: [&str; 4] = ["app-bundle-zip", "portable-zip", "appimage", "executable"];
 
 /// The release manifest (`latest.json`).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -231,6 +237,8 @@ pub enum PackageKind {
     AppBundleZip,
     PortableZip,
     AppImage,
+    /// v5.0.0: one self-contained CLI executable (Linux / Windows command-line build).
+    Executable,
 }
 
 // ---------------------------------------------------------------------------
@@ -503,7 +511,7 @@ pub use state::current_install_root;
 pub use state::install_root_for;
 pub use state::is_blacklisted;
 pub use state::parse_failure_log;
-pub use state::platform_key;
+pub use state::{platform_key, resolve_platform_key};
 pub use state::platform_label;
 pub use state::read_failure;
 pub use state::record_failure;

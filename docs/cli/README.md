@@ -18,12 +18,13 @@ the TUI, and the output contracts.
 - `--no-color` (or `NO_COLOR=1` / `CLOSE_NO_COLOR=1`) disables ANSI colour.
 - Data paths follow `CLOSE_CODE_HOME` and `CLOSE_CODE_DATA_DIR`; tests and
   scripts should always set both.
-- Messages are English by default and follow `CLOSE_LANG`, `LC_ALL` and
-  `LANG` for the supported locales (en, zh, ja, ko, de, fr, es, pt, ru).
+- CLI output is English only (v5.0.0). `CLOSE_LANG` and the locale variables do
+  not switch the terminal to another language; the desktop GUI keeps its own
+  multi-language switcher under `close-gui/web/i18n-*.js`.
 - Every command that prints JSON has a `--json` flag where documented; JSON
   output is stable for scripting.
 
 ## Documents
 
 - `docs/cli/reference.md` — command groups, purposes and scriptable outputs.
-- `docs/cli/tui.md` — TUI keys, overlays, slash commands and localization.
+- `docs/cli/tui.md` — TUI keys, folded activity blocks, narration notes and slash commands.

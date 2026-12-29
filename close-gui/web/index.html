@@ -133,8 +133,10 @@
          truncates there; transient chips drop out before anything can collide. -->
     <div class="tb-left">
       <button id="menu-btn" class="icon-btn" data-i18n-title="title.sessions" title="Sessions"><svg class="ic"><use href="#i-menu"/></svg></button>
-      <span class="tb-title-wrap"><span id="chat-title" class="topbar-title" data-i18n="chat.title">New chat</span><span id="close-title-chip" class="close-title-chip hidden" data-i18n="close.beta">Beta</span></span>
+      <span class="tb-title-wrap"><span id="chat-title" class="topbar-title" data-i18n="chat.title">New chat</span></span>
       <button id="close-rail-toggle" class="ghost-chip close-rail-toggle hidden" data-tauri-drag-region="false" type="button" data-i18n-title="close.rail.toggleTitle" title="Open or close the Close task table" aria-controls="close-rail"><svg class="ic sm"><use href="#i-menu"/></svg><span data-i18n="close.rail.toggle">Tasks</span></button>
+      <!-- v5.1.0 Atelier: mission list + mission cards. Hidden until the server reports a mission or an app-server stream is attached. -->
+      <button id="atelier-missions-toggle" class="ghost-chip atelier-missions-toggle hidden" data-tauri-drag-region="false" type="button" data-i18n-title="atelier.toggleTitle" title="Open or close the Atelier mission view" aria-controls="atelier-panel" aria-expanded="false"><svg class="ic sm"><use href="#i-menu"/></svg><span data-i18n="atelier.toggle">Missions</span></button>
       <button id="palette-btn" class="ghost-chip palette-trigger" data-tauri-drag-region="false" type="button" data-i18n-title="title.palette" title="Command palette (Ctrl+K)"><svg class="ic sm"><use href="#i-search"/></svg><span class="palette-trigger-label" data-i18n="palette.trigger">Commands</span><kbd class="palette-trigger-kbd">Ctrl+K</kbd></button>
       <span id="status-text" class="status-text"></span>
     </div>
@@ -256,7 +258,7 @@
           </button>
           <button id="new-close-option" class="new-task-option" role="menuitem">
             <svg class="ic sm"><use href="#i-list"/></svg>
-            <span class="new-task-option-text"><span><span data-i18n="side.new.close">Close</span> <span class="side-beta" data-i18n="close.beta">Beta</span></span><small data-i18n="side.new.close.sub">Split · dispatch · review</small></span>
+            <span class="new-task-option-text"><span><span data-i18n="side.new.close">Close</span></span><small data-i18n="side.new.close.sub">Split · dispatch · review</small></span>
           </button>
         </div>
       </div>
@@ -282,7 +284,7 @@
       <div class="side-section-head static kind-head">
         <div id="session-kind-tabs" class="kind-tabs" role="tablist" aria-label="Conversation type">
           <button class="kind-tab active" data-kind="chat" role="tab" aria-selected="true"><span data-i18n="side.kind.chat">Close Agent</span></button>
-          <button class="kind-tab" data-kind="close" role="tab" aria-selected="false"><span data-i18n="side.kind.close">Close</span><span class="kind-beta" data-i18n="close.beta">Beta</span></button>
+          <button class="kind-tab" data-kind="close" role="tab" aria-selected="false"><span data-i18n="side.kind.close">Close</span></button>
         </div>
         <span class="side-head-actions">
           <button id="session-multi-btn" class="side-mini" data-i18n="session.batch" data-i18n-title="session.batch.title" title="Batch Manage">Batch</button>
@@ -1413,7 +1415,7 @@
     </div>
   </div>
 
-  <!-- v1.4.0 Close (Beta): items, their dispatched tasks, and the living brief.
+  <!-- v1.4.0 Close: items, their dispatched tasks, and the living brief.
        Local-first: SQLite only. No remote sync, no automatic decomposition. -->
   <!-- v1.5.0 Close: the conversation is the input. This rail is READ-ONLY:
        goal, tasks, what needs the user, and the append-only brief. -->
@@ -1421,13 +1423,24 @@
     <header class="close-rail-head">
       <span class="close-mark" aria-hidden="true">C</span>
       <span class="close-rail-title" data-i18n="close.title">Close</span>
-      <span class="close-rail-beta" data-i18n="close.beta">Beta</span>
       <span class="spacer"></span>
       <button id="close-rail-stop-all" class="icon-btn sm hidden" data-i18n-title="close.rail.stopAll" title="Stop all running tasks" aria-label="Stop all running tasks"><svg class="ic sm"><use href="#i-stop"/></svg></button>
       <button id="close-rail-refresh" class="icon-btn sm" data-i18n-title="close.refresh" title="Refresh"><svg class="ic sm"><use href="#i-undo"/></svg></button>
       <button id="close-rail-hide" class="icon-btn sm" data-i18n-title="close.hide" title="Hide"><svg class="ic sm"><use href="#i-x"/></svg></button>
     </header>
     <div id="close-rail-body" class="close-rail-body"></div>
+  </aside>
+
+  <!-- v5.1.0 Atelier: read-only mission view over /api/atelier/*. Every server
+       string is rendered with textContent by close-missions.js. -->
+  <aside id="atelier-panel" class="hidden" aria-hidden="true" role="dialog" data-i18n-aria-label="atelier.aria" aria-label="Atelier missions">
+    <header class="atelier-head">
+      <span class="atelier-title" data-i18n="atelier.title">Atelier missions</span>
+      <span class="spacer"></span>
+      <button id="atelier-refresh" class="icon-btn sm" type="button" data-i18n-title="atelier.refresh" title="Refresh" aria-label="Refresh"><svg class="ic sm"><use href="#i-undo"/></svg></button>
+      <button id="atelier-close" class="icon-btn sm" type="button" data-i18n-title="atelier.close" title="Close" aria-label="Close"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </header>
+    <div id="atelier-body" class="atelier-body"></div>
   </aside>
 
   <script src="subagent_group.js"></script>
@@ -1455,6 +1468,7 @@
 <script src="tool-parity.js"></script>
 <script src="app-chat.js"></script>
 <script src="app-tools.js"></script>
+<script src="activity.js"></script>
 <script src="drop_import.js"></script>
 <script src="app-sessions.js"></script>
 <script src="command-palette.js"></script>
@@ -1484,6 +1498,7 @@
   <script src="extensions-panel.js"></script>
   <script src="sidebar-ia.js"></script>
   <script src="close-rail.js"></script>
+  <script src="close-missions.js"></script>
   <script src="todo-panel.js"></script>
 <script src="automation.js"></script>
 <script src="session-log.js"></script>

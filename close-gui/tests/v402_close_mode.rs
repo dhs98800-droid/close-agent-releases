@@ -63,16 +63,27 @@ fn a_finished_close_worker_resyncs_only_its_owner() {
     );
 }
 
+// v5.0.0 product decision reversal: Close is no longer labelled Beta. The
+// original v4.0.2 contract required the Beta badge to stay on the Close entry
+// and the rail; that assertion is INVERTED here (the test is kept, not
+// deleted) while the Windows-safe rail / stop-control contracts still hold.
 #[test]
-fn close_beta_badge_and_windows_key_contract_survive() {
+fn close_entry_and_rail_carry_no_beta_badge_while_stop_controls_survive() {
     let html = web("index.html");
     assert!(
-        html.contains("data-i18n=\"close.beta\"") && html.contains("side-beta"),
-        "the Beta badge must stay on the Close entry and rail in 4.0.2"
+        !html.contains("data-i18n=\"close.beta\""),
+        "the Close entry and rail must no longer carry a Beta badge in 5.0.0"
     );
+    for marker in ["side-beta", "kind-beta", "close-rail-beta", "close-title-chip"] {
+        assert!(
+            !html.contains(marker),
+            "index.html still carries the retired Beta marker {marker}"
+        );
+    }
+    let core = web("i18n-core.js");
     assert!(
-        html.contains("class=\"close-rail-beta\""),
-        "the rail header keeps its Beta marker"
+        !core.contains("\"close.beta\":"),
+        "the close.beta key must be removed from both shipped dictionaries"
     );
     assert!(
         html.contains("id=\"close-rail-stop-all\""),

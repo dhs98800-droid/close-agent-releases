@@ -418,7 +418,60 @@ enum Command {
         action: UpdateAction,
     },
 
-    /// Close (Beta) items: list, show, new, dispatch
+    /// Close Atelier (local Super Agent): contracts, executable checks, repair and a durable ledger — fully local
+    #[command(name = "super", alias = "super-agent", alias = "atelier")]
+    Super {
+        /// Goal for the Atelier mission
+        goal: String,
+        /// Skip the independent verification pass
+        #[arg(long)]
+        no_verify: bool,
+        /// Print the mission record as JSON
+        #[arg(long)]
+        json: bool,
+        /// Maximum repair contracts per contract (default 1)
+        #[arg(long, default_value_t = 1)]
+        rework: u32,
+        /// Resume the newest active mission for this goal (same as re-running the goal)
+        #[arg(long)]
+        resume: bool,
+        /// Maximum Artisan contracts running concurrently (default 1: sequential)
+        #[arg(long, default_value_t = 1)]
+        max_parallel: usize,
+        /// Per-contract token slice; a contract that spends it is blocked with a concrete reason
+        #[arg(long, default_value_t = 0)]
+        slice_tokens: u64,
+        /// Highest risk tier approved without --yes (L0..L4; default L4 = no gate)
+        #[arg(long)]
+        approve_risk: Option<String>,
+        /// Approve every risk tier (L4) non-interactively
+        #[arg(long)]
+        yes: bool,
+        /// Force local/offline provider profiles only (never cloud); errors when none is configured
+        #[arg(long)]
+        offline: bool,
+        /// Provider profile id for Planner/Artisan/Clerk roles
+        #[arg(long)]
+        provider: Option<String>,
+        /// Provider profile id for the Inspector role (a different profile makes it model-independent)
+        #[arg(long)]
+        inspector_provider: Option<String>,
+        /// Record a pause on the mission ledger and exit without forging
+        #[arg(long)]
+        pause: bool,
+        /// Stop the mission: release live leases, record MissionStopped and exit
+        #[arg(long)]
+        stop: bool,
+    },
+
+    /// Close Atelier missions: list, show, bounded read, events, pause/stop/resume, promotions
+    #[command(name = "mission", alias = "missions")]
+    Mission {
+        #[command(subcommand)]
+        action: MissionAction,
+    },
+
+    /// Close items: list, show, new, dispatch
     #[command(name = "item")]
     Item {
         #[command(subcommand)]
@@ -1255,7 +1308,7 @@ enum ImAction {
 
 #[derive(Subcommand, Debug)]
 enum ItemAction {
-    /// Stop one dispatched task of an item (requires the running app)
+    /// Stop one dispatched task of an item (runs locally when the app is closed)
     Cancel {
         /// Item id (or unique prefix)
         id: String,
@@ -1292,19 +1345,77 @@ enum ItemAction {
         #[arg(long, default_value = "")]
         cwd: String,
     },
-    /// Dispatch a task from an item to a NEW session (requires the running app)
+    /// Dispatch a task from an item to a NEW session (runs locally when the app is closed)
     Dispatch {
         id: String,
         #[arg(long)]
         title: String,
         #[arg(long, default_value = "")]
         prompt: String,
+        /// Wait for the task to finish and print its status and result
+        #[arg(long)]
+        wait: bool,
     },
     /// Stop EVERY dispatched task of an item (unified pause; queued and running)
     StopAll {
         /// Item id (or unique prefix)
         id: String,
         /// Machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum MissionAction {
+    /// Every Atelier mission on this machine (ledger-only, no GUI needed)
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// One mission: contracts, leases, witnesses, receipts, queue
+    Show {
+        /// Mission id (m-...)
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Bounded text read of a mission (default 4000 chars, hard cap 20000)
+    Read {
+        id: String,
+        #[arg(long, default_value_t = 4000)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The last N ledger events of a mission
+    Events {
+        id: String,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop a mission: release live leases and record MissionStopped
+    Stop {
+        id: String,
+        #[arg(long, default_value = "")]
+        reason: String,
+    },
+    /// Pause a mission: record MissionPaused; no new leases until resumed
+    Pause {
+        id: String,
+        #[arg(long, default_value = "")]
+        reason: String,
+    },
+    /// Resume a paused mission (re-run the same goal with close super to continue)
+    Resume {
+        id: String,
+    },
+    /// Local memory promotion queue (pending proposals; never auto-written to global memory)
+    Promotions {
+        /// Mission id; omit for every mission
+        id: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -1805,6 +1916,16 @@ enum McpToolAction {
 }
 
 fn main() {
+    // v5.0.0: internal entry of a detached local Close worker (spawned by
+    // `close item dispatch` without --wait). Never a CLI surface: intercepted
+    // before argument parsing via an environment variable only we set.
+    if std::env::var_os(close_cli::close_local::DETACHED_ENV).is_some() {
+        if let Err(e) = close_cli::close_local::run_detached_worker_from_env() {
+            eprintln!("close local worker: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // v4.3.0: every terminal entry (TUI, headless ask, serve, SDK/ACP) is the
     // CLI surface — GUI-only visualization/drawing/panel tools stay hidden from
     // the model unless [tools] cli_gui_tools = "show" overrides it.

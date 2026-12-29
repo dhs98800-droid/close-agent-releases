@@ -163,33 +163,33 @@ fn new_tool_rows_render_expected_sentences() {
         true,
         Some("Presented /a.pdf"),
     );
-    assert_eq!(present, "已交付 2 个文件");
+    assert_eq!(present, "Presented 2 file(s)");
     let conv = close_cli::tool_row::tool_row_text(
         "document_convert",
         r#"{"input":"/tmp/report.docx","format":"pdf"}"#,
         true,
         Some("Converted"),
     );
-    assert_eq!(conv, "已转换 report.docx 为 pdf");
+    assert_eq!(conv, "Converted report.docx to pdf");
     let term = close_cli::tool_row::tool_row_text(
         "terminal_open",
         r#"{"type":"shell","name":"main"}"#,
         true,
         Some("started"),
     );
-    assert_eq!(term, "已打开终端 main");
+    assert_eq!(term, "Opened terminal main");
     let run_code = close_cli::tool_row::tool_row_text(
         "run_code",
         r#"{"code":"1","description":"Count TODO markers"}"#,
         true,
         Some("ok"),
     );
-    assert_eq!(run_code, "运行代码 Count TODO markers");
+    assert_eq!(run_code, "Ran program Count TODO markers");
     let read = close_cli::tool_row::tool_row_text(
         "session_event_read",
         r#"{"seq":7}"#,
         true,
         Some("ok"),
     );
-    assert_eq!(read, "读取事件 #7");
+    assert_eq!(read, "Read event #7");
 }

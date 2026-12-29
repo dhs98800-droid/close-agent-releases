@@ -11,11 +11,12 @@
 //! can expose it without dragging ratatui into the test binary.
 
 /// What a call DID, for the run summary. The classes and their order are the
-/// GUI's (`summaryCat`): 思考 → 查看文件 → 执行命令 → 编辑 → 搜索 → 其他.
+/// GUI's (`summaryCat`): think -> view files -> run commands -> edit -> search
+/// -> other.
 ///
 /// R24-D: the files a run looked at come BEFORE the commands it ran, and the
-/// class reads 查看 (view), not 读取 (read) - the row itself already says
-/// 已读取文件 for the call itself.
+/// class reads "viewed" (view), not "read" - the row itself already says
+/// "Read file" for the call itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolKind {
     Think,
@@ -43,53 +44,30 @@ pub fn classify_tool(tool: &str) -> ToolKind {
     }
 }
 
-/// 「思考 2 次，执行 3 条命令」 — one sentence for a whole run.
+/// An English template from the shared tool-text table, filled. The CLI/TUI is
+/// English-only, so every tool-row and receipt lookup reads the "en" table.
+fn en_text(key: &str, vars: &[(&str, &str)]) -> String {
+    close_core::tool_text::table().text("en", key, vars)
+}
+
+/// "Thought 2 times, ran 3 commands" — one English sentence for a whole run.
 ///
-/// Zero-count classes are omitted: a summary that says 读取 0 个文件 is a
+/// Zero-count classes are omitted: a summary that says "viewed 0 files" is a
 /// template, not a report. The wording and the joining comma come from the
 /// shared table (`close-core/data/tool-text.json`), the same one the GUI reads,
 /// so the two front ends cannot describe one run in two different sentences.
 pub fn receipt_for(calls: &[(&str, u64)]) -> String {
-    let mut counts = [0usize; 6];
-    for (tool, _dur) in calls {
-        counts[classify_tool(tool) as usize] += 1;
-    }
-    let keys = ["sum.think", "sum.read", "sum.run", "sum.write", "sum.search", "sum.other"];
-    let mut parts: Vec<String> = Vec::new();
-    for (i, key) in keys.iter().enumerate() {
-        if counts[i] == 0 {
-            continue;
-        }
-        parts.push(close_core::tool_text::zh(key, &[("n", &counts[i].to_string())]));
-    }
-    let sep = close_core::tool_text::zh_raw("sum.join");
-    parts.join(if sep.is_empty() { "，" } else { sep })
+    receipt_for_lang(crate::i18n::Lang::En, calls)
 }
 
-/// 共执行 7 分 55 秒 — the whole run, from the same template the GUI uses.
+/// The whole run duration in English, from the same template the GUI uses.
 pub fn turn_receipt_text(ms: u64) -> String {
-    if ms == 0 {
-        return String::new();
-    }
-    let secs = (ms + 500) / 1000;
-    let d = if secs < 60 {
-        close_core::tool_text::zh("dur.sec", &[("s", &secs.to_string())])
-    } else {
-        close_core::tool_text::zh(
-            "dur.min",
-            &[("m", &(secs / 60).to_string()), ("s", &(secs % 60).to_string())],
-        )
-    };
-    close_core::tool_text::zh("turn.total", &[("d", &d)])
+    turn_receipt_text_lang(crate::i18n::Lang::En, ms)
 }
 
-/// Localized run receipt. zh keeps the exact tool-text.json sentence; every
-/// other locale reads close-cli's i18n table (sum.*/dur.*/turn.total) and
-/// never falls back to Chinese.
-pub fn receipt_for_lang(lang: crate::i18n::Lang, calls: &[(&str, u64)]) -> String {
-    if lang == crate::i18n::Lang::Zh {
-        return receipt_for(calls);
-    }
+/// Run receipt. The CLI/TUI is English-only: the `lang` argument is kept for
+/// source compatibility and always resolves to the English sentence.
+pub fn receipt_for_lang(_lang: crate::i18n::Lang, calls: &[(&str, u64)]) -> String {
     let mut counts = [0usize; 6];
     for (tool, _dur) in calls {
         counts[classify_tool(tool) as usize] += 1;
@@ -100,31 +78,28 @@ pub fn receipt_for_lang(lang: crate::i18n::Lang, calls: &[(&str, u64)]) -> Strin
         if counts[i] == 0 {
             continue;
         }
-        parts.push(crate::i18n::tf(lang, key, &[("n", &counts[i].to_string())]));
+        parts.push(en_text(key, &[("n", &counts[i].to_string())]));
     }
-    let sep = crate::i18n::t(lang, "sum.join");
-    parts.join(sep)
+    let sep = en_text("sum.join", &[]);
+    parts.join(if sep.is_empty() { ", " } else { &sep })
 }
 
-/// Localized turn duration line ("共执行 1 秒" in zh, "{d} total" in en, …).
-pub fn turn_receipt_text_lang(lang: crate::i18n::Lang, ms: u64) -> String {
+/// Turn duration line in English ("1s total", "7m 55s total"). Kept language-
+/// aware for source compatibility; the CLI always chooses English.
+pub fn turn_receipt_text_lang(_lang: crate::i18n::Lang, ms: u64) -> String {
     if ms == 0 {
         return String::new();
     }
-    if lang == crate::i18n::Lang::Zh {
-        return turn_receipt_text(ms);
-    }
     let secs = (ms + 500) / 1000;
     let d = if secs < 60 {
-        crate::i18n::tf(lang, "dur.sec", &[("s", &secs.to_string())])
+        en_text("dur.sec", &[("s", &secs.to_string())])
     } else {
-        crate::i18n::tf(
-            lang,
+        en_text(
             "dur.min",
             &[("m", &(secs / 60).to_string()), ("s", &(secs % 60).to_string())],
         )
     };
-    crate::i18n::tf(lang, "turn.total", &[("d", &d)])
+    en_text("turn.total", &[("d", &d)])
 }
 
 /// The character that stands in for a row's icon in a terminal.
@@ -854,21 +829,21 @@ fn result_object_name(tool: &str, result: Option<&str>) -> String {
     String::new()
 }
 
-/// The row a call gets, as text — the SAME sentence the GUI prints.
+/// The row a call gets, as text — the SAME sentence the GUI prints (English).
 ///
 /// Every word comes from `close-core/data/tool-text.json`; this function only
 /// decides which template applies and what fills it. No Chinese literal lives
-/// in the CLI, so the two front ends cannot drift.
-/// The row a call gets, as text — the SAME sentence the GUI prints (zh table).
+/// in the CLI, so the two front ends cannot drift. The terminal is English-only
+/// in 5.0.0; the language argument below is accepted for compatibility and
+/// always resolves to the English table.
 pub fn tool_row_text(tool: &str, args: &str, ok: bool, result: Option<&str>) -> String {
-    tool_row_text_lang("zh", tool, args, ok, result)
+    tool_row_text_lang("en", tool, args, ok, result)
 }
 
-/// Language-aware row text. \`lang\` is the tool-text.json table name ("zh" or
-/// "en"); the TUI passes \`Lang::tool_table()\` so a non-zh interface never shows
-/// a Chinese tool row. The legacy \`tool_row_text\` below keeps "zh" for parity.
-pub fn tool_row_text_lang(lang: &str, tool: &str, args: &str, ok: bool, result: Option<&str>) -> String {
-    tool_row_text_lang_inner(lang, tool, args, ok, result, None)
+/// Language-accepting row text. The CLI is English-only, so any `lang`
+/// argument ("zh", "ja", ...) resolves to the English tool-text table.
+pub fn tool_row_text_lang(_lang: &str, tool: &str, args: &str, ok: bool, result: Option<&str>) -> String {
+    tool_row_text_lang_inner("en", tool, args, ok, result, None)
 }
 
 /// v4.3.1: width-aware tool row. `width` is the number of terminal display
@@ -877,24 +852,26 @@ pub fn tool_row_text_lang(lang: &str, tool: &str, args: &str, ok: bool, result: 
 /// argument clips grow with the extra room and the tail cut is measured in
 /// display columns (CJK/emoji two, zero-width marks none, tabs expanded).
 pub fn tool_row_text_lang_width(
-    lang: &str,
+    _lang: &str,
     tool: &str,
     args: &str,
     ok: bool,
     result: Option<&str>,
     width: usize,
 ) -> String {
-    tool_row_text_lang_inner(lang, tool, args, ok, result, Some(width.max(8)))
+    tool_row_text_lang_inner("en", tool, args, ok, result, Some(width.max(8)))
 }
 
 fn tool_row_text_lang_inner(
-    lang: &str,
+    _lang: &str,
     tool: &str,
     args: &str,
     ok: bool,
     result: Option<&str>,
     width: Option<usize>,
 ) -> String {
+    // 5.0.0: CLI/TUI is English-only; every template lookup uses "en".
+    let lang = "en";
     let extra = width.map(|w| w.saturating_sub(80)).unwrap_or(0);
     let ctail = |s: &str, base: usize| clip_tail(s, base.saturating_add(extra));
     let (v, complete, from_preview) = parse_tool_args(args);
@@ -1185,7 +1162,7 @@ fn tool_row_text_lang_inner(
                     let task = field(&v, &["task", "goal", "description"]);
                     let first = task.split(['\n', '。', '；', ';']).next().unwrap_or("").to_string();
                     let c = ctail(&first, 24);
-                    if c.is_empty() { "子代理".to_string() } else { c }
+                    if c.is_empty() { "subagent".to_string() } else { c }
                 }
             };
             (if ok { "line.agent.done" } else { "line.agent.start" }, vec![("name", name)])
@@ -1640,9 +1617,9 @@ fn tool_row_text_lang_inner(
     // no count measured from the error text may survive into a failed row.
     // v3.0.10: a call whose parameters could not be read names the CALL, not
     // the class word — in every status. The GUI has done that since B-16; the
-    // terminal still printed "已执行 · 参数不可用", which named no tool at all,
-    // so one call had two sentences. The order of these arms IS the sentence:
-    // "no parameters" is decided before the status is.
+    // terminal still printed "Ran · parameters unavailable", which named no
+    // tool at all, so one call had two sentences. The order of these arms IS
+    // the sentence: "no parameters" is decided before the status is.
     let (key, vars, suppress_reason): (&str, Vec<(&str, String)>, bool) =
         if key.ends_with(".noparams") {
             let base = close_core::tool_text::table().template(lang, key).unwrap_or("");
@@ -1667,7 +1644,7 @@ fn tool_row_text_lang_inner(
         // width. The cap belongs HERE, so both front ends print the same row.
         return ctail(&base, 80);
     }
-    // A failed call says so on the SAME line: "<what happened> · 失败：<reason>".
+    // A failed call says so on the SAME line: "<what happened> · failed: <reason>".
     // The marker is never cut off: the head is clipped to leave room for it.
     let reason = if suppress_reason {
         String::new()
@@ -1683,7 +1660,7 @@ fn tool_row_text_lang_inner(
         ))
     };
     let marker = marker.trim().to_string();
-    let marker = if marker.is_empty() { if lang == "zh" { "失败".to_string() } else { "failed".to_string() } } else { marker };
+    let marker = if marker.is_empty() { "failed".to_string() } else { marker };
     if let Some(w) = width {
         let mw = cols_width(&marker);
         let head = clip_tail_cols(&base, w.saturating_sub(mw + 1).max(10));
@@ -1743,9 +1720,9 @@ fn failure_reason(lang: &str, result: &str) -> String {
     let first = result.split('\n').find(|l| !l.trim().is_empty()).unwrap_or("");
     let first = first.trim();
     // v3.1.1: an exec tool that failed by exiting non-zero prints
-    // `exit_code=N\n…`; the row says the same localized 退出码 N the GUI's
-    // live failureReasonOf produces (and the shared table owns the words),
-    // never a raw "exit_code=1" or an output amount.
+    // `exit_code=N\n…`; the row says the same "exit N" the GUI's live
+    // failureReasonOf produces (and the shared table owns the words), never a
+    // raw "exit_code=1" or an output amount.
     if let Some(rest) = first.strip_prefix("exit_code=") {
         if let Ok(code) = rest.trim().parse::<i32>() {
             let t = close_core::tool_text::table().text(lang, 
@@ -1809,7 +1786,7 @@ mod v311_preview_tests {
 
     fn screenshot_preview_truncated() -> String {
         serde_json::json!({
-            "preview": r#"{"append":true,"content":"/* ======== 世界数据 ======== */\nconst W=120,H=90,…"#
+            "preview": r#"{"append":true,"content":"/* ======== world data ======== */\nconst W=120,H=90,…"#
         })
         .to_string()
     }
@@ -1822,17 +1799,17 @@ mod v311_preview_tests {
         let args = screenshot_preview_complete();
         let row = tool_row_text("write_file", &args, true, Some(SCREENSHOT_RESULT));
         assert!(row.contains("theo-town-web.html"), "lost file name: {row:?}");
-        assert!(!row.contains("参数不可用"), "success said 参数不可用: {row:?}");
-        assert!(row.starts_with("已编辑 "), "{row:?}");
+        assert!(!row.contains("parameters unavailable"), "success said parameters unavailable: {row:?}");
+        assert!(row.starts_with("Edited "), "{row:?}");
     }
 
     #[test]
     fn v311_truncated_preview_success_takes_result_name_only() {
         let args = screenshot_preview_truncated();
         let row = tool_row_text("write_file", &args, true, Some(SCREENSHOT_RESULT));
-        assert_eq!(row, "已编辑 theo-town-web.html ? ?");
+        assert_eq!(row, "Edited theo-town-web.html ? ?");
         assert!(!row.contains("18046"), "took a number from the result: {row:?}");
-        assert!(!row.contains("参数不可用"), "{row:?}");
+        assert!(!row.contains("parameters unavailable"), "{row:?}");
     }
 
     #[test]
@@ -1843,8 +1820,8 @@ mod v311_preview_tests {
             false,
             Some("exit_code=7\nstdout:\nline 1\nline 2\n[output truncated, original_length=1234]"),
         );
-        assert_eq!(row, "make · 失败：退出码 7", "got: {row:?}");
-        assert!(!row.contains("行"), "failed row must not show a line count: {row:?}");
+        assert_eq!(row, "make · failed: exit 7", "got: {row:?}");
+        assert!(!row.contains("lines"), "failed row must not show a line count: {row:?}");
         assert!(!row.contains("1234"), "failed row must not show an output amount: {row:?}");
     }
 
@@ -1856,9 +1833,9 @@ mod v311_preview_tests {
             false,
             Some("Error: permission denied"),
         );
-        assert_eq!(row, "theo-town-web.html · 失败：permission denied");
-        assert!(!row.contains("已编辑"), "{row:?}");
-        assert!(!row.contains("参数不可用"), "{row:?}");
+        assert_eq!(row, "theo-town-web.html · failed: permission denied");
+        assert!(!row.contains("Edited"), "{row:?}");
+        assert!(!row.contains("parameters unavailable"), "{row:?}");
 
         let row2 = tool_row_text(
             "write_file",
@@ -1866,7 +1843,7 @@ mod v311_preview_tests {
             false,
             Some("Error: permission denied"),
         );
-        assert_eq!(row2, "write_file · 失败：permission denied");
+        assert_eq!(row2, "write_file · failed: permission denied");
     }
 
     #[test]
@@ -1874,23 +1851,23 @@ mod v311_preview_tests {
         let cases = [
             (
                 r#"{"path":"/tmp/a.txt","start_line":12,"end_line":40}"#,
-                "已读取文件 a.txt 行 12–40",
+                "Read file a.txt lines 12–40",
             ),
             (
                 r#"{"path":"/tmp/a.txt","start_line":12}"#,
-                "已读取文件 a.txt 行 12–…",
+                "Read file a.txt lines 12–…",
             ),
             (
                 r#"{"path":"/tmp/a.txt","end_line":40}"#,
-                "已读取文件 a.txt 行 1–40",
+                "Read file a.txt lines 1–40",
             ),
             (
                 r#"{"path":"/tmp/a.txt","offset":12,"limit":29}"#,
-                "已读取文件 a.txt 行 12–40",
+                "Read file a.txt lines 12–40",
             ),
             (
                 r#"{"path":"/tmp/a.txt","offset":0,"limit":0}"#,
-                "已读取文件 a.txt 行 0–0",
+                "Read file a.txt lines 0–0",
             ),
         ];
         for (args, expected) in cases {
@@ -1902,15 +1879,15 @@ mod v311_preview_tests {
     #[test]
     fn v311_unknown_tool_summary_prefixes_and_order() {
         let cases = [
-            (r#"{"command":"ls -la"}"#, "工具 $ ls -la"),
-            (r#"{"cmd":"pwd"}"#, "工具 $ pwd"),
-            (r#"{"path":"/tmp/a.py","command":"ls"}"#, "工具 $ ls"),
-            (r#"{"code":"x = 1"}"#, "工具 code: x = 1"),
-            (r#"{"pattern":"TODO"}"#, "工具 pattern: TODO"),
-            (r#"{"query":"find thing"}"#, "工具 query: find thing"),
-            (r#"{"goal":"ship it"}"#, "工具 ship it"),
-            (r#"{"task":"do it"}"#, "工具 do it"),
-            (r#"{"options":{"deep":true}}"#, "some_future_tool 已完成"),
+            (r#"{"command":"ls -la"}"#, "Tool $ ls -la"),
+            (r#"{"cmd":"pwd"}"#, "Tool $ pwd"),
+            (r#"{"path":"/tmp/a.py","command":"ls"}"#, "Tool $ ls"),
+            (r#"{"code":"x = 1"}"#, "Tool code: x = 1"),
+            (r#"{"pattern":"TODO"}"#, "Tool pattern: TODO"),
+            (r#"{"query":"find thing"}"#, "Tool query: find thing"),
+            (r#"{"goal":"ship it"}"#, "Tool ship it"),
+            (r#"{"task":"do it"}"#, "Tool do it"),
+            (r#"{"options":{"deep":true}}"#, "some_future_tool done"),
         ];
         for (args, expected) in cases {
             let row = tool_row_text("some_future_tool", args, true, None);
@@ -1925,11 +1902,11 @@ mod v311_preview_tests {
         for name in names {
             let row = tool_row_text(name, "{}", true, None);
             assert!(
-                !row.contains("参数不可用"),
-                "{name}: a successful call said 参数不可用: {row:?}"
+                !row.contains("parameters unavailable"),
+                "{name}: a successful call said parameters unavailable: {row:?}"
             );
             assert!(
-                !row.contains("失败"),
+                !row.contains("failed"),
                 "{name}: a successful call was marked failed: {row:?}"
             );
         }

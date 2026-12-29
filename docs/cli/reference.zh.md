@@ -45,7 +45,7 @@
 | `close app` | 打开或聚焦桌面应用 |
 | `close memory list\|add\|search\|remove` | 长期记忆存储（add/remove 为本地写入；search 为跨作用域的词法检索） |
 
-## 扩展、自动化与 Close (Beta)
+## 扩展、自动化与 Close
 
 | 命令 | 用途 |
 |---|---|
@@ -56,8 +56,9 @@
 | `close tasks` | 其他会话中的任务 |
 | `close advisor` | 配置或咨询顾问模型 |
 | `close update status\|download\|cancel\|check\|install\|sign` | 查看运行中应用的更新状态、开始/取消下载、检查发布源、安装已暂存的包或签名清单 |
-| `close item` | Close (Beta) items：list、show、new、dispatch、cancel（停止单个任务）、status（todo/in_progress/done） |
-| `close close [goal]` | 打开 Close 对话（`--new` 新建 Close 对话）；`--status` 打印 item、tasks、结果与 brief |
+| `close item` | Close items：list、show、new、dispatch [--wait]（应用未运行时走本地运行时）、cancel（停止单个任务）、stop-all（统一暂停）、status（todo/in_progress/done） |
+| `close close [goal]` | 打开 Close 对话（`--new` 新建）；没有桌面应用时在 CLI 进程内跑完整 Close 循环（`--wait` 打印最终回答）；`--status` 打印 item、tasks、结果与 brief |
+| `close super <goal>` | Atelier 本地超级代理（P0）：Frame → Forge → Prove → Land → Distill，带持久账本、可执行验收检查、独立验官与有界反例修复；`--json` 输出任务记录，`--no-verify` 跳过验官，`--rework N` 限制修复轮数，`--resume` 继续未完成的使命（与重跑同一目标等价） |
 | `close schedule` | 定时任务：list、view、create、edit、delete、run、tick、history |
 | `close goal` | 持久目标：show、create、edit、pause、resume、complete、block、clear、drive |
 | `close team` | 共享任务板：enable、disable、list、create、show、update、claim、complete、release、reopen、delete |

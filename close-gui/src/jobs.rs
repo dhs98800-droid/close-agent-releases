@@ -129,6 +129,10 @@ pub struct JobHandle {
     pub kind: String,
     pub tool: Option<String>,
     pub cancel: Arc<AtomicBool>,
+    /// v5.0.0: set by the deadline watchdog before it cancels/kills the job's
+    /// process tree. The runner checks this so a deadline kill is recorded as
+    /// `timed_out` even when its own cancel check wins the final CAS race.
+    pub deadline_fired: AtomicBool,
     /// The capture mode can degrade (`inline` → `file_tail`), hence the Mutex.
     capture: Mutex<Capture>,
     /// Bytes retained for `inline` / `tail_only`.
@@ -772,6 +776,7 @@ fn bg_start(sh: &JobShared, args: serde_json::Value) -> anyhow::Result<String> {
         kind: kind.clone(),
         tool: tool_name.clone(),
         cancel: Arc::new(AtomicBool::new(false)),
+        deadline_fired: AtomicBool::new(false),
         capture: Mutex::new(capture),
         buffer: Mutex::new(Vec::new()),
         log_path,
@@ -1211,6 +1216,10 @@ fn run_proc_job(sh: JobShared, handle: Arc<JobHandle>, opts: JobOpts) {
             }
             match on_deadline.as_str() {
                 "kill" => {
+                    // v5.0.0: the runner may observe the cancel flag below and
+                    // finish first; this marker keeps the terminal status
+                    // `timed_out` (not `canceled`) in that race.
+                    h.deadline_fired.store(true, Ordering::SeqCst);
                     // v1.0.123: kill only THIS job's processes, never every
                     // registered child (other sessions/jobs keep running).
                     close_core::process_registry::request_cancel_task(&task);
@@ -1316,7 +1325,8 @@ fn run_proc_job(sh: JobShared, handle: Arc<JobHandle>, opts: JobOpts) {
             }
             // run_shell reports its own timeout verbatim; surface it as the job
             // status so the model does not read "ok" from a killed command.
-            let timed_out = res.output.contains("Tool timeout after");
+            let timed_out = res.output.contains("Tool timeout after")
+                || handle.deadline_fired.load(Ordering::SeqCst);
             // v3.1.1: an explicit stop is a cancellation even when the process
             // exited by itself (or from SIGTERM) before the tool loop noticed
             // the token — otherwise the runner recorded "failed" for a job the
@@ -1344,6 +1354,10 @@ fn run_proc_job(sh: JobShared, handle: Arc<JobHandle>, opts: JobOpts) {
         }
         Err(e) => {
             let msg = e.to_string();
+            if handle.deadline_fired.load(Ordering::SeqCst) {
+                finish_job(&sh.state, &handle, "timed_out", None, Some("deadline reached"));
+                return;
+            }
             let canceled = handle.cancel.load(Ordering::Relaxed)
                 || close_core::process_registry::is_task_cancelled(&handle.task_id);
             if canceled {
@@ -2313,6 +2327,7 @@ mod v311_gui6p1_race_tests {
             kind: "proc".to_string(),
             tool: Some("run_shell".to_string()),
             cancel: Arc::new(AtomicBool::new(false)),
+            deadline_fired: AtomicBool::new(false),
             capture: Mutex::new(Capture::FileTail),
             buffer: Mutex::new(Vec::new()),
             log_path: None,

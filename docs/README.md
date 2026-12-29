@@ -7,6 +7,9 @@
 | `ARCHITECTURE.md` | Layers, crate responsibilities, tool registry, invariants and version sync |
 | `USER_MANUAL.md` | User manual for CLI, GUI and desktop app |
 | `CAPABILITY-MATRIX.md` | Local capability coverage and known gaps |
+| `CHANGELOG-5.1.0.md` | 5.1.0 release record: TUI true-order transcript + Ctrl+C commit-once fix, Atelier P1-P5 (contracts and views, parallel leases, deeper prove, distill/safety/offline, mission view) |
+| `CHANGELOG-5.0.0.md` | 5.0.0 release record: independent CLI Close mode, Close out of Beta, Atelier local Super Agent P0 slice, live folded summaries, model narration, thinking-stream fade fix, all-platform updates |
+| `ATELIER.md` | Atelier paradigm: contracts, ledger, Forge/Prove/Land loop, recovery, `close super` entry and roadmap |
 | `CHANGELOG-4.5.0.md` | 4.5.0 release record: truthful image bridge, visible wrong-tool guidance, prompt slimming and tool descriptions |
 | `RELEASE-FORMAT.md` | Release naming, manifest rules and order |
 | `release-format.toml` | Machine-readable release configuration |

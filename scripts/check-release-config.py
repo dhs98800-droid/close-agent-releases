@@ -102,7 +102,7 @@ def main() -> int:
         if not asset or not kind or not produced:
             fail(problems, f"[update_assets].{key}: needs asset, kind and produced_by")
             continue
-        if kind not in ("app-bundle-zip", "portable-zip", "appimage"):
+        if kind not in ("app-bundle-zip", "portable-zip", "appimage", "executable"):
             fail(problems, f"[update_assets].{key}: kind {kind!r} is not an updater kind")
         if produced.startswith("none"):
             if key == "windows-x86_64" and "portable-zip" not in kind:

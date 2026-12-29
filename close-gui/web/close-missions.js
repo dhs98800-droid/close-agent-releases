@@ -1,0 +1,760 @@
+// close-missions.js — the Atelier mission view (v5.1.0).
+//
+// Atelier missions live in hash-chained ledgers under the data root. This
+// panel is READ-ONLY: it reads GET /api/atelier/missions and
+// GET /api/atelier/mission?id=<id> and renders mission cards, contract cards,
+// witnesses, receipts and budget bars. Every server string is written with
+// textContent (never innerHTML), so a goal or answer that contains markup is
+// shown as text, not executed.
+(function () {
+  "use strict";
+
+  var panel = null;
+  var bodyEl = null;
+  var toggleEl = null;
+  var bound = false;
+
+  var state = {
+    view: "list",        // "list" | "detail"
+    missions: [],
+    selectedId: "",
+    detail: null,
+    loading: false,
+    error: "",
+    errorDetail: "",
+    seq: 0,
+    probed: false
+  };
+
+  // Contract / mission statuses with a dedicated label. Anything else (a
+  // future kernel status) falls back to the raw word instead of hiding it.
+  var STATUS_KNOWN = {
+    active: true, landed: true, blocked: true,
+    ready: true, leased: true, repaired: true,
+    // v5.1.0 kernel additions: pause/stop, legacy bridge missions and their
+    // planned contracts. Unknown future statuses still fall back to the word.
+    paused: true, stopped: true, legacy: true, planned: true
+  };
+
+  var INSPECTOR_KNOWN = { pass: true, fail: true };
+
+  function byId(id) { return document.getElementById(id); }
+
+  function tt(key, vars) {
+    try { if (typeof t === "function") return t(key, vars); } catch (e) { /* fall through */ }
+    return key;
+  }
+
+  function hasFetch() { return typeof fetch === "function"; }
+
+  function apiPath(path) {
+    try { if (typeof apiUrl === "function") return apiUrl(path); } catch (e) { /* fall through */ }
+    return path;
+  }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    if (!node) return;
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function num(v) {
+    var n = Number(v);
+    return isFinite(n) ? n : 0;
+  }
+
+  function clip(text, max) {
+    var s = String(text == null ? "" : text);
+    if (s.length <= max) return s;
+    return s.slice(0, Math.max(1, max - 1)) + "\u2026";
+  }
+
+  function statusText(status) {
+    var s = String(status == null ? "" : status);
+    if (Object.prototype.hasOwnProperty.call(STATUS_KNOWN, s)) return tt("atelier.status." + s);
+    return s;
+  }
+
+  function pill(status) {
+    var s = String(status == null ? "" : status);
+    var p = el("span", "atelier-pill", statusText(s));
+    p.setAttribute("data-status", s);
+    return p;
+  }
+
+  function formatTime(secs) {
+    var n = num(secs);
+    if (!n) return "";
+    try {
+      var d = new Date(n * 1000);
+      if (isNaN(d.getTime())) return String(n);
+      return d.toISOString().replace("T", " ").replace(/\.\d+Z$/, "Z");
+    } catch (e) {
+      return String(n);
+    }
+  }
+
+  function addField(parent, label, value) {
+    var row = el("div", "atelier-field");
+    row.appendChild(el("span", "atelier-field-label", label));
+    row.appendChild(el("span", "atelier-field-value", value == null ? "" : String(value)));
+    parent.appendChild(row);
+    return row;
+  }
+
+  // ---- budget bars -------------------------------------------------------
+
+  function barRow(labelText, used, max) {
+    var row = el("div", "atelier-bar-row");
+    var u = Math.max(0, num(used));
+    var m = Math.max(0, num(max));
+    var pct = m > 0 ? Math.max(0, Math.min(100, Math.round((u / m) * 100))) : 0;
+    row.appendChild(el("span", "atelier-bar-label", labelText));
+    var track = el("div", "atelier-bar" + (m > 0 && u > m ? " is-over" : ""));
+    track.setAttribute("role", "progressbar");
+    track.setAttribute("aria-valuemin", "0");
+    track.setAttribute("aria-valuemax", String(m));
+    track.setAttribute("aria-valuenow", String(u));
+    var fill = el("div", "atelier-bar-fill");
+    fill.style.width = pct + "%";
+    track.appendChild(fill);
+    row.appendChild(track);
+    row.appendChild(el("span", "atelier-bar-pct", pct + "%"));
+    return row;
+  }
+
+  function budgetBars(detail) {
+    var wrap = el("div", "atelier-budget");
+    wrap.appendChild(el("div", "atelier-subhead", tt("atelier.budget.title")));
+    var b = (detail && detail.budget) || {};
+    var used = num(detail && detail.tokens_used);
+    var maxTokens = num(b.max_tokens);
+    if (maxTokens > 0) {
+      wrap.appendChild(barRow(tt("atelier.budget.tokens", { used: used, max: maxTokens }), used, maxTokens));
+    } else {
+      wrap.appendChild(el("div", "atelier-bar-plain", tt("atelier.budget.tokensNoMax", { used: used })));
+    }
+    var checks = num(detail && detail.checks_run);
+    var maxChecks = num(b.max_checks);
+    if (maxChecks > 0) {
+      wrap.appendChild(barRow(tt("atelier.budget.checks", { used: checks, max: maxChecks }), checks, maxChecks));
+    } else {
+      wrap.appendChild(el("div", "atelier-bar-plain", tt("atelier.budget.checksNoMax", { used: checks })));
+    }
+    var wall = num(b.wall_secs);
+    var elapsed = detail && detail.elapsed_secs != null
+      ? num(detail.elapsed_secs)
+      : Math.max(0, Math.floor(Date.now() / 1000) - num(detail && detail.created_at));
+    if (wall > 0) {
+      wrap.appendChild(barRow(tt("atelier.budget.wall", { elapsed: elapsed, max: wall }), elapsed, wall));
+    }
+    return wrap;
+  }
+
+  // ---- receipt / contract / witness / memory renderers -------------------
+
+  function receiptBox(r) {
+    var box = el("div", "atelier-receipt");
+    if (!r) {
+      box.appendChild(el("div", "atelier-subhead", tt("atelier.contract.receipt")));
+      box.appendChild(el("div", "atelier-muted", tt("atelier.contract.noReceipt")));
+      return box;
+    }
+    var files = r.changed_files || [];
+    box.appendChild(el("div", "atelier-receipt-label", tt("atelier.receipt.changed", { n: files.length })));
+    if (!files.length) {
+      box.appendChild(el("div", "atelier-muted", tt("atelier.receipt.changedEmpty")));
+    } else {
+      var ul = el("ul", "atelier-file-list");
+      files.forEach(function (f) { ul.appendChild(el("li", "atelier-file", f)); });
+      box.appendChild(ul);
+    }
+    var checks = r.checks || [];
+    box.appendChild(el("div", "atelier-receipt-label", tt("atelier.receipt.checks", { n: checks.length })));
+    if (!checks.length) {
+      box.appendChild(el("div", "atelier-muted", tt("atelier.receipt.checksEmpty")));
+    } else {
+      checks.forEach(function (ck) {
+        var passed = !!(ck && ck.passed);
+        var row = el("div", "atelier-check " + (passed ? "is-pass" : "is-fail"));
+        row.setAttribute("data-passed", passed ? "true" : "false");
+        row.appendChild(el("span", "atelier-check-state", passed ? tt("atelier.receipt.pass") : tt("atelier.receipt.fail")));
+        row.appendChild(el("span", "atelier-check-cmd", (ck && ck.command) || ""));
+        if (ck && ck.exit_code != null) {
+          row.appendChild(el("span", "atelier-check-exit", tt("atelier.receipt.exit", { code: ck.exit_code })));
+        }
+        box.appendChild(row);
+      });
+    }
+    var arts = r.artifacts || [];
+    box.appendChild(el("div", "atelier-receipt-label", tt("atelier.receipt.artifacts", { n: arts.length })));
+    if (!arts.length) {
+      box.appendChild(el("div", "atelier-muted", tt("atelier.receipt.artifactsEmpty")));
+    } else {
+      var al = el("ul", "atelier-file-list");
+      arts.forEach(function (a) { al.appendChild(el("li", "atelier-file", a)); });
+      box.appendChild(al);
+    }
+    box.appendChild(el("div", "atelier-muted", tt("atelier.receipt.attempts", { n: num(r.attempts) })));
+    return box;
+  }
+
+  function contractCard(c) {
+    c = c || {};
+    var status = String(c.status || "");
+    var card = el("article", "atelier-contract");
+    card.setAttribute("data-contract-id", String(c.id || ""));
+    card.setAttribute("data-status", status);
+
+    var head = el("div", "atelier-contract-head");
+    head.appendChild(el("span", "atelier-contract-id", "#" + String(c.id || "")));
+    head.appendChild(el("span", "atelier-contract-title", c.title || ""));
+    head.appendChild(pill(status));
+    card.appendChild(head);
+
+    var meta = el("div", "atelier-contract-meta");
+    meta.appendChild(el("span", "atelier-meta-chip", tt("atelier.contract.revision", { rev: num(c.revision) })));
+    meta.appendChild(el("span", "atelier-meta-chip", c.parent
+      ? tt("atelier.contract.parent", { parent: c.parent })
+      : tt("atelier.contract.root")));
+    meta.appendChild(el("span", "atelier-meta-chip", tt("atelier.contract.attempts", {
+      used: num(c.attempts), limit: num(c.attempt_limit)
+    })));
+    card.appendChild(meta);
+
+    var deps = (c.deps && c.deps.length)
+      ? tt("atelier.contract.deps", { deps: c.deps.join(", ") })
+      : tt("atelier.contract.noDeps");
+    card.appendChild(el("div", "atelier-contract-deps", deps));
+    if (c.deliverable) {
+      card.appendChild(el("div", "atelier-contract-deliverable", tt("atelier.contract.deliverable", { path: c.deliverable })));
+    }
+
+    // Acceptance summary: counts, write scope, forbid list, rubric.
+    var acc = c.acceptance || {};
+    var accBox = el("div", "atelier-acceptance");
+    accBox.appendChild(el("div", "atelier-subhead", tt("atelier.contract.acceptance")));
+    var accRow = el("div", "atelier-acceptance-row");
+    accRow.appendChild(el("span", "atelier-chip", tt("atelier.contract.acceptance.checks", { n: num(acc.checks) })));
+    accRow.appendChild(el("span", "atelier-chip", tt("atelier.contract.acceptance.artifacts", { n: num(acc.artifacts) })));
+    if (acc.write_scope && acc.write_scope.length) {
+      accRow.appendChild(el("span", "atelier-chip", tt("atelier.contract.acceptance.scope", { v: acc.write_scope.join(", ") })));
+    }
+    if (acc.forbid && acc.forbid.length) {
+      accRow.appendChild(el("span", "atelier-chip", tt("atelier.contract.acceptance.forbid", { v: acc.forbid.join(", ") })));
+    }
+    accBox.appendChild(accRow);
+    if (acc.rubric) {
+      accBox.appendChild(el("div", "atelier-acceptance-rubric", tt("atelier.contract.acceptance.rubric", { v: acc.rubric })));
+    }
+    card.appendChild(accBox);
+
+    // Witness badges for this contract.
+    var ws = c.witnesses || [];
+    if (ws.length) {
+      var wbox = el("div", "atelier-contract-witnesses");
+      var wcount = c.witness_count != null ? num(c.witness_count) : ws.length;
+      wbox.appendChild(el("div", "atelier-subhead", tt("atelier.contract.witnesses", { n: wcount })));
+      var chips = el("div", "atelier-witness-chips");
+      ws.forEach(function (w) {
+        var chip = el("span", "atelier-witness-chip", (w && (w.obligation || w.signature)) || "");
+        chip.setAttribute("data-witness-sig", String((w && w.signature) || ""));
+        chips.appendChild(chip);
+      });
+      wbox.appendChild(chips);
+      card.appendChild(wbox);
+    }
+
+    // Last attempt: status, token count, bounded answer.
+    var la = c.last_attempt;
+    if (la) {
+      var lbox = el("div", "atelier-attempt");
+      lbox.appendChild(el("div", "atelier-subhead", tt("atelier.contract.lastAttempt", {
+        status: la.status || "", tokens: num(la.tokens)
+      })));
+      if (la.answer) {
+        var ans = el("div", "atelier-attempt-answer");
+        ans.appendChild(el("span", "atelier-k", tt("atelier.contract.answer") + ": "));
+        ans.appendChild(el("span", "atelier-v", clip(la.answer, 1500)));
+        lbox.appendChild(ans);
+      }
+      card.appendChild(lbox);
+    }
+
+    // Inspector verdict.
+    var insp = c.inspector;
+    if (insp) {
+      var ibox = el("div", "atelier-inspector");
+      var verdict = String(insp.verdict || "");
+      ibox.setAttribute("data-verdict", verdict);
+      var vLabel = Object.prototype.hasOwnProperty.call(INSPECTOR_KNOWN, verdict)
+        ? tt("atelier.contract.inspector." + verdict)
+        : verdict;
+      var ihead = tt("atelier.contract.inspector") + ": " + vLabel;
+      if (insp.independent) ihead += " (" + tt("atelier.contract.inspector.independent") + ")";
+      ibox.appendChild(el("div", "atelier-subhead", ihead));
+      if (insp.reason) ibox.appendChild(el("div", "atelier-inspector-reason", clip(insp.reason, 2000)));
+      card.appendChild(ibox);
+    }
+
+    // Block reason.
+    if (c.block_reason) {
+      var bbox = el("div", "atelier-block-reason");
+      bbox.appendChild(el("span", "atelier-subhead", tt("atelier.contract.blockReason") + ": "));
+      bbox.appendChild(el("span", "atelier-v", clip(c.block_reason, 2000)));
+      card.appendChild(bbox);
+    }
+
+    card.appendChild(receiptBox(c.receipt));
+    return card;
+  }
+
+  function witnessCard(w) {
+    w = w || {};
+    var card = el("article", "atelier-witness");
+    card.setAttribute("data-contract-id", String(w.contract_id || ""));
+    card.setAttribute("data-signature", String(w.signature || ""));
+    var head = el("div", "atelier-witness-head");
+    head.appendChild(el("span", "atelier-witness-contract", tt("atelier.witness.contract", { id: w.contract_id || "" })));
+    head.appendChild(el("span", "atelier-witness-sig", tt("atelier.witness.signature") + ": " + String(w.signature || "")));
+    card.appendChild(head);
+    addField(card, tt("atelier.witness.obligation"), w.obligation);
+    addField(card, tt("atelier.witness.expected"), w.expected);
+    addField(card, tt("atelier.witness.actual"), w.actual);
+    if (w.repro) addField(card, tt("atelier.witness.repro"), w.repro);
+    return card;
+  }
+
+  function memoryCard(m) {
+    m = m || {};
+    var card = el("article", "atelier-memory");
+    card.appendChild(el("div", "atelier-memory-text", m.text || ""));
+    var meta = el("div", "atelier-memory-meta");
+    meta.appendChild(el("span", "atelier-memory-confidence", tt("atelier.memory.confidence", { v: m.confidence || "" })));
+    if (m.created_at) meta.appendChild(el("span", "atelier-memory-time", formatTime(m.created_at)));
+    card.appendChild(meta);
+    return card;
+  }
+
+  // ---- list & detail renderers (pure DOM, textContent only) --------------
+
+  // Fill `container` with one card per mission. opts.onSelect(id) is called
+  // when a row is activated. Returns container.
+  function renderList(container, missions, opts) {
+    if (!container) return container;
+    opts = opts || {};
+    clear(container);
+    var list = Array.isArray(missions) ? missions : [];
+    if (!list.length) {
+      container.appendChild(el("div", "atelier-empty", tt("atelier.empty")));
+      return container;
+    }
+    list.forEach(function (m) {
+      m = m || {};
+      var id = String(m.id || "");
+      var row = el("button", "atelier-mission-row");
+      row.setAttribute("type", "button");
+      row.setAttribute("data-mission-id", id);
+      if (opts.selectedId && opts.selectedId === id) row.classList.add("is-selected");
+
+      var top = el("div", "atelier-mission-top");
+      top.appendChild(el("span", "atelier-mission-goal", clip(m.goal || "", 200)));
+      top.appendChild(pill(m.status));
+      row.appendChild(top);
+
+      var meta = el("div", "atelier-mission-meta");
+      meta.appendChild(el("span", "atelier-meta-chip", tt("atelier.list.contracts", {
+        landed: num(m.contracts_landed), total: num(m.contracts_total)
+      })));
+      meta.appendChild(el("span", "atelier-meta-chip", tt("atelier.list.witnesses", { n: num(m.witnesses) })));
+      var budget = m.budget || {};
+      var maxTokens = num(budget.max_tokens);
+      meta.appendChild(el("span", "atelier-meta-chip", maxTokens > 0
+        ? tt("atelier.list.tokens", { used: num(m.tokens_used), max: maxTokens })
+        : tt("atelier.list.tokensNoMax", { used: num(m.tokens_used) })));
+      meta.appendChild(el("span", "atelier-meta-chip", tt("atelier.summary.events", { n: num(m.event_count) })));
+      row.appendChild(meta);
+
+      row.addEventListener("click", function () {
+        if (typeof opts.onSelect === "function") opts.onSelect(id);
+      });
+      container.appendChild(row);
+    });
+    return container;
+  }
+
+  // Fill `container` with the full mission view: header + budget bars,
+  // contract cards, witnesses, memory proposals.
+  function renderDetail(container, detail) {
+    if (!container) return container;
+    clear(container);
+    if (!detail) {
+      container.appendChild(el("div", "atelier-empty", tt("atelier.empty")));
+      return container;
+    }
+    var wrap = el("div", "atelier-detail");
+    wrap.setAttribute("data-mission-id", String(detail.id || ""));
+
+    // Header: goal, status, workspace, mission id, created time, budgets.
+    var head = el("header", "atelier-detail-head");
+    var titleRow = el("div", "atelier-detail-title-row");
+    titleRow.appendChild(el("h3", "atelier-detail-goal", detail.goal || ""));
+    titleRow.appendChild(pill(detail.status));
+    head.appendChild(titleRow);
+
+    var meta = el("div", "atelier-detail-meta");
+    addField(meta, tt("atelier.meta.missionId"), detail.id || "");
+    addField(meta, tt("atelier.meta.workspace"), detail.workspace || "");
+    addField(meta, tt("atelier.meta.createdAt"), formatTime(detail.created_at));
+    head.appendChild(meta);
+    head.appendChild(budgetBars(detail));
+    wrap.appendChild(head);
+
+    // Contract cards.
+    var contracts = detail.contracts || [];
+    var csec = el("section", "atelier-section atelier-contracts");
+    var ctotal = detail.contracts_total != null ? num(detail.contracts_total) : contracts.length;
+    csec.appendChild(el("div", "atelier-section-title", tt("atelier.contracts", { n: ctotal })));
+    if (!contracts.length) {
+      csec.appendChild(el("div", "atelier-empty", tt("atelier.contracts.empty")));
+    } else {
+      var grid = el("div", "atelier-grid");
+      contracts.forEach(function (c) { grid.appendChild(contractCard(c)); });
+      csec.appendChild(grid);
+    }
+    wrap.appendChild(csec);
+
+    // Witnesses.
+    var ws = detail.witnesses || [];
+    var wsec = el("section", "atelier-section atelier-witnesses");
+    wsec.appendChild(el("div", "atelier-section-title", tt("atelier.witness.title", { n: ws.length })));
+    if (!ws.length) {
+      wsec.appendChild(el("div", "atelier-empty", tt("atelier.witness.empty")));
+    } else {
+      ws.forEach(function (w) { wsec.appendChild(witnessCard(w)); });
+    }
+    wrap.appendChild(wsec);
+
+    // Memory proposals.
+    var mem = detail.memory_proposals || [];
+    var msec = el("section", "atelier-section atelier-memory-list");
+    msec.appendChild(el("div", "atelier-section-title", tt("atelier.memory.title", { n: mem.length })));
+    if (!mem.length) {
+      msec.appendChild(el("div", "atelier-empty", tt("atelier.memory.empty")));
+    } else {
+      mem.forEach(function (m) { msec.appendChild(memoryCard(m)); });
+    }
+    wrap.appendChild(msec);
+
+    container.appendChild(wrap);
+    return container;
+  }
+
+  // ---- panel state & network ---------------------------------------------
+
+  function errorBox() {
+    var box = el("div", "atelier-error");
+    box.setAttribute("role", "alert");
+    box.appendChild(el("div", "atelier-error-title", tt("atelier.error")));
+    if (state.errorDetail) {
+      box.appendChild(el("div", "atelier-error-detail", clip(state.errorDetail, 300)));
+    }
+    return box;
+  }
+
+  function paintList() {
+    if (!bodyEl) return;
+    clear(bodyEl);
+    if (state.error) {
+      bodyEl.appendChild(errorBox());
+      if (!state.missions.length) return;
+    }
+    if (state.loading && !state.missions.length) {
+      bodyEl.appendChild(el("div", "atelier-loading", tt("atelier.loading")));
+      return;
+    }
+    var host = el("div", "atelier-list");
+    bodyEl.appendChild(host);
+    renderList(host, state.missions, { onSelect: selectMission, selectedId: state.selectedId });
+  }
+
+  function paintDetail() {
+    if (!bodyEl) return;
+    clear(bodyEl);
+    var top = el("div", "atelier-detail-top");
+    var back = el("button", "atelier-back", tt("atelier.back"));
+    back.setAttribute("type", "button");
+    back.addEventListener("click", function () { backToList(); });
+    top.appendChild(back);
+    bodyEl.appendChild(top);
+    if (state.error) bodyEl.appendChild(errorBox());
+    if (state.loading && !state.detail) {
+      bodyEl.appendChild(el("div", "atelier-loading", tt("atelier.loading")));
+      return;
+    }
+    if (!state.detail) {
+      if (!state.error) bodyEl.appendChild(el("div", "atelier-empty", tt("atelier.empty")));
+      return;
+    }
+    var host = el("div", "atelier-detail-host");
+    bodyEl.appendChild(host);
+    renderDetail(host, state.detail);
+  }
+
+  function paint() {
+    if (!bodyEl) return;
+    if (state.view === "detail") paintDetail(); else paintList();
+  }
+
+  function request(path) {
+    if (!hasFetch()) return Promise.reject(new Error("fetch unavailable"));
+    return fetch(apiPath(path)).then(function (r) {
+      if (!r) return null;
+      var parsed = (typeof r.json === "function")
+        ? r.json().then(function (body) { return body; }, function () { return null; })
+        : Promise.resolve(null);
+      return parsed.then(function (body) {
+        if (r.ok === false || (typeof r.status === "number" && r.status >= 400)) {
+          if (body && typeof body === "object") return body;
+          return { ok: false, error: "http_" + r.status };
+        }
+        return body;
+      });
+    });
+  }
+
+  function errorTextOf(data, err) {
+    if (data && typeof data === "object") {
+      if (data.message) return String(data.message);
+      if (data.error) return String(data.error);
+    }
+    if (err && err.message) return String(err.message);
+    return "";
+  }
+
+  function loadList() {
+    var seq = ++state.seq;
+    state.view = "list";
+    state.selectedId = "";
+    state.loading = true;
+    state.error = "";
+    state.errorDetail = "";
+    paint();
+    return request("/api/atelier/missions").then(function (data) {
+      if (seq !== state.seq) return;
+      state.loading = false;
+      if (!data || data.ok === false || !Array.isArray(data.missions)) {
+        state.error = "list_failed";
+        state.errorDetail = errorTextOf(data, null);
+        paint();
+        return;
+      }
+      state.missions = data.missions;
+      state.probed = true;
+      updateToggle();
+      paint();
+    }).catch(function (err) {
+      if (seq !== state.seq) return;
+      state.loading = false;
+      state.error = "list_failed";
+      state.errorDetail = errorTextOf(null, err);
+      paint();
+    });
+  }
+
+  function loadDetail(id) {
+    var seq = ++state.seq;
+    state.view = "detail";
+    state.selectedId = String(id || "");
+    state.detail = null;
+    state.loading = true;
+    state.error = "";
+    state.errorDetail = "";
+    paint();
+    return request("/api/atelier/mission?id=" + encodeURIComponent(state.selectedId)).then(function (data) {
+      if (seq !== state.seq) return;
+      state.loading = false;
+      if (!data || data.ok === false || !data.id) {
+        state.error = "detail_failed";
+        state.errorDetail = errorTextOf(data, null);
+        paint();
+        return;
+      }
+      state.detail = data;
+      paint();
+    }).catch(function (err) {
+      if (seq !== state.seq) return;
+      state.loading = false;
+      state.error = "detail_failed";
+      state.errorDetail = errorTextOf(null, err);
+      paint();
+    });
+  }
+
+  function probe() {
+    if (!hasFetch()) { updateToggle(); return Promise.resolve(); }
+    return request("/api/atelier/missions").then(function (data) {
+      if (data && data.ok !== false && Array.isArray(data.missions)) {
+        state.probed = true;
+        state.missions = data.missions;
+      }
+      updateToggle();
+    }).catch(function () {
+      updateToggle();
+    });
+  }
+
+  // ---- open / close / navigation -----------------------------------------
+
+  function isVisible() {
+    return !!panel && !panel.classList.contains("hidden");
+  }
+
+  function showPanel() {
+    if (!panel) return;
+    panel.classList.remove("hidden");
+    panel.setAttribute("aria-hidden", "false");
+    if (document.body && document.body.classList) document.body.classList.add("atelier-open");
+    if (toggleEl) toggleEl.setAttribute("aria-expanded", "true");
+  }
+
+  function closePanel() {
+    if (!panel) return;
+    panel.classList.add("hidden");
+    panel.setAttribute("aria-hidden", "true");
+    if (document.body && document.body.classList) document.body.classList.remove("atelier-open");
+    if (toggleEl) toggleEl.setAttribute("aria-expanded", "false");
+  }
+
+  function open() {
+    showPanel();
+    return loadList();
+  }
+
+  function togglePanel() {
+    if (isVisible()) { closePanel(); return Promise.resolve(); }
+    return open();
+  }
+
+  function selectMission(id) {
+    if (!id) return Promise.resolve();
+    return loadDetail(id);
+  }
+
+  function backToList() {
+    state.detail = null;
+    state.error = "";
+    state.errorDetail = "";
+    return loadList();
+  }
+
+  function refresh() {
+    if (isVisible()) {
+      return (state.view === "detail" && state.selectedId) ? loadDetail(state.selectedId) : loadList();
+    }
+    return probe();
+  }
+
+  // The toggle is hidden until there is something to show: a non-empty
+  // mission list, or an attached app-server stream. In tests / static pages
+  // where the API is absent the probe fails quietly and the button stays out
+  // of the way.
+  function appServerMode() {
+    try {
+      return !!(window.AppServer && typeof window.AppServer.state === "function");
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function updateToggle() {
+    if (!toggleEl) return;
+    var show = state.missions.length > 0 || appServerMode();
+    toggleEl.classList.toggle("hidden", !show);
+  }
+
+  function relang() {
+    if (isVisible()) paint();
+    updateToggle();
+  }
+
+  function onKeydown(e) {
+    if (!e) return;
+    // IME composition: Enter/Escape belong to the candidate window, never to
+    // the mission panel (same guard as every other GUI keydown handler).
+    if (e.isComposing || e.keyCode === 229) return;
+    var key = e.key || e.code || "";
+    if (key === "Escape" || key === "Esc" || e.keyCode === 27) {
+      if (isVisible()) {
+        closePanel();
+        if (typeof e.preventDefault === "function") e.preventDefault();
+      }
+    }
+  }
+
+  function init() {
+    panel = byId("atelier-panel");
+    bodyEl = byId("atelier-body");
+    toggleEl = byId("atelier-missions-toggle");
+    if (!panel || !bodyEl) return;
+    if (bound) return;
+    bound = true;
+    if (toggleEl) {
+      toggleEl.addEventListener("click", function (e) {
+        if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+        togglePanel();
+      });
+    }
+    var refreshBtn = byId("atelier-refresh");
+    if (refreshBtn) refreshBtn.addEventListener("click", function () { refresh(); });
+    var closeBtn = byId("atelier-close");
+    if (closeBtn) closeBtn.addEventListener("click", function () { closePanel(); });
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("keydown", function (e) {
+        // Shared IME guard (ime_guard.js): composition keys belong to the
+        // candidate window, never to the mission panel.
+        if (typeof isImeEvent === "function" ? isImeEvent(e) : (e && (e.isComposing || e.keyCode === 229))) return;
+        onKeydown(e);
+      });
+      document.addEventListener("close:langchange", relang);
+    }
+    probe();
+  }
+
+  var CloseMissions = {
+    renderList: renderList,
+    renderDetail: renderDetail,
+    open: open,
+    close: closePanel,
+    toggle: togglePanel,
+    refresh: refresh,
+    select: selectMission,
+    back: backToList,
+    relang: relang,
+    isOpen: isVisible,
+    init: init,
+    state: function () { return state; }
+  };
+  // Same dual export as activity.js: the real browser global is window, while
+  // the VM test harness runs the script with globalThis as the root.
+  var root = (typeof globalThis !== "undefined" && globalThis)
+    || (typeof self !== "undefined" && self)
+    || (typeof window !== "undefined" && window)
+    || this;
+  root.CloseMissions = CloseMissions;
+  try {
+    if (typeof window !== "undefined" && window && window !== root) window.CloseMissions = CloseMissions;
+  } catch (eW) { /* ignore */ }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

@@ -870,7 +870,10 @@ function attachHistoryTurnReceipts(frag) {
     if (!isUser(open)) continue;
     // Idempotent: a second pass over the same container must not stack receipts.
     const next = open.nextElementSibling;
-    if (next && next.classList && next.classList.contains("turn-head")) continue;
+    if (next && next.classList && next.classList.contains("turn-head")) {
+      if (typeof CloseActivity !== "undefined" && CloseActivity.attachReplayTurn) CloseActivity.attachReplayTurn(open, next, "");
+      continue;
+    }
     let start = ts(open);
     let last = 0;
     let j = i + 1;
@@ -880,16 +883,36 @@ function attachHistoryTurnReceipts(frag) {
       if (!start) start = rowStart(nodes[j]);
       j += 1;
     }
+    let head = null;
+    const durText = (start && last > start && typeof CloseToolCard !== "undefined" && CloseToolCard.turnReceiptText)
+      ? CloseToolCard.turnReceiptText(last - start) : "";
     if (start && last > start && typeof buildTurnHead === "function") {
-      const head = buildTurnHead();
+      head = buildTurnHead();
       head.classList.add("collapsed");
       const btn = head.querySelector(".turn-head-toggle");
       if (btn) {
         btn.classList.add("collapsed");
         btn.setAttribute("aria-expanded", "false");
       }
-      head._label.textContent = CloseToolCard.turnReceiptText(last - start);
+      head._label.textContent = durText;
       open.insertAdjacentElement("afterend", head);
+    }
+    // v5.0: upgrade the receipt into an activity block head. Replayed turns
+    // open collapsed by default unless localStorage says the reader expanded
+    // this turn (session-independent stable key).
+    if (typeof CloseActivity !== "undefined" && CloseActivity.attachReplayTurn) {
+      let hasBody = false;
+      for (let k = i + 1; k < j; k += 1) {
+        const n = nodes[k];
+        if (!n) continue;
+        if (n.classList && (n.classList.contains("tool-group-body") || n.classList.contains("tool-card"))) { hasBody = true; break; }
+        if (n.querySelector && (n.querySelector(".tool-card") || n.querySelector(".ref-think"))) { hasBody = true; break; }
+      }
+      if (!head && hasBody && typeof buildTurnHead === "function") {
+        head = buildTurnHead();
+        open.insertAdjacentElement("afterend", head);
+      }
+      if (head) CloseActivity.attachReplayTurn(open, head, durText);
     }
     i = j - 1;
   }
@@ -952,6 +975,16 @@ function renderOneHistoryEntry(entry, host) {
   // v3.0 R4-B: the verdict row the runtime writes at the end of every turn.
   // A renderer that predates the marker shows it as one line of text; this one
   // draws the same closing line the live event drew.
+  // v5.0: model narration rows persist as role=system "[narration] <json>" and
+  // replay through the same quiet note renderer as the live event.
+  if (entry.role === "system" && raw.startsWith("[narration]")) {
+    var narr = null;
+    try { narr = JSON.parse(raw.slice("[narration]".length)); } catch (eN) { narr = { text: raw.slice("[narration]".length).trim() }; }
+    if (narr && typeof CloseActivity !== "undefined" && CloseActivity.renderNarration) {
+      CloseActivity.renderNarration(narr, host);
+      return;
+    }
+  }
   if (entry.role === "system" && raw.startsWith("[turn-outcome]")) {
     try {
       const evt = JSON.parse(raw.slice("[turn-outcome]".length));
@@ -971,6 +1004,10 @@ function renderOneHistoryEntry(entry, host) {
   }
   if (entry.role === "user") {
     const b = createUserBubbleIn(entry.content || "");
+    // v5.0: stable block key for persisted turn-fold state.
+    const stampRaw = entry.ts || entry.created_at || entry.at || "";
+    const stampMs = stampRaw ? Date.parse(String(stampRaw)) : NaN;
+    b.dataset.turnKey = entry.seq != null ? "seq:" + entry.seq : (isFinite(stampMs) ? "ts:" + stampMs : "");
     // v1.0.59: re-show the attached files after a reload / session switch.
     appendAttachmentChips(b, entry.attachments);
     host.appendChild(b);
@@ -1227,6 +1264,7 @@ function loadHistory(sessionId, opts) {
     }
     history = history || [];
     messageListEl.innerHTML = "";
+    if (typeof CloseActivity !== "undefined" && CloseActivity.resetForHistory) CloseActivity.resetForHistory();
     renderedMsgIds = new Set();
     currentAssistantBubble = null;
     lastSummary = "";
@@ -1243,6 +1281,12 @@ function loadHistory(sessionId, opts) {
       renderLoadMoreButton();
       if (history.length) {
         renderHistoryEntries(history, false);
+        // v5.0.0 (real GUI QA): reconcile the live:<task_id> fold key to the
+        // stable turn key (seq:<n>/ts:<ms>) BEFORE attaching replay receipts.
+        // The other order meant a block expanded live was looked up under its
+        // stable key while only the live key existed, so reload lost the
+        // expanded state (and then renamed the stale key afterwards).
+        if (typeof CloseActivity !== "undefined" && CloseActivity.reconcileLiveKey) CloseActivity.reconcileLiveKey(typeof lastTaskId === "string" ? lastTaskId : "");
         // The receipt is drawn on the MOUNTED list: the fragment pass can run
         // before every row carries its timestamp, and the DOM is the truth.
         if (typeof attachHistoryTurnReceipts === "function") attachHistoryTurnReceipts(messageListEl);
@@ -3259,25 +3303,86 @@ function thinkFullText(el) {
   return "";
 }
 
-function renderThinkMarkdown(el, text) {
+// v5.0: signature of one rendered block, used to keep the unchanged prefix
+// alive across streaming re-renders. Only top-level blocks are compared, so
+// the DOM stays untouched above the growing tail (no reflow, no re-fade).
+function thinkBlockSig(node) {
+  if (!node) return "";
+  var tag = node.tagName || node.nodeName || "";
+  // The fade classes are transient decoration, not block identity.
+  var cls = String(node.className || "").replace(/\bstream-fade\b|\bref-fade\b/g, "").replace(/\s+/g, " ").trim();
+  var txt = node.textContent || "";
+  return tag + "|" + cls + "|" + txt;
+}
+
+function thinkReducedMotion() {
+  try {
+    if (typeof streamReducedMotion === "function") return !!streamReducedMotion();
+    if (typeof window !== "undefined" && window.matchMedia) {
+      return !!window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    }
+  } catch (e) { /* motion preference is best-effort */ }
+  return false;
+}
+
+// Replace `body`'s children with `staged`'s, keeping the identical prefix and
+// applying the reflecting fade class to every block from the first change on.
+function thinkApplyStaged(body, staged, fade) {
+  var oldKids = Array.prototype.slice.call(body.children || []);
+  var newKids = Array.prototype.slice.call(staged.children || []);
+  var keep = 0;
+  if (fade) {
+    while (keep < oldKids.length && keep < newKids.length &&
+           thinkBlockSig(oldKids[keep]) === thinkBlockSig(newKids[keep])) {
+      keep += 1;
+    }
+  }
+  for (var i = oldKids.length - 1; i >= keep; i -= 1) body.removeChild(oldKids[i]);
+  for (var j = keep; j < newKids.length; j += 1) {
+    var node = newKids[j];
+    if (fade && node.nodeType !== 3 && node.tagName !== "#TEXT" && node.classList && node.classList.add) {
+      node.classList.add("stream-fade");
+      node.classList.add("ref-fade");
+      if (node.style && typeof STREAM_FADE_MS !== "undefined") {
+        node.style.animationDuration = STREAM_FADE_MS + "ms";
+      }
+    }
+    body.appendChild(node);
+  }
+}
+
+function renderThinkMarkdown(el, text, fade) {
   if (!el) return null;
   var raw = String(text == null ? "" : text);
   var keepTop = el._stickBottom === false && (el.scrollTop || 0) > 0;
   var prevTop = el.scrollTop || 0;
-  el.textContent = "";
-  var body = document.createElement("div");
   // Deliberately NOT .md-body: the bubble's assistant body is queried as
   // .md-body, and put inside the thought block it would shadow the answer.
-  body.className = "ref-think-body";
-  el.appendChild(body);
-  try {
-    body.innerHTML = renderMarkdown(raw);
-    highlightBlocks(body);
-    enhanceMarkdown(body);
-    makeLongCodeCollapsible(body);
-  } catch (e) {
-    body.textContent = raw;
+  var body = el.querySelector ? el.querySelector(".ref-think-body") : null;
+  if (!body) {
+    body = document.createElement("div");
+    body.className = "ref-think-body";
+    el.textContent = "";
+    el.appendChild(body);
   }
+  // Render into a detached stage first so sanitization stays identical and
+  // the live body is only touched once the new tree is ready.
+  var staged = document.createElement("div");
+  try {
+    staged.innerHTML = renderMarkdown(raw);
+    highlightBlocks(staged);
+    enhanceMarkdown(staged);
+    makeLongCodeCollapsible(staged);
+  } catch (e) {
+    staged.textContent = raw;
+  }
+  var animate = !!fade && !thinkReducedMotion();
+  if (!animate) {
+    // Flush / expand / reduced motion: one clean, unanimated render.
+    el.textContent = "";
+    el.appendChild(body);
+  }
+  thinkApplyStaged(body, staged, animate);
   if (keepTop) { try { el.scrollTop = prevTop; } catch (e2) {} }
   return body;
 }
@@ -3388,4 +3493,3 @@ function springCollapseHeight(el, fromH, toH, done) {
   }
   requestAnimationFrame(step);
 }
-

@@ -1,4 +1,4 @@
-//! v1.5.0 — Close, the local orchestrator (Beta).
+//! v1.5.0 — Close, the local orchestrator.
 //!
 //! Close is NOT a form and not a second dashboard. It is one conversation with a
 //! different job: the user states a goal, Close splits it into a few tasks with
@@ -40,10 +40,74 @@ pub fn current_turn_session() -> String {
     TURN_SESSION.with(|c| c.borrow().clone())
 }
 
+/// One dispatched item task handed to a local (non-GUI) runtime (v5.0.0).
+#[derive(Clone, Debug)]
+pub struct LocalTaskRequest {
+    pub item_id: String,
+    pub session_id: String,
+    pub title: String,
+    pub goal: String,
+    pub note: String,
+    pub instructions: String,
+    pub cwd: String,
+    /// The full first prompt for the worker session.
+    pub prompt: String,
+}
+
+/// The pluggable local execution backend for the Close tools (v5.0.0).
+///
+/// The desktop runtime consumes `ServerState::command_tx` directly. A CLI or
+/// TUI process has no consumer on that channel, so the Close tools fall back to
+/// this trait; `close-cli` installs a headless implementation through the
+/// factory hook below. `close-gui` never depends on `close-cli`.
+pub trait LocalCloseRuntime: Send + Sync {
+    /// Start one worker turn for a dispatched item task.
+    fn dispatch_task(&self, req: LocalTaskRequest) -> anyhow::Result<()>;
+    /// Request cancellation of one worker session; true when it is owned here.
+    fn cancel_session(&self, session_id: &str) -> bool;
+    /// Start the completion-summary turn in the owning Close conversation.
+    fn start_summary(&self, owner_session: &str) -> anyhow::Result<()>;
+}
+
+type LocalRuntimeFactory = fn() -> Arc<dyn LocalCloseRuntime>;
+
+static LOCAL_RUNTIME_FACTORY: std::sync::OnceLock<LocalRuntimeFactory> = std::sync::OnceLock::new();
+static LOCAL_RUNTIME: std::sync::OnceLock<Arc<dyn LocalCloseRuntime>> = std::sync::OnceLock::new();
+
+/// Register the factory that builds the local runtime (called by close-cli).
+pub fn set_local_runtime_factory(factory: LocalRuntimeFactory) {
+    let _ = LOCAL_RUNTIME_FACTORY.set(factory);
+}
+
+/// Install the local runtime instance. Idempotent: the first install wins.
+pub fn install_local_runtime(rt: Arc<dyn LocalCloseRuntime>) {
+    let _ = LOCAL_RUNTIME.set(rt);
+}
+
+/// The installed local runtime, if any.
+pub fn local_runtime() -> Option<Arc<dyn LocalCloseRuntime>> {
+    LOCAL_RUNTIME.get().cloned()
+}
+
+/// Install a local runtime from the registered factory, once. Called by
+/// `tool_surface::build_shared_registry` so every shared registry (CLI, TUI,
+/// headless turns) carries the local backend without per-call wiring.
+pub fn ensure_local_runtime() -> Option<Arc<dyn LocalCloseRuntime>> {
+    if let Some(rt) = LOCAL_RUNTIME.get() {
+        return Some(rt.clone());
+    }
+    let factory = match LOCAL_RUNTIME_FACTORY.get() {
+        Some(f) => *f,
+        None => return None,
+    };
+    let _ = LOCAL_RUNTIME.set(factory());
+    LOCAL_RUNTIME.get().cloned()
+}
+
 /// The orchestrator contract. Kept next to the tools so a prompt edit and a
 /// tool-signature edit cannot drift apart silently.
 pub const CLOSE_PROMPT: &str = r#"
-# Close — the local orchestrator (Beta)
+# Close — the local orchestrator
 
 You are Close, the user's local operations lead inside Close Agent. You do not write code, run commands or edit files yourself. You own the goal: split it, dispatch it, track it, verify it, report it.
 
@@ -189,6 +253,18 @@ pub fn register_tools(registry: &ToolRegistry, state: Arc<ServerState>) {
             match crate::items::ensure_session_item(&st.db, &session, &title, &goal) {
                 Ok(item) => match crate::items::plan_tasks(&st.db, &item.id, &tasks) {
                     Ok(n) => {
+                        // v5.1.0 (P1/P5): bridge the legacy Close item into an
+                        // Atelier mission ledger (deterministic, idempotent, no
+                        // GUI required). Best effort: never fails close_plan.
+                        let bridge_tasks: Vec<(String, String)> =
+                            tasks.iter().map(|(t, note)| (t.clone(), note.clone())).collect();
+                        let _ = close_core::atelier::bridge_legacy_goal(
+                            &item.id,
+                            &item.title,
+                            &goal,
+                            &item.cwd,
+                            &bridge_tasks,
+                        );
                         let lines: Vec<String> = tasks
                             .iter()
                             .enumerate()
@@ -297,18 +373,40 @@ pub fn register_tools(registry: &ToolRegistry, state: Arc<ServerState>) {
                 &instructions,
                 &item.cwd,
             );
-            if st
+            let accepted = st
                 .command_tx
                 .send(AgentCommand::Chat {
                     task_id,
                     session_id: child.clone(),
-                    input: prompt,
+                    input: prompt.clone(),
                     mode: AgentMode::Do,
                     attachments: Vec::new(),
                     already_persisted: false,
                 })
-                .is_err()
-            {
+                .is_ok();
+            let started: anyhow::Result<()> = if accepted {
+                Ok(())
+            } else {
+                // v5.0.0: a headless CLI/TUI state has no consumer on
+                // command_tx. Fall back to the installed local runtime so Close
+                // mode runs without a GUI process.
+                match local_runtime() {
+                    Some(rt) => rt.dispatch_task(LocalTaskRequest {
+                        item_id: item.id.clone(),
+                        session_id: child.clone(),
+                        title: planned.title.clone(),
+                        goal: item.goal.clone(),
+                        note: planned.note.clone(),
+                        instructions: instructions.clone(),
+                        cwd: item.cwd.clone(),
+                        prompt: prompt.clone(),
+                    }),
+                    None => Err(anyhow::anyhow!(
+                        "the runtime is not accepting tasks and no local Close runtime is installed"
+                    )),
+                }
+            };
+            if let Err(e) = started {
                 // v3.1.2 (audit P2 #25): the task was never started — undo the
                 // claim (drop the orphan session, put the row back to planned).
                 if let Err(cleanup) = crate::items::release_claimed_task(
@@ -319,9 +417,7 @@ pub fn register_tools(registry: &ToolRegistry, state: Arc<ServerState>) {
                 ) {
                     tracing::warn!(error = %cleanup, session = %child, "close_dispatch cleanup failed");
                 }
-                return Err(anyhow::anyhow!(
-                    "close_dispatch failed: the runtime is not accepting tasks"
-                ));
+                return Err(anyhow::anyhow!("close_dispatch failed: {e}"));
             }
             Ok(format!(
                 "dispatched {:?} to session {child} (it runs in parallel; do not wait)",
@@ -417,7 +513,16 @@ pub fn register_tools(registry: &ToolRegistry, state: Arc<ServerState>) {
                     session: task.session_id.clone(),
                 }) {
                     Ok(()) => cancelled += 1,
-                    Err(_) => runtime_down = true,
+                    Err(_) => {
+                        // v5.0.0: no GUI runtime consumer — cancel through the
+                        // local backend. The row is already stopped in SQLite,
+                        // which is also what a worker in another process polls.
+                        match local_runtime() {
+                            Some(rt) if rt.cancel_session(&task.session_id) => cancelled += 1,
+                            Some(_) => {}
+                            None => runtime_down = true,
+                        }
+                    }
                 }
             }
             st.broadcast(crate::events::AgentEvent::CloseStateChanged {

@@ -1144,7 +1144,14 @@ fn runnable_plan(tmp: &Path, healthy: bool) -> (InstallPlan, PathBuf, PathBuf) {
         log: paths.install_log(),
         boot_marker: boot.clone(),
         failed_marker: paths.failure_marker("1.3.5"),
-        boot_timeout: 2,
+        // v5.0.0: the healthy fixture's fake app is a freshly written shell
+        // script; macOS occasionally delays a new executable's first run past
+        // two seconds (security scan / scheduling), which made this test flip
+        // between green and red from run to run. A real app boot is given far
+        // more than 2 s too. The rollback fixture keeps the tight 2 s window
+        // because its app never writes the marker (the timeout path is what is
+        // under test there). Timeout rollback assertions are unchanged.
+        boot_timeout: if healthy { 10 } else { 2 },
     };
     (plan, install, boot)
 }

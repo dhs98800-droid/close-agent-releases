@@ -468,6 +468,23 @@ pub enum ServerMessage {
         /// The text chunk; chunks concatenate in `seq` order.
         text: String,
     },
+    /// v5.0.0: a model-authored narration side note.
+    ///
+    /// The core strips `<narration>...</narration>` from the answer; this
+    /// message carries the cleaned note beside the transcript. It is additive:
+    /// an older peer that does not know the tag rejects it, so senders only emit
+    /// it to peers that negotiated a version understanding `narration`;
+    /// `seq` keeps the per-turn ordering with `message_delta`.
+    Narration {
+        /// The turn/task the note belongs to; `null` when unknown.
+        #[serde(default)]
+        task_id: Option<String>,
+        /// The tool call the note is tied to, when any.
+        #[serde(default)]
+        call_id: Option<String>,
+        /// The cleaned narration sentence (already stripped from the answer).
+        text: String,
+    },
     /// A tool call is about to run.
     ToolCallStarted {
         /// The turn this event belongs to.
@@ -653,7 +670,12 @@ pub struct SessionSummary {
 
 impl ServerMessage {
     /// Every `type` this crate can send, for the documentation check.
-    pub const TAGS: [&'static str; 14] = [
+    ///
+    /// v5.0.0 note: `narration` is an additive tag outside this 1.2 baseline
+    /// list because `tests/doc_coverage.rs` requires every TAGS entry to have a
+    /// row in `docs/v3/PROTOCOL.md`, which this crate does not own. Add
+    /// `"narration"` here together with that documentation row.
+    pub const TAGS: [&'static str; 15] = [
         "hello_ack",
         "turn_started",
         "message_delta",
@@ -668,6 +690,8 @@ impl ServerMessage {
         "pong",
         "session_created",
         "session_list",
+        // v5.0.0: a model-authored [SAY] note beside the dialogue.
+        "narration",
     ];
 
     /// The turn this message belongs to, when it is turn-scoped.
@@ -677,7 +701,8 @@ impl ServerMessage {
             | Self::CommandAck { .. }
             | Self::Pong { .. }
             | Self::SessionCreated { .. }
-            | Self::SessionList { .. } => None,
+            | Self::SessionList { .. }
+            | Self::Narration { .. } => None,
             Self::ApprovalRequest { turn_id, .. } => Some(turn_id),
             Self::TurnStarted { turn_id, .. }
             | Self::MessageDelta { turn_id, .. }
@@ -702,7 +727,8 @@ impl ServerMessage {
             | Self::CommandAck { .. }
             | Self::Pong { .. }
             | Self::SessionCreated { .. }
-            | Self::SessionList { .. } => None,
+            | Self::SessionList { .. }
+            | Self::Narration { .. } => None,
             Self::TurnStarted { seq, .. }
             | Self::MessageDelta { seq, .. }
             | Self::ToolCallStarted { seq, .. }
@@ -828,6 +854,21 @@ impl TurnStream {
         Ok(ServerMessage::MessageDelta {
             turn_id: self.turn_id.clone(),
             seq: self.take_seq(),
+            text: text.into(),
+        })
+    }
+
+    /// v5.0.0: emit a model-authored narration side note.
+    pub fn narration(
+        &mut self,
+        text: impl Into<String>,
+        call_id: Option<String>,
+    ) -> Result<ServerMessage, StreamError> {
+        self.ensure_open()?;
+        let _ = self.take_seq();
+        Ok(ServerMessage::Narration {
+            task_id: Some(self.turn_id.clone()),
+            call_id,
             text: text.into(),
         })
     }

@@ -374,6 +374,17 @@ pub enum CliEvent {
         /// The chunk, to be appended in order.
         text: String,
     },
+    /// v5.0.0: a model-authored narration side note, already stripped from the
+    /// assistant text. A front end renders it beside the answer; it is never a
+    /// tool result.
+    Narration {
+        /// The turn/task the note belongs to, when known.
+        task_id: Option<String>,
+        /// The tool call the note is tied to, when any.
+        call_id: Option<String>,
+        /// The cleaned narration sentence.
+        text: String,
+    },
     /// A tool call is about to run.
     ToolStarted {
         /// The turn this event belongs to.
@@ -483,6 +494,15 @@ pub fn translate(message: &ServerMessage) -> Option<CliEvent> {
             turn_id: turn_id.clone(),
             text: text.clone(),
         }),
+        ServerMessage::Narration {
+            task_id,
+            call_id,
+            text,
+        } => Some(CliEvent::Narration {
+            task_id: task_id.clone(),
+            call_id: call_id.clone(),
+            text: text.clone(),
+        }),
         ServerMessage::ToolCallStarted {
             turn_id,
             call_id,
@@ -544,6 +564,7 @@ fn tag_of(message: &ServerMessage) -> &'static str {
         ServerMessage::HelloAck { .. } => "hello_ack",
         ServerMessage::TurnStarted { .. } => "turn_started",
         ServerMessage::MessageDelta { .. } => "message_delta",
+        ServerMessage::Narration { .. } => "narration",
         ServerMessage::ToolCallStarted { .. } => "tool_call_started",
         ServerMessage::ToolCallFinished { .. } => "tool_call_finished",
         ServerMessage::PlanUpdated { .. } => "plan_updated",
@@ -1031,6 +1052,7 @@ async fn attached_turn(task: &str) -> anyhow::Result<bool> {
                 eprintln!("close: turn {turn_id} started ({mode:?})")
             }
             CliEvent::TextDelta { text, .. } => eprint!("{text}"),
+            CliEvent::Narration { text, .. } => eprintln!("\n[narration] {text}"),
             CliEvent::ToolStarted {
                 name,
                 args,
@@ -1201,6 +1223,7 @@ mod tests {
                 CliEvent::Connected { .. } => "connected",
                 CliEvent::TurnStarted { .. } => "turn_started",
                 CliEvent::TextDelta { .. } => "text_delta",
+                CliEvent::Narration { .. } => "narration",
                 CliEvent::ToolStarted { .. } => "tool_started",
                 CliEvent::ToolFinished { .. } => "tool_finished",
                 CliEvent::TurnFinished { .. } => "turn_finished",
@@ -1475,6 +1498,46 @@ mod tests {
             }
             other => panic!("expected tool_finished, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn narration_events_translate_with_their_ids() {
+        let transport = memory(vec![
+            ack(),
+            ServerMessage::Narration {
+                task_id: Some("t-1".into()),
+                call_id: None,
+                text: "Checking the external tool".into(),
+            },
+            ServerMessage::Narration {
+                task_id: None,
+                call_id: Some("c-9".into()),
+                text: "Reading the config".into(),
+            },
+        ])
+        .await;
+        let mut client = AppClient::connect(transport).await.expect("handshake");
+        let mut events = client.subscribe();
+        let seen = drain(&mut events).await;
+        assert_eq!(kinds(&seen), vec!["connected", "narration", "narration", "closed"]);
+        match &seen[1] {
+            CliEvent::Narration { task_id, call_id, text } => {
+                assert_eq!(task_id.as_deref(), Some("t-1"));
+                assert_eq!(call_id.as_deref(), None);
+                assert_eq!(text, "Checking the external tool");
+            }
+            other => panic!("expected narration, got {other:?}"),
+        }
+        match &seen[2] {
+            CliEvent::Narration { task_id, call_id, text } => {
+                assert_eq!(task_id.as_deref(), None);
+                assert_eq!(call_id.as_deref(), Some("c-9"));
+                assert_eq!(text, "Reading the config");
+            }
+            other => panic!("expected narration, got {other:?}"),
+        }
+        // Narration never joins the assistant text.
+        assert_eq!(joined_text(&seen), "");
     }
 
     #[tokio::test]

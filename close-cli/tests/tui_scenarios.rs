@@ -196,7 +196,7 @@ fn transcript(f: &[String]) -> Vec<String> {
         .unwrap_or(0);
     let end = f
         .iter()
-        .position(|l| l.contains("按 i 开始输入"))
+        .position(|l| l.contains("press i to type"))
         .unwrap_or(f.len());
     f[start..end].to_vec()
 }
@@ -207,11 +207,11 @@ fn transcript(f: &[String]) -> Vec<String> {
 fn overlay_rows(f: &[String]) -> Vec<String> {
     let start = f
         .iter()
-        .position(|l| l.contains("会话列表"))
+        .position(|l| l.contains("Conversations"))
         .unwrap_or(0);
     let end = f
         .iter()
-        .position(|l| l.contains("打开 · n 新建"))
+        .position(|l| l.contains("Enter open · n new"))
         .unwrap_or(f.len());
     f[start..end].to_vec()
 }
@@ -309,7 +309,7 @@ fn opening_and_closing_an_overlay_keeps_the_history_and_the_scroll() {
     // --- help -------------------------------------------------------------
     press(&mut h.app, '?');
     assert_eq!(h.app.mode, Mode::Help);
-    must_contain(&frame(&mut h.app), "按键");
+    must_contain(&frame(&mut h.app), "Keys");
     press_code(&mut h.app, KeyCode::Esc);
     assert_eq!(h.app.mode, Mode::Normal, "esc leaves help");
 
@@ -329,7 +329,7 @@ fn opening_and_closing_an_overlay_keeps_the_history_and_the_scroll() {
     // --- settings ---------------------------------------------------------
     press(&mut h.app, ',');
     assert_eq!(h.app.mode, Mode::Settings);
-    must_contain(&frame(&mut h.app), "设置");
+    must_contain(&frame(&mut h.app), "Settings");
     press_code(&mut h.app, KeyCode::Esc);
     assert_eq!(h.app.mode, Mode::Normal);
 
@@ -337,6 +337,7 @@ fn opening_and_closing_an_overlay_keeps_the_history_and_the_scroll() {
     press(&mut h.app, 's');
     assert_eq!(h.app.mode, Mode::Sessions);
     must_contain(&frame(&mut h.app), "会话甲");
+    must_contain(&frame(&mut h.app), "Conversations");
     press_code(&mut h.app, KeyCode::Esc);
     assert_eq!(h.app.mode, Mode::Normal);
 
@@ -380,7 +381,7 @@ fn esc_closes_an_overlay_without_reflowing_the_screen() {
 
     let before = grid(&mut h.app);
 
-    for (k, title) in [('?', "按键"), (',', "设置"), ('s', "会话列表")] {
+    for (k, title) in [('?', "Keys"), (',', "Settings"), ('s', "Conversations")] {
         press(&mut h.app, k);
         let covered = frame(&mut h.app);
         must_contain(&covered, title);
@@ -421,11 +422,11 @@ fn an_empty_session_list_explains_itself_and_never_shows_1_over_0() {
     press(&mut h.app, 's');
     assert_eq!(h.app.mode, Mode::Sessions);
     let empty = frame(&mut h.app);
-    must_contain(&empty, "会话列表");
-    must_contain(&empty, "还没有会话");
+    must_contain(&empty, "Conversations");
+    must_contain(&empty, "no conversations yet");
     must_contain(&empty, "0/0");
-    must_contain(&empty, "n 新建");
-    must_contain(&empty, "Esc 关闭");
+    must_contain(&empty, "n new");
+    must_contain(&empty, "Esc close");
     must_not_contain(&empty, "1/0");
     assert!(
         !overlay_rows(&empty)
@@ -453,17 +454,19 @@ fn tool_rows_use_the_shared_verbs_and_carry_command_path_and_range() {
     let read_args = r#"{"path":"/Users/x/app.js","offset":12,"limit":29}"#;
     let read_row = close_cli::tool_row::tool_row_text("read_file", read_args, true, None);
     assert_eq!(
-        read_row, "已读取文件 app.js 行 12–40",
+        read_row, "Read file app.js lines 12–40",
         "offset 12 + limit 29 must read as the range 12-40"
     );
     assert!(
-        close_core::tool_text::zh_raw("line.read.range").starts_with("已读取"),
+        close_core::tool_text::table()
+            .template("en", "line.read.range")
+            .is_some_and(|t| t.starts_with("Read file")),
         "the verb must live in the shared table, not in the TUI"
     );
 
     let run_args = r#"{"command":"cargo test -p close-core"}"#;
     let run_row = close_cli::tool_row::tool_row_text("run_shell", run_args, true, None);
-    assert_eq!(run_row, "已执行 cargo test -p close-core");
+    assert_eq!(run_row, "Ran cargo test -p close-core");
 
     // Two calls in a row fold into one receipt; space is the advertised unfold.
     h.events
@@ -475,15 +478,16 @@ fn tool_rows_use_the_shared_verbs_and_carry_command_path_and_range() {
     h.pump();
 
     let folded = frame(&mut h.app);
-    must_contain(&folded, "查看 1 个文件");
-    must_contain(&folded, "展开");
+    must_contain(&folded, "Read 1 file");
+    must_contain(&folded, "Ran 1 command");
+    must_contain(&folded, "e expand");
 
     press(&mut h.app, ' ');
     let rows = frame(&mut h.app);
     must_contain(&rows, &read_row);
     must_contain(&rows, &run_row);
     // The path/range really is on the row, not merely in the model.
-    must_contain(&rows, "已读取文件 app.js 行 12–40");
+    must_contain(&rows, "Read file app.js lines 12–40");
     must_contain(&rows, "cargo test -p close-core");
     must_not_contain(&rows, "read_file app.js");
     snapshot("04-tool-rows", &rows);
@@ -546,21 +550,21 @@ fn approval_is_keyboard_selectable_and_a_denial_reads_as_a_sentence() {
     h.app.apply_event(AgentEvent::Approval(Box::new(shown)));
     assert_eq!(h.app.mode, Mode::Approval);
     let asked = frame(&mut h.app);
-    must_contain(&asked, "等待你的确认");
+    must_contain(&asked, "Approval needed");
     must_contain(&asked, "write_file");
-    must_contain(&asked, "y 允许 · n 拒绝");
+    must_contain(&asked, "y approve · n deny");
 
     press(&mut h.app, 'n');
     let decision = waiter.join().expect("the waiting call returns");
     assert_eq!(decision, Decision::Deny, "n must reach the blocked caller");
     assert_eq!(h.app.mode, Mode::Normal, "the card must release the keyboard");
     let refused = frame(&mut h.app);
-    must_contain(&refused, "已拒绝 · 已通知模型");
+    must_contain(&refused, "Denied · the model has been told");
     must_not_contain(&refused, "Deny");
     assert!(
         refused
             .iter()
-            .any(|l| l.trim_start().starts_with("已拒绝 · 已通知模型")),
+            .any(|l| l.trim_start().starts_with("Denied · the model has been told")),
         "the receipt must be its own line, not buried in other text:\n{}\n",
         screen(&refused)
     );
@@ -572,7 +576,7 @@ fn approval_is_keyboard_selectable_and_a_denial_reads_as_a_sentence() {
     press(&mut h.app, 'y');
     assert_eq!(waiter.join().expect("waiter"), Decision::Approve);
     let allowed = frame(&mut h.app);
-    must_contain(&allowed, "已允许 · 正在执行…");
+    must_contain(&allowed, "Allowed — running…");
 }
 
 /// 5b. `esc` on the card is a denial, and the model is told so.
@@ -594,8 +598,8 @@ fn escape_on_an_approval_card_denies_and_tells_the_model() {
     );
     assert_eq!(h.app.mode, Mode::Normal);
     let after = frame(&mut h.app);
-    must_contain(&after, "已拒绝 · 已通知模型");
-    must_not_contain(&after, "等待你的确认");
+    must_contain(&after, "Denied · the model has been told");
+    must_not_contain(&after, "Approval needed");
 }
 
 /// 6. Ctrl-C cancels the running turn and STAYS on screen; a second Ctrl-C
@@ -613,7 +617,7 @@ fn ctrl_c_cancels_the_running_turn_and_a_second_press_quits() {
     assert!(
         busy
             .iter()
-            .any(|l| l.contains("响应中") || l.contains("处理中")),
+            .any(|l| l.contains("Responding") || l.contains("Working")),
         "there must be a turn running for an interrupt to mean anything:\n{}\n",
         screen(&busy)
     );
@@ -627,7 +631,7 @@ fn ctrl_c_cancels_the_running_turn_and_a_second_press_quits() {
     );
     assert!(h.app.ask.is_none(), "no question may be left blocking the agent");
     assert!(h.app.approval.is_none(), "no approval may be left pending");
-    assert_eq!(h.app.status, "已停止", "the product's word for a stopped task");
+    assert_eq!(h.app.status, "Stopped", "the product's word for a stopped task");
 
     // The worker reports the cooperative cancel; the row says it was stopped
     // and the screen is ready for another turn.
@@ -641,8 +645,8 @@ fn ctrl_c_cancels_the_running_turn_and_a_second_press_quits() {
         "the cancel token is cleared once the turn settled"
     );
     let final_frame = frame(&mut h.app);
-    must_contain(&final_frame, "已停止");
-    must_not_contain(&final_frame, "Stopped");
+    must_contain(&final_frame, "Stopped");
+    must_not_contain(&final_frame, "已停止");
     snapshot("06-interrupt", &final_frame);
 
     press_ctrl(&mut h.app, 'c');
@@ -701,7 +705,7 @@ fn a_write_outside_the_workspace_is_refused_with_a_readable_reason() {
     let f = frame(&mut h.app);
     let name = outside.file_name().unwrap().to_string_lossy().to_string();
     must_contain(&f, &name);
-    must_contain(&f, "失败");
+    must_contain(&f, "failed");
     must_contain(&f, "sandbox: write to");
     must_contain(&f, "workspace mode writes only under");
     must_contain(&f, "✗ ");
@@ -756,8 +760,8 @@ fn quitting_leaves_no_overlay_no_parked_card_and_a_durable_session() {
     let last = frame(&mut app);
     must_contain(&last, "已经记下了。");
     must_contain(&last, "s sessions");
-    must_not_contain(&last, "等待你的确认");
-    must_not_contain(&last, "会话列表");
+    must_not_contain(&last, "Approval needed");
+    must_not_contain(&last, "Conversations");
     snapshot("08-quit", &last);
 
     drop(app);

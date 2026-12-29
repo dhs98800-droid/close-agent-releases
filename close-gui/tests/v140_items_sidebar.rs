@@ -211,7 +211,8 @@ fn task_status_is_written_back_by_the_runtime_not_the_ui() {
 fn every_new_string_exists_in_both_languages() {
     let app = close_gui::server::app_js_source();
     let keys = [
-        "close.title", "close.beta", "close.goal", "close.tasks", "close.no.tasks",
+        // v5.0.0: Close left Beta; the close.beta key was removed from both dictionaries.
+        "close.title", "close.goal", "close.tasks", "close.no.tasks",
         "close.no.goal", "close.open.session", "close.task.planned", "close.task.queued",
         "close.task.running", "close.task.reviewing", "close.task.needs_you",
         "close.task.done", "close.task.stopped", "close.rail.aria", "close.rail.empty",

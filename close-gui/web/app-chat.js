@@ -288,10 +288,13 @@ function streamTyperTick(host) {
   // by the class check so the generic typesetter contract stays untouched.
   if (st.kind === "reflection" && host.classList && host.classList.contains
       && host.classList.contains("ref-think")) {
+    // v5.0: the incremental/fading thought streamer lives in activity.js; the
+    // slice harnesses that do not load it fall back to the inline renderer.
+    if (typeof streamThinkTick === "function") return streamThinkTick(host, st, "tick");
     var full = thinkFullText(host) || st.raw;
     st.raw = full;
     if (full.length !== st.rendered || full.length > st.displayed) {
-      renderThinkMarkdown(host, full);
+      renderThinkMarkdown(host, full, true);
       st.rendered = full.length;
       st.displayed = full.length;
     }
@@ -371,6 +374,7 @@ function streamTyperDrainNow(host) {
   }
   if (st.kind === "reflection" && host.classList && host.classList.contains
       && host.classList.contains("ref-think")) {
+    if (typeof streamThinkTick === "function") { streamThinkTick(host, st, "drain"); return; }
     var full = thinkFullText(host) || st.raw;
     st.raw = full;
     if (full.length !== st.rendered || full.length > st.displayed) {
@@ -861,6 +865,11 @@ function foldTraceForSummary() {
   if (!currentAssistantBubble) return 0;
   var msg = currentAssistantBubble.parentElement;
   if (!msg) return 0;
+  // v5.0: a block the reader explicitly expanded owns its own fold state.
+  var scope = typeof turnScopeOf === "function" ? turnScopeOf(msg) : null;
+  var turnHead = scope && scope.nextElementSibling && scope.nextElementSibling.classList &&
+    scope.nextElementSibling.classList.contains("turn-head") ? scope.nextElementSibling : null;
+  if (turnHead && turnHead.dataset && (turnHead.dataset.userChoice === "open" || turnHead.dataset.fold === "expanded")) return 0;
   var node = msg.previousElementSibling;
   var folded = 0;
   while (node) {

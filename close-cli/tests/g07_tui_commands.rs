@@ -174,9 +174,9 @@ fn help_overlay_lists_commands_and_scrolls_to_the_last_one() {
     let (mut app, _sent) = new_app();
     assert!(app.handle_command("/help"));
     assert_eq!(app.mode, Mode::Help);
-    let all = frame_of(&mut app, 100, 72).join("\n");
-    assert!(all.contains("按键"), "{all}");
-    assert!(all.contains("命令"), "{all}");
+    let all = frame_of(&mut app, 100, 84).join("\n");
+    assert!(all.contains("Keys"), "{all}");
+    assert!(all.contains("Commands"), "{all}");
     assert!(all.contains("/compact"), "{all}");
     assert!(all.contains("/changes"), "{all}");
 

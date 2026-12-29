@@ -60,6 +60,7 @@
     this._listeners = {};
     this._text = "";
     this._innerHTML = "";
+    this.style = {};
     this.classList = new ClassList(this);
   }
 
@@ -172,6 +173,70 @@
     },
   });
 
+  function siblings(el) {
+    return el.parentElement && el.parentElement.children ? el.parentElement.children : [];
+  }
+  Object.defineProperty(Element.prototype, "previousElementSibling", {
+    get: function () {
+      const s = siblings(this);
+      const i = s.indexOf(this);
+      return i > 0 ? s[i - 1] : null;
+    },
+  });
+  Object.defineProperty(Element.prototype, "nextElementSibling", {
+    get: function () {
+      const s = siblings(this);
+      const i = s.indexOf(this);
+      return i >= 0 && i < s.length - 1 ? s[i + 1] : null;
+    },
+  });
+  Object.defineProperty(Element.prototype, "firstElementChild", {
+    get: function () { return this.children.length ? this.children[0] : null; },
+  });
+  Object.defineProperty(Element.prototype, "lastElementChild", {
+    get: function () { return this.children.length ? this.children[this.children.length - 1] : null; },
+  });
+  Object.defineProperty(Element.prototype, "firstChild", {
+    get: function () { return this.children.length ? this.children[0] : null; },
+  });
+  Object.defineProperty(Element.prototype, "lastChild", {
+    get: function () { return this.children.length ? this.children[this.children.length - 1] : null; },
+  });
+  Object.defineProperty(Element.prototype, "nextSibling", {
+    get: function () { return this.nextElementSibling; },
+  });
+
+  Element.prototype.insertAdjacentElement = function (pos, el) {
+    if (!el) return null;
+    if (pos === "afterend") {
+      if (!this.parentElement) return null;
+      this.parentElement.insertBefore(el, this.nextElementSibling || null);
+    } else if (pos === "beforebegin") {
+      if (!this.parentElement) return null;
+      this.parentElement.insertBefore(el, this);
+    } else if (pos === "afterbegin") {
+      this.insertBefore(el, this.firstChild || null);
+    } else {
+      this.appendChild(el);
+    }
+    return el;
+  };
+  Element.prototype.replaceWith = function (node) {
+    if (!this.parentElement) return node;
+    this.parentElement.insertBefore(node, this);
+    this.parentElement.removeChild(this);
+    return node;
+  };
+  Element.prototype.matches = function (sel) { return matches(this, sel); };
+  Element.prototype.contains = function (node) {
+    let n = node;
+    while (n) {
+      if (n === this) return true;
+      n = n.parentElement;
+    }
+    return false;
+  };
+
   Element.prototype.appendChild = function (child) {
     if (!child) return child;
     if (child.parentElement) child.parentElement.removeChild(child);
@@ -261,6 +326,9 @@
   function matches(el, sel) {
     sel = String(sel || "").trim();
     if (!sel) return false;
+    if (sel.indexOf(",") !== -1) {
+      return sel.split(",").some(function (part) { return matches(el, part.trim()); });
+    }
     // v3.0.6 (I-77): descendant selectors ("ancestor descendant") are part of
     // the shapes the frontend uses ("#x .y"); they used to return nothing at
     // all, which is a passing assertion waiting to happen.
@@ -345,6 +413,7 @@
         return e;
       },
       body: new Element("body"),
+      createDocumentFragment: function () { return new Element("#fragment"); },
       _listeners: {},
     };
     doc.addEventListener = Element.prototype.addEventListener;

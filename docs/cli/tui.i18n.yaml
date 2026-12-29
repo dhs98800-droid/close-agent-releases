@@ -4,14 +4,17 @@
   en: 76e5c23d73d25a45
   zh: f1e97991876668f3
 /keys:
-  en: 7aad4a2b2f0634fd
+  en: af72b776ad4baaa8
   zh: 44b244c2ba6bab64
 /overlays:
   en: f819b506090c667d
   zh: 65255ad67076411e
-/localization:
-  en: 8e7e9a4f1135ba15
-  zh: 05c5712d07404c07
+/folded-activity-blocks-and-narration:
+  en: fabae096ae0367f3
+  zh: 0c436b8dd2fa2ea4
+/language:
+  en: 078faf3f58a31aee
+  zh: be3b4f99d572e079
 /slash-commands:
   en: 9992e208524a616e
   zh: b28d81ab66eb64d6

@@ -21,12 +21,23 @@ pub enum TimelineItem<'a> {
     /// v4.3.1: one reasoning segment, positioned by arrival order so each
     /// step's thinking sits beside the tool call it produced.
     Reasoning(&'a ReasoningLogEntry),
+    /// v5.0.0: a model-authored side note (narration), rendered as a quiet
+    /// annotation beside the tool/model message it explains.
+    Narration(&'a str),
 }
 
 /// A reasoning (chain-of-thought) segment in the transcript, in arrival order.
 #[derive(Debug, Clone)]
 pub struct ReasoningLogEntry {
     pub text: String,
+    pub seq: u64,
+}
+
+/// A model-authored narration side note in the transcript.
+#[derive(Debug, Clone)]
+pub struct NarrationEntry {
+    pub text: String,
+    pub call_id: Option<String>,
     pub seq: u64,
 }
 
@@ -57,8 +68,8 @@ pub struct ToolLogEntry {
     pub ms: u64,
     pub seq: u64,
     /// The call's outcome text (preview bounded like the GUI's), so a failed
-    /// row can print the SAME "失败：<reason>" sentence the GUI prints instead
-    /// of a bare "失败". None only for old callers/tests that carry no result.
+    /// row can print the SAME "failed: <reason>" sentence the GUI prints instead
+    /// of a bare "failed". None only for old callers/tests that carry no result.
     pub result: Option<String>,
 }
 
@@ -67,8 +78,14 @@ pub struct ToolLogEntry {
 pub enum AgentEvent {
     Thinking,
     Status(String),
+    /// v5.0.0: a tool call STARTED (sent from `with_tool_start` before the
+    /// session guard) so the block head can show live "Reading foo.rs".
+    ToolCallStarted { tool: String, args: String },
     /// (tool, args, ok, duration_ms, result preview)
     ToolCall(String, String, bool, u64, Option<String>),
+    /// v5.0.0: a model-authored narration side note, already sanitized and
+    /// stripped from the answer stream.
+    Narration(String),
     /// The ledger's ACCEPTED checklist for a `todo_write` call, parsed from
     /// the tool result. The arguments are only the model's claim; the result
     /// is what the ledger kept (a refused completion is NOT done). The GUI
@@ -101,7 +118,7 @@ pub enum AgentEvent {
     Note(String),
     /// v3.1.1 (F-G3-02): the running turn was cancelled cooperatively (Ctrl+C
     /// / Stop). Unlike a normal Done, the row is marked stopped and the screen
-    /// stays open for another turn ("再按 Ctrl+C 才退出").
+    /// stays open for another turn ("press Ctrl+C again to quit").
     Cancelled { answer: String },
     /// v3.2 (agent loop parity): the turn/step state machine moved.
     LoopState {
@@ -226,9 +243,9 @@ fn normalize_fullwidth_char(c: char) -> char {
 
 /// Is this line a slash command rather than an ordinary message?
 ///
-/// `/help` and `/model name` are commands. `/你好` (Chinese after the slash) and
+/// `/help` and `/model name` are commands. Non-ASCII text after the slash and
 /// `/tmp/a.txt` are messages: they must reach the model, not "Unknown command".
-/// Full-width slash/letters from a Chinese IME still count as commands.
+/// Full-width slash/letters from an IME still count as commands.
 pub fn is_slash_command_line(line: &str) -> bool {
     let norm = normalize_fullwidth(line.trim());
     let Some(rest) = norm.strip_prefix('/') else { return false };
@@ -316,13 +333,22 @@ pub fn parse_todos(args: &str) -> Option<Vec<TodoItem>> {
 /// Application state
 pub struct App {
     pub mode: Mode,
-    /// v3.2: terminal UI locale (CLOSE_LANG / LC_ALL / LANG). Default Zh keeps
-    /// the shipped zh snapshots and direct App::new tests byte-identical.
+    /// v5.0.0: the terminal UI is English-only. Kept as a field for source
+    /// compatibility; App::new and run_tui always choose English.
     pub lang: close_cli::i18n::Lang,
     pub messages: Vec<ChatMessage>,
     pub tool_log: Vec<ToolLogEntry>,
     /// v4.3.1: reasoning segments in arrival order (interleaved with tools).
     pub reasoning_log: Vec<ReasoningLogEntry>,
+    /// v5.0.0: narration side notes in arrival order.
+    pub narration_log: Vec<NarrationEntry>,
+    /// v5.0.0: per-turn activity blocks (folded summary + expanded sections).
+    pub activity_blocks: Vec<crate::tui::activity::ActivityBlock>,
+    /// v5.0.0: focused activity block index; `[`/`]` move it, `e` toggles it.
+    pub focused_block: Option<usize>,
+    /// v5.0.0: user fold choices keyed "<session_id>:<turn_start_seq>".
+    /// None/absent follows the rules, Some(true) expands, Some(false) folds.
+    pub fold_overrides: std::collections::HashMap<String, Option<bool>>,
     /// Last resize reported by the terminal (columns, rows). Rendering reads
     /// the live frame area; this keeps the size state for resize tests.
     pub term_size: (u16, u16),
@@ -344,7 +370,7 @@ pub struct App {
     pub tool_count: usize,
     pub token_count: u64,
     /// v3.0 R6-C: wall clock of the last finished turn, so the footer can show
-    /// 共执行 3 分 12 秒 the way the GUI's turn receipt does.
+    /// "3m 12s total" the way the GUI's turn receipt does.
     pub turn_ms: u64,
     /// scroll offsets
     pub chat_scroll: u16,
@@ -412,7 +438,7 @@ pub struct App {
     /// A run of tool calls in one turn is drawn as a single receipt line. This
     /// is the fold: `space` (or `enter` with no plan) flips it.
     pub receipt_expanded: bool,
-    /// The plan strip is one line (`计划 3/7`) until `enter` expands it. While
+    /// The plan strip is one line (`Plan 3/7`) until `enter` expands it. While
     /// expanded it shows the steps and the task-list panel stays out of the
     /// way, so the same plan is never drawn twice.
     pub plan_expanded: bool,
@@ -423,6 +449,10 @@ pub struct App {
     /// what the status bar reports as running: this is the count of calls the
     /// turn has issued, because a tool only reports back when it is done.
     turn_tool_base: usize,
+    /// v5.1.0: `messages.len()` right after this turn's user bubble was pushed.
+    /// Cancellation/commit dedup is scoped to this turn so a previous turn's
+    /// assistant text is never appended or persisted again.
+    turn_message_base: usize,
     /// Scroll offset of the `?` / `/help` overlay (it lists keys + commands).
     pub help_scroll: usize,
     /// v3.1.1 (F-G3-02): cooperative cancel token shared with the agent worker.
@@ -442,10 +472,14 @@ impl App {
     pub fn new(to_agent: Sender<UserInput>, from_agent: Receiver<AgentEvent>, ui: Style) -> Self {
         Self {
             mode: Mode::Normal,
-            lang: close_cli::i18n::Lang::Zh,
+            lang: close_cli::i18n::Lang::En,
             messages: Vec::new(),
             tool_log: Vec::new(),
             reasoning_log: Vec::new(),
+            narration_log: Vec::new(),
+            activity_blocks: Vec::new(),
+            focused_block: None,
+            fold_overrides: std::collections::HashMap::new(),
             term_size: (0, 0),
             input: String::new(),
             status: "Starting...".to_string(),
@@ -490,6 +524,7 @@ impl App {
             plan_expanded: false,
             filter: String::new(),
             turn_tool_base: 0,
+            turn_message_base: 0,
             help_scroll: 0,
             cancel_flag: std::sync::Arc::new(AtomicBool::new(false)),
             cancel_requested: false,
@@ -506,6 +541,32 @@ impl App {
         n
     }
 
+    /// v5.1.0: commit at most one in-flight streamed assistant paragraph.
+    /// Used when a tool starts (so the text keeps its real place above the
+    /// tool row) and when a tool call arrives without a prior start event.
+    fn commit_streaming_text(&mut self) {
+        if self.streaming_active || !self.streaming.is_empty() {
+            let content = close_core::agent::strip_done_markers(std::mem::take(
+                &mut self.streaming,
+            ));
+            self.streaming.clear();
+            self.streaming_active = false;
+            if !content.trim().is_empty() {
+                let seq = self.next_seq();
+                self.messages.push(ChatMessage {
+                    role: MessageRole::Assistant,
+                    content,
+                    seq,
+                });
+            }
+        }
+    }
+
+    /// Next seq without consuming it (used to key a turn before its first item).
+    fn peek_seq(&self) -> u64 {
+        self.next_seq
+    }
+
     /// Record a resize reported by crossterm (columns in character cells on
     /// every platform, including Windows consoles). The next draw reflows the
     /// transcript against the new frame width.
@@ -513,19 +574,23 @@ impl App {
         self.term_size = (width, height);
     }
 
-    /// The merged transcript: messages, tool calls and reasoning segments in
-    /// arrival order. All three carry the same monotonic seq, so each step's
-    /// Thinking block lands right above the tool call it triggered.
+    /// The merged transcript: messages, tool calls, reasoning segments and
+    /// narration notes in arrival order. All carry the same monotonic seq, so
+    /// each step's Thinking block lands right above the tool call it triggered.
     pub fn timeline(&self) -> Vec<TimelineItem<'_>> {
         let mut out: Vec<TimelineItem<'_>> = Vec::with_capacity(
-            self.messages.len() + self.tool_log.len() + self.reasoning_log.len(),
+            self.messages.len()
+                + self.tool_log.len()
+                + self.reasoning_log.len()
+                + self.narration_log.len(),
         );
-        let (mut i, mut j, mut k) = (0usize, 0usize, 0usize);
+        let (mut i, mut j, mut k, mut n) = (0usize, 0usize, 0usize, 0usize);
         loop {
             let m = self.messages.get(i).map(|x| (x.seq, 0u8));
             let t = self.tool_log.get(j).map(|x| (x.seq, 1u8));
             let r = self.reasoning_log.get(k).map(|x| (x.seq, 2u8));
-            let next = [m, t, r].into_iter().flatten().min();
+            let nv = self.narration_log.get(n).map(|x| (x.seq, 3u8));
+            let next = [m, t, r, nv].into_iter().flatten().min();
             match next {
                 Some((_, 0)) => {
                     out.push(TimelineItem::Msg(&self.messages[i]));
@@ -538,6 +603,10 @@ impl App {
                 Some((_, 2)) => {
                     out.push(TimelineItem::Reasoning(&self.reasoning_log[k]));
                     k += 1;
+                }
+                Some((_, 3)) => {
+                    out.push(TimelineItem::Narration(self.narration_log[n].text.as_str()));
+                    n += 1;
                 }
                 _ => break,
             }
@@ -558,9 +627,161 @@ impl App {
         self.tool_log.len().saturating_sub(self.turn_tool_base)
     }
 
-    /// Fold or unfold every tool receipt in the transcript.
+    /// Fold or unfold every tool receipt in the transcript (global toggle,
+    /// kept for Space/Enter and existing tests).
     pub fn toggle_receipts(&mut self) {
         self.receipt_expanded = !self.receipt_expanded;
+    }
+
+    /// Session id used for fold-override keys (empty for an unsaved turn).
+    fn block_session_key(&self) -> String {
+        self.session_id.clone().unwrap_or_default()
+    }
+
+    /// Return the latest running block, or start a new turn block at `seq`.
+    fn current_or_new_block(&mut self, seq: u64) -> usize {
+        let session = self.block_session_key();
+        if let Some(last) = self.activity_blocks.last() {
+            if last.status == crate::tui::activity::TurnStatus::Running && last.session_id == session {
+                return self.activity_blocks.len() - 1;
+            }
+        }
+        let block = crate::tui::activity::ActivityBlock::new(&session, seq);
+        self.activity_blocks.push(block);
+        let idx = self.activity_blocks.len() - 1;
+        self.sync_block_fold(idx);
+        idx
+    }
+
+    /// Re-evaluate one block's fold state from its user override and rules.
+    fn sync_block_fold(&mut self, idx: usize) {
+        let Some(block) = self.activity_blocks.get(idx) else { return };
+        let key = block.key.clone();
+        let user = self.fold_overrides.get(&key).copied().flatten();
+        let elapsed = if block.status == crate::tui::activity::TurnStatus::Running {
+            self.turn_started.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0)
+        } else {
+            0
+        };
+        if let Some(b) = self.activity_blocks.get_mut(idx) {
+            b.apply_rules(user, elapsed);
+        }
+    }
+
+    fn sync_last_block(&mut self) {
+        if let Some(idx) = self.activity_blocks.len().checked_sub(1) {
+            self.sync_block_fold(idx);
+        }
+    }
+
+    /// Move block focus to the previous activity block (`[`).
+    pub fn focus_prev_block(&mut self) {
+        let n = self.activity_blocks.len();
+        if n == 0 {
+            return;
+        }
+        self.focused_block = Some(match self.focused_block {
+            None => n - 1,
+            Some(0) => 0,
+            Some(i) => (i - 1).min(n - 1),
+        });
+    }
+
+    /// Move block focus to the next activity block (`]`).
+    pub fn focus_next_block(&mut self) {
+        let n = self.activity_blocks.len();
+        if n == 0 {
+            return;
+        }
+        self.focused_block = Some(match self.focused_block {
+            None => 0,
+            Some(i) => (i + 1).min(n - 1),
+        });
+    }
+
+    /// Toggle the focused block's fold (the only writer of `fold_overrides`).
+    /// With no focus, the latest block is used. User choice always wins over
+    /// the automatic rules.
+    pub fn toggle_block_fold(&mut self, idx: usize) {
+        if idx >= self.activity_blocks.len() {
+            return;
+        }
+        let key = self.activity_blocks[idx].key.clone();
+        let open_now = self.receipt_expanded || !self.activity_blocks[idx].fold.folded;
+        let next_open = !open_now;
+        self.receipt_expanded = false;
+        self.fold_overrides.insert(key, Some(next_open));
+        if let Some(b) = self.activity_blocks.get_mut(idx) {
+            b.apply_rules(Some(next_open), 0);
+        }
+    }
+
+    /// `e`: toggle the focused block, or the latest one when none is focused.
+    pub fn toggle_focused_block(&mut self) {
+        let idx = self.focused_block.or_else(|| self.activity_blocks.len().checked_sub(1));
+        if let Some(i) = idx {
+            self.toggle_block_fold(i);
+        }
+    }
+
+    /// Rebuild activity blocks from a replayed transcript (session open).
+    fn rebuild_activity_blocks(&mut self) {
+        enum Ev {
+            User(u64),
+            Tool(u64, String, String, bool, Option<String>),
+            Think(u64),
+        }
+        let mut evs: Vec<Ev> = Vec::new();
+        for item in self.timeline() {
+            match item {
+                TimelineItem::Msg(m) if m.role == MessageRole::User => evs.push(Ev::User(m.seq)),
+                TimelineItem::Tool(t) => evs.push(Ev::Tool(t.seq, t.tool.clone(), t.args.clone(), t.ok, t.result.clone())),
+                TimelineItem::Reasoning(r) if !r.text.trim().is_empty() => evs.push(Ev::Think(r.seq)),
+                _ => {}
+            }
+        }
+        let session = self.block_session_key();
+        let mut blocks: Vec<crate::tui::activity::ActivityBlock> = Vec::new();
+        let mut cur: Option<usize> = None;
+        for ev in evs {
+            match ev {
+                Ev::User(seq) => {
+                    blocks.push(crate::tui::activity::ActivityBlock::new(&session, seq));
+                    cur = Some(blocks.len() - 1);
+                }
+                Ev::Tool(seq, tool, args, ok, res) => {
+                    let i = match cur {
+                        Some(i) => i,
+                        None => {
+                            blocks.push(crate::tui::activity::ActivityBlock::new(&session, seq));
+                            cur = Some(blocks.len() - 1);
+                            blocks.len() - 1
+                        }
+                    };
+                    blocks[i].tool_finished(&tool, &args, ok, res.as_deref());
+                }
+                Ev::Think(seq) => {
+                    let i = match cur {
+                        Some(i) => i,
+                        None => {
+                            blocks.push(crate::tui::activity::ActivityBlock::new(&session, seq));
+                            cur = Some(blocks.len() - 1);
+                            blocks.len() - 1
+                        }
+                    };
+                    blocks[i].record_think_seg();
+                    blocks[i].live = None;
+                }
+            }
+        }
+        for b in &mut blocks {
+            b.status = crate::tui::activity::TurnStatus::Completed;
+            b.live = None;
+        }
+        self.activity_blocks = blocks;
+        for i in 0..self.activity_blocks.len() {
+            self.sync_block_fold(i);
+        }
     }
 
     /// Expand the plan strip. No list, nothing to expand.
@@ -570,12 +791,25 @@ impl App {
         }
     }
 
-    /// `esc`: put both folds back. Returns whether anything was open, so a
-    /// caller (or a test) can tell "collapsed" from "was already collapsed".
+    /// `esc`: put both folds back and drop user expand overrides so blocks
+    /// follow the rules again. Returns whether anything was open.
     pub fn collapse_panels(&mut self) -> bool {
-        let had = self.receipt_expanded || self.plan_expanded;
+        let had = self.receipt_expanded
+            || self.plan_expanded
+            || self.focused_block.is_some()
+            || self.fold_overrides.values().any(|v| *v == Some(true));
         self.receipt_expanded = false;
         self.plan_expanded = false;
+        self.focused_block = None;
+        self.fold_overrides.clear();
+        for i in 0..self.activity_blocks.len() {
+            if let Some(b) = self.activity_blocks.get_mut(i) {
+                b.fold.source = crate::tui::activity::FoldSource::Default;
+                b.fold.latched = false;
+                b.fold.reason = None;
+            }
+            self.sync_block_fold(i);
+        }
         had
     }
 
@@ -651,9 +885,25 @@ impl App {
                     } else {
                         String::new()
                     };
+                    if phase.contains("stuck") || phase.contains("stalled") || phase.contains("blocked") {
+                        let idx = self.current_or_new_block(self.peek_seq());
+                        if let Some(b) = self.activity_blocks.get_mut(idx) {
+                            b.note_anomaly();
+                            b.live = Some(crate::tui::activity::LiveActivity::new("stalled", ""));
+                        }
+                        self.sync_block_fold(idx);
+                    }
                     self.status = format!("Loop · turn {turn} step {step} · {phase}{queue}");
                 }
                 AgentEvent::Retry { retry, max_retries, delay_ms, code, started } => {
+                    let idx = self.current_or_new_block(self.peek_seq());
+                    if let Some(b) = self.activity_blocks.get_mut(idx) {
+                        if !started {
+                            b.note_anomaly();
+                        }
+                        b.live = Some(crate::tui::activity::LiveActivity::new("retry", &retry.to_string()));
+                    }
+                    self.sync_block_fold(idx);
                     self.status = if started {
                         format!("Retrying #{retry}…")
                     } else {
@@ -663,14 +913,68 @@ impl App {
                         )
                     };
                 }
+                AgentEvent::ToolCallStarted { tool, args } => {
+                    // v5.1.0: the text the model streamed before this call belongs
+                    // ABOVE the call. Commit it now, at true arrival time, instead
+                    // of waiting for ToolCall (which would put a running tool's
+                    // summary/live line above text that was already on screen).
+                    self.reasoning_active = false;
+                    self.commit_streaming_text();
+                    let idx = self.current_or_new_block(self.peek_seq());
+                    let live_text = {
+                        let b = &mut self.activity_blocks[idx];
+                        b.tool_started(&tool, &args);
+                        b.live.as_ref().map(|l| l.text()).unwrap_or_default()
+                    };
+                    self.sync_block_fold(idx);
+                    if self.turn_started.is_none() {
+                        self.turn_started = Some(std::time::Instant::now());
+                    }
+                    self.status = live_text;
+                }
+                AgentEvent::Narration(text) => {
+                    // Quiet side note: single line, <=160 chars, at most 3 per
+                    // turn, deduped by text, never counted in activity stats.
+                    let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if one.is_empty() {
+                        return;
+                    }
+                    let clipped = if one.chars().count() > 160 {
+                        let mut s: String = one.chars().take(159).collect();
+                        s.push('…');
+                        s
+                    } else {
+                        one
+                    };
+                    let turn_start = self.activity_blocks.last().map(|b| b.started_seq).unwrap_or(0);
+                    let in_turn: Vec<&NarrationEntry> = self
+                        .narration_log
+                        .iter()
+                        .filter(|n| n.seq >= turn_start)
+                        .collect();
+                    if in_turn.len() >= 3 || in_turn.iter().any(|n| n.text == clipped) {
+                        return;
+                    }
+                    let seq = self.next_seq();
+                    self.narration_log.push(NarrationEntry {
+                        text: clipped.clone(),
+                        call_id: None,
+                        seq,
+                    });
+                    let payload = serde_json::json!({"text": clipped, "call_id": serde_json::Value::Null}).to_string();
+                    self.persist("system", &format!("[narration] {payload}"));
+                }
                 AgentEvent::ReasoningDelta(text) => {
                     // v4.3.1: each reasoning run is its own timeline entry with
                     // its own seq. A new run starts after a tool call or answer
                     // text; the entry sits exactly where the thinking happened.
-                    if !self.reasoning_active {
+                    let new_seg = !self.reasoning_active;
+                    let mut seg_seq = None;
+                    if new_seg {
                         self.reasoning_active = true;
                         self.reasoning.clear();
                         let seq = self.next_seq();
+                        seg_seq = Some(seq);
                         self.reasoning_log.push(ReasoningLogEntry {
                             text: String::new(),
                             seq,
@@ -683,6 +987,16 @@ impl App {
                     if let Some(last) = self.reasoning_log.last_mut() {
                         last.text.push_str(&text);
                     }
+                    let block_seq = seg_seq.unwrap_or_else(|| self.peek_seq());
+                    let idx = self.current_or_new_block(block_seq);
+                    if let Some(b) = self.activity_blocks.get_mut(idx) {
+                        if new_seg {
+                            b.record_think_seg();
+                        } else {
+                            b.live = Some(crate::tui::activity::LiveActivity::new("think", ""));
+                        }
+                    }
+                    self.sync_block_fold(idx);
                     self.status = "Thinking...".to_string();
                 }
                 AgentEvent::Delta(text) => {
@@ -695,6 +1009,11 @@ impl App {
                         self.streaming.clear();
                     }
                     self.streaming.push_str(&text);
+                    if let Some(b) = self.activity_blocks.last_mut() {
+                        if b.status == crate::tui::activity::TurnStatus::Running {
+                            b.live = Some(crate::tui::activity::LiveActivity::new("answer", ""));
+                        }
+                    }
                     self.status = "Streaming...".to_string();
                 }
                 AgentEvent::ToolCall(tool, args, ok, ms, result) => {
@@ -702,24 +1021,10 @@ impl App {
                     // so the next ThinkingDelta opens a fresh block after the
                     // tool row instead of growing the first one.
                     self.reasoning_active = false;
-                    // A tool call ends any in-flight text reply. Strip the
-                    // model's `[DONE]` control marker here too: the Done branch
-                    // already did, and a reply that ended in a tool call used
-                    // to land the marker straight in the transcript.
-                    if self.streaming_active {
-                        let content = close_core::agent::strip_done_markers(
-                            std::mem::take(&mut self.streaming),
-                        );
-                        if !content.trim().is_empty() {
-                            let seq = self.next_seq();
-                            self.messages.push(ChatMessage {
-                                role: MessageRole::Assistant,
-                                content,
-                                seq,
-                            });
-                        }
-                        self.streaming_active = false;
-                    }
+                    // A tool call ends any in-flight text reply (normally the
+                    // ToolCallStarted event already committed it). Strip the
+                    // model's `[DONE]` control marker here too.
+                    self.commit_streaming_text();
                     self.status = format!("[{}] {} {}", if ok { "OK" } else { "FAIL" }, tool, ms);
                     // The checklist is state, not history: every call replaces
                     // it (the model sends the whole list each time). A payload
@@ -733,13 +1038,24 @@ impl App {
                         }
                     }
                     let seq = self.next_seq();
+                    let bi = self.current_or_new_block(seq);
+                    if let Some(b) = self.activity_blocks.get_mut(bi) {
+                        b.tool_finished(&tool, &args, ok, result.as_deref());
+                    }
+                    self.sync_block_fold(bi);
                     self.tool_log.push(ToolLogEntry { tool, args, ok, ms, seq, result });
                 }
                 AgentEvent::Done { answer, steps, tool_calls, duration_ms } => {
                     self.turn_ms = duration_ms;
                     // Commit any streamed text; if the provider returned a final
                     // answer we didn't stream (non-streaming fallback), use it.
-                    if self.streaming_active {
+                    // v5.1.0: persist exactly what THIS event committed. Text
+                    // streamed before a tool call was already persisted (and
+                    // saved to history in order) at that tool boundary, so
+                    // writing the last assistant row again here duplicated it
+                    // in history.
+                    let mut newly_committed: Option<String> = None;
+                    if self.streaming_active || !self.streaming.is_empty() {
                         // The live stream is what the user just watched, but it
                         // still carries the model's `[DONE]` control marker: the
                         // non-streaming path strips it, so the stream must too,
@@ -748,20 +1064,39 @@ impl App {
                         let text = close_core::agent::strip_done_markers(std::mem::take(
                             &mut self.streaming,
                         ));
-                        let seq = self.next_seq();
-                        self.messages.push(ChatMessage {
-                            role: MessageRole::Assistant,
-                            content: text,
-                            seq,
-                        });
+                        self.streaming.clear();
                         self.streaming_active = false;
+                        if !text.trim().is_empty() {
+                            let seq = self.next_seq();
+                            self.messages.push(ChatMessage {
+                                role: MessageRole::Assistant,
+                                content: text.clone(),
+                                seq,
+                            });
+                            newly_committed = Some(text);
+                        }
                     } else if !answer.trim().is_empty() {
-                        let seq = self.next_seq();
-                        self.messages.push(ChatMessage {
-                            role: MessageRole::Assistant,
-                            content: answer.clone(),
-                            seq,
-                        });
+                        // Non-streaming provider fallback. `answer` is cumulative
+                        // across steps; skip it when this turn's assistant rows
+                        // already contain it (otherwise every earlier paragraph
+                        // would appear a second time).
+                        let mut acc = String::new();
+                        for m in self.messages.iter().skip(self.turn_message_base) {
+                            if m.role == MessageRole::Assistant {
+                                acc.push_str(&m.content);
+                            }
+                        }
+                        let covered = !acc.is_empty()
+                            && (acc == answer || acc.contains(answer.trim()));
+                        if !covered {
+                            let seq = self.next_seq();
+                            self.messages.push(ChatMessage {
+                                role: MessageRole::Assistant,
+                                content: answer.clone(),
+                                seq,
+                            });
+                            newly_committed = Some(answer.clone());
+                        }
                     }
                     let tokens_est = steps as u64 * 100 + tool_calls as u64 * 50 + duration_ms / 1000;
                     self.token_count += tokens_est;
@@ -776,8 +1111,7 @@ impl App {
                     self.todos.clear();
                     // The answer is what makes the stored conversation worth
                     // reopening; without it the sidebar shows questions only.
-                    if let Some(last) = self.messages.iter().rev().find(|m| m.role == MessageRole::Assistant) {
-                        let text = last.content.clone();
+                    if let Some(text) = newly_committed {
                         self.persist("assistant", &text);
                         // A Plan-mode answer IS the plan. The app stores it
                         // when a Plan turn finishes (`runtime.rs:1914`) and
@@ -785,6 +1119,12 @@ impl App {
                         // command permanently empty for terminal work.
                         if self.plan_mode && !text.trim().is_empty() {
                             self.persist_plan(&text);
+                        }
+                    }
+                    if let Some(idx) = self.activity_blocks.len().checked_sub(1) {
+                        if self.activity_blocks[idx].status == crate::tui::activity::TurnStatus::Running {
+                            self.activity_blocks[idx].finish(crate::tui::activity::TurnStatus::Completed);
+                            self.sync_block_fold(idx);
                         }
                     }
                     self.status = format!("Done · {} steps · {} tools · {}ms", steps, tool_calls, duration_ms);
@@ -822,6 +1162,12 @@ impl App {
                     self.todos.clear();
                     self.cancel_requested = false;
                     self.cancel_flag.store(false, Ordering::SeqCst);
+                    if let Some(idx) = self.activity_blocks.len().checked_sub(1) {
+                        if self.activity_blocks[idx].status == crate::tui::activity::TurnStatus::Running {
+                            self.activity_blocks[idx].finish(crate::tui::activity::TurnStatus::Failed);
+                            self.sync_block_fold(idx);
+                        }
+                    }
                     self.status = "Error".to_string();
                 }
                 // The agent thread is parked inside the tool call until one of
@@ -836,6 +1182,11 @@ impl App {
                     self.status = "Waiting for your answer".to_string();
                 }
                 AgentEvent::Approval(view) => {
+                    if let Some(b) = self.activity_blocks.last_mut() {
+                        if b.status == crate::tui::activity::TurnStatus::Running {
+                            b.live = Some(crate::tui::activity::LiveActivity::new("approval", &view.tool));
+                        }
+                    }
                     self.approval = Some(view);
                     self.mode = Mode::Approval;
                     self.status = "Approve or deny".to_string();
@@ -847,58 +1198,90 @@ impl App {
                     self.todo_scroll = 0;
                 }
                 AgentEvent::Note(text) => {
+                    let lower = text.to_ascii_lowercase();
+                    if lower.contains("stuck") || lower.contains("stalled") || lower.contains("retry") {
+                        if let Some(b) = self.activity_blocks.last_mut() {
+                            b.note_anomaly();
+                            b.live = Some(crate::tui::activity::LiveActivity::new("stalled", ""));
+                        }
+                        self.sync_last_block();
+                    }
                     self.push_system(text);
                     self.status = "Note".to_string();
                 }
                 AgentEvent::Cancelled { answer } => {
-                    // Keep any partial text that already streamed, then mark the
-                    // turn stopped instead of pretending it finished.
-                    if self.streaming_active || !self.streaming.is_empty() {
-                        let text = close_core::agent::strip_done_markers(std::mem::take(
+                    // v5.1.0: commit the interrupted turn EXACTLY once.
+                    //
+                    // The worker's `answer` is the whole turn's cumulative text
+                    // (every step concatenated); earlier steps were already
+                    // committed as assistant messages when their tool call
+                    // started. Re-pushing it here duplicated the last paragraph
+                    // (or, when nothing streamed, even the PREVIOUS turn's
+                    // answer, because the old code looked up the last assistant
+                    // anywhere in the transcript). Only uncommitted text may be
+                    // committed now:
+                    //   1. the live stream buffer, if any;
+                    //   2. otherwise `answer` only for a non-streaming provider
+                    //      when this turn has no assistant message yet.
+                    let stopped = "[interrupted before the turn finished]";
+                    let streamed = if self.streaming_active || !self.streaming.is_empty() {
+                        let t = close_core::agent::strip_done_markers(std::mem::take(
                             &mut self.streaming,
                         ));
                         self.streaming.clear();
                         self.streaming_active = false;
-                        if !text.trim().is_empty() {
-                            let seq = self.next_seq();
-                            self.messages.push(ChatMessage {
-                                role: MessageRole::Assistant,
-                                content: text,
-                                seq,
-                            });
-                        }
-                    } else if !answer.trim().is_empty() {
-                        let seq = self.next_seq();
-                        self.messages.push(ChatMessage {
-                            role: MessageRole::Assistant,
-                            content: answer.clone(),
-                            seq,
-                        });
-                    }
-                    let stopped = "[interrupted before the turn finished]";
-                    let stored = {
-                        let last = self
-                            .messages
-                            .iter()
-                            .rev()
-                            .find(|m| m.role == MessageRole::Assistant)
-                            .map(|m| m.content.clone())
-                            .unwrap_or_default();
-                        if last.contains(stopped) {
-                            last
-                        } else if last.trim().is_empty() {
-                            stopped.to_string()
-                        } else {
-                            format!("{last}\n\n{stopped}")
-                        }
+                        t
+                    } else {
+                        String::new()
                     };
-                    self.persist("assistant", &stored);
+                    let turn_has_assistant = self
+                        .messages
+                        .iter()
+                        .skip(self.turn_message_base)
+                        .any(|m| {
+                            m.role == MessageRole::Assistant && !m.content.trim().is_empty()
+                        });
+                    let fresh = if !streamed.trim().is_empty() {
+                        streamed
+                    } else if !turn_has_assistant && !answer.trim().is_empty() {
+                        close_core::agent::strip_done_markers(answer.clone())
+                    } else {
+                        String::new()
+                    };
+                    // The committed content is either the fresh partial text
+                    // plus the stopped marker, or — when an earlier step's
+                    // paragraph is already on screen and persisted — just the
+                    // stopped marker as its own row. Earlier text is never
+                    // re-emitted; history replay appends the same rows in the
+                    // same order, so live and replay match.
+                    let content = if !fresh.trim().is_empty() {
+                        if fresh.contains(stopped) {
+                            fresh.trim().to_string()
+                        } else {
+                            format!("{}\n\n{}", fresh.trim_end(), stopped)
+                        }
+                    } else {
+                        stopped.to_string()
+                    };
+                    let seq = self.next_seq();
+                    self.messages.push(ChatMessage {
+                        role: MessageRole::Assistant,
+                        content: content.clone(),
+                        seq,
+                    });
+                    self.persist("assistant", &content);
                     self.reasoning_active = false;
                     self.turn_started = None;
                     self.todos.clear();
                     self.cancel_requested = false;
                     self.cancel_flag.store(false, Ordering::SeqCst);
-                    self.status = "已停止".to_string();
+                    if let Some(idx) = self.activity_blocks.len().checked_sub(1) {
+                        if self.activity_blocks[idx].status == crate::tui::activity::TurnStatus::Running {
+                            self.activity_blocks[idx].finish(crate::tui::activity::TurnStatus::Cancelled);
+                            self.sync_block_fold(idx);
+                        }
+                    }
+                    self.status = close_cli::i18n::t(self.lang, "tui.status.stopped").to_string();
                 }
             }
         }
@@ -951,6 +1334,7 @@ impl App {
             content: msg.to_string(),
             seq,
         });
+        self.turn_message_base = self.messages.len();
         self.input.clear();
         self.reasoning.clear();
         self.reasoning_active = false;
@@ -969,6 +1353,11 @@ impl App {
             // conversation (recall / bg_* / close_* resolve their session).
             let _ = self.to_agent.send(UserInput::Session(id));
         }
+        // A new turn opens a fresh activity block keyed by the user message seq.
+        self.activity_blocks.push(crate::tui::activity::ActivityBlock::new(
+            &self.block_session_key(),
+            seq,
+        ));
         let _ = self.to_agent.send(UserInput::Say(msg.to_string()));
         self.follow_tail = true;
         self.chat_scroll = 0;
@@ -985,6 +1374,11 @@ impl App {
     #[cfg(test)]
     pub fn push_tool_for_test(&mut self, tool: &str, args: &str, ok: bool, ms: u64) {
         let seq = self.next_seq();
+        let bi = self.current_or_new_block(seq);
+        if let Some(b) = self.activity_blocks.get_mut(bi) {
+            b.tool_finished(tool, args, ok, None);
+        }
+        self.sync_block_fold(bi);
         self.tool_log.push(ToolLogEntry {
             tool: tool.to_string(),
             args: args.to_string(),
@@ -1103,10 +1497,30 @@ impl App {
         self.tool_log.clear();
         self.streaming.clear();
         self.streaming_active = false;
+        self.turn_message_base = 0;
         self.reasoning.clear();
         self.reasoning_active = false;
         self.reasoning_log.clear();
+        self.narration_log.clear();
+        self.activity_blocks.clear();
+        self.focused_block = None;
+        // Replay seqs are deterministic so fold-override keys stay stable
+        // when the same session is reopened later in this process.
+        self.next_seq = 0;
         for r in &rows {
+            if r.role == "system" {
+                if let Some(rest) = r.content.strip_prefix("[narration]") {
+                    let (text, call_id) = parse_narration_row(rest);
+                    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if !text.is_empty()
+                        && !self.narration_log.iter().any(|n| n.text == text)
+                    {
+                        let seq = self.next_seq();
+                        self.narration_log.push(NarrationEntry { text, call_id, seq });
+                    }
+                    continue;
+                }
+            }
             // v4.3.1: replay in stored order. A reasoning segment persisted on
             // an assistant row (the GUI's shape) is its own Thinking block
             // before that row's text; tool rows replay as tool entries so the
@@ -1152,6 +1566,7 @@ impl App {
         }
         self.session_id = Some(id.to_string());
         self.session_title = title;
+        self.rebuild_activity_blocks();
         let _ = self.to_agent.send(UserInput::Session(id.to_string()));
         let _ = self.to_agent.send(UserInput::Resume(Resume { turns, summaries }));
         self.follow_tail = true;
@@ -1165,7 +1580,12 @@ impl App {
     pub fn new_session(&mut self) {
         self.messages.clear();
         self.tool_log.clear();
+        self.turn_message_base = 0;
         self.reasoning_log.clear();
+        self.narration_log.clear();
+        self.activity_blocks.clear();
+        self.focused_block = None;
+        self.next_seq = 0;
         self.reasoning.clear();
         self.reasoning_active = false;
         self.streaming.clear();
@@ -2868,6 +3288,10 @@ impl App {
             // because it has its own list. `enter` falls back to the receipts
             // when there is no plan to expand.
             KeyCode::Char(' ') => self.toggle_receipts(),
+            // v5.0.0: per-block focus and fold ( \`[\`/\`]\` select, \`e\` flips ).
+            KeyCode::Char('[') => self.focus_prev_block(),
+            KeyCode::Char(']') => self.focus_next_block(),
+            KeyCode::Char('e') => self.toggle_focused_block(),
             KeyCode::Enter => {
                 if self.todos.is_empty() {
                     self.toggle_receipts();
@@ -2988,6 +3412,18 @@ impl App {
 /// `web/app-core.js`), not the name of a Rust variant. A denied call used to
 /// leave the single word `Deny` on screen, which told the reader nothing about
 /// whether the model had been told.
+/// Parse the replay payload of a `[narration] {...}` system row.
+fn parse_narration_row(rest: &str) -> (String, Option<String>) {
+    let t = rest.trim();
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(t) {
+        if let Some(s) = v.get("text").and_then(|x| x.as_str()) {
+            let call = v.get("call_id").and_then(|x| x.as_str()).map(|s| s.to_string());
+            return (s.to_string(), call);
+        }
+    }
+    (t.to_string(), None)
+}
+
 fn approval_receipt(lang: close_cli::i18n::Lang, d: close_core::approval::Decision) -> &'static str {
     use close_core::approval::Decision;
     let key = match d {
@@ -3207,7 +3643,7 @@ pub fn run_event_loop<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> 
             }
             line = attach_slash(&line, wanted_slash);
             // Route slash commands or submit as a user message. A message that
-            // merely starts with `/` (`/你好`, `/tmp/a`) is NOT a command.
+            // merely starts with `/` (non-ASCII text, `/tmp/a`) is NOT a command.
             let cmd_line = normalize_fullwidth(&line);
             if is_slash_command_line(&cmd_line) {
                 if !app.handle_command(&cmd_line) {
@@ -4261,6 +4697,7 @@ mod v431_timeline_tests {
                 TimelineItem::Msg(_) => "msg",
                 TimelineItem::Tool(_) => "tool",
                 TimelineItem::Reasoning(_) => "reasoning",
+                TimelineItem::Narration(_) => "narration",
             })
             .collect();
         assert_eq!(
@@ -4281,6 +4718,7 @@ mod v431_timeline_tests {
                 TimelineItem::Msg(m) => m.seq,
                 TimelineItem::Tool(t) => t.seq,
                 TimelineItem::Reasoning(r) => r.seq,
+                TimelineItem::Narration(_) => 0,
             };
             assert!(seq >= last, "timeline must be ordered: {seq} < {last}");
             last = seq;
@@ -4326,6 +4764,7 @@ mod v431_timeline_tests {
                 },
                 TimelineItem::Tool(_) => "tool",
                 TimelineItem::Reasoning(_) => "reasoning",
+                TimelineItem::Narration(_) => "narration",
             })
             .collect();
         assert_eq!(

@@ -34,13 +34,32 @@ fn js_function(src: &str, name: &str) -> String {
     let mut quote: Option<u8> = None;
     let mut escaped = false;
     let mut i = open;
+    let mut line_comment = false;
+    let mut block_comment = false;
     while i < bytes.len() {
         let c = bytes[i];
+        let next = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+        // v5.0.0: comments are not code. Apostrophes in prose comments (e.g.
+        // "the turn's state") used to open a string here and swallow the rest
+        // of the function, so a later edit turned a valid handler into
+        // "unterminated function". Skip comments before scanning quotes/braces.
+        if line_comment {
+            if c == b'\n' { line_comment = false; }
+            i += 1;
+            continue;
+        }
+        if block_comment {
+            if c == b'*' && next == b'/' { block_comment = false; i += 2; continue; }
+            i += 1;
+            continue;
+        }
         if let Some(q) = quote {
             if escaped { escaped = false; }
             else if c == b'\\' { escaped = true; }
             else if c == q { quote = None; }
         } else {
+            if c == b'/' && next == b'/' { line_comment = true; i += 2; continue; }
+            if c == b'/' && next == b'*' { block_comment = true; i += 2; continue; }
             match c {
                 b'"' | b'\'' | b'`' => quote = Some(c),
                 b'{' => depth += 1,

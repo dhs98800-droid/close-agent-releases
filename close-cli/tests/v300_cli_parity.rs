@@ -182,6 +182,9 @@ const PAIRS: &[(&str, &str)] = &[
     ("/api/undo", "undo"),
     ("/api/advisor", "advisor"),
     ("/api/close", "close"),
+    // v5.1.0: Atelier mission view — `close mission list/show/read/events/promotions`.
+    ("/api/atelier/missions", "mission"),
+    ("/api/atelier/mission", "mission"),
     ("/api/update", "update"),
     // v3.1.2 automation: every family has a CLI verb with the same durable store.
     ("/api/schedule", "schedule"),

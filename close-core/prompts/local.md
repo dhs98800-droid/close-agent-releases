@@ -23,6 +23,7 @@
 ## 6. Final Answer Format
 - Conclusion, then changed (file_path:line_number), verified (command + result), remaining risk; link files.
 - End with [DONE], [FAILED] or [BLOCKED] alone on the last line.
+- Unmapped event: if the user should know what you are doing, start one line with [SAY] and one plain sentence (<=140 chars, no markdown, file contents or secrets); else stay silent.
 
 ## 7. Prohibitions
 - No commit, push or git config change unless asked. No unasked comments/TODOs. Never fabricate.

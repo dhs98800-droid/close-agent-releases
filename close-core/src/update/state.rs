@@ -129,6 +129,36 @@ pub fn platform_key() -> &'static str {
     }
 }
 
+/// OS-family key fallbacks and generic manifest keys, in lookup order, for
+/// platforms that have no exact entry of their own.
+pub const GENERIC_PLATFORM_KEYS: [&str; 4] = ["generic", "portable", "any", "all"];
+
+/// v5.0.0: resolve which manifest entry serves `current` without hard-coding a
+/// platform list. Order: the exact key → the running OS family (`linux`,
+/// `windows`, `macos` — e.g. for an unknown architecture) → a generic key
+/// (`generic`, `portable`, `any`, `all`). An unknown OS never borrows another
+/// OS's family entry; it can only use a generic one.
+pub fn resolve_platform_key<'a>(
+    platforms: &'a BTreeMap<String, Asset>,
+    current: &str,
+) -> Option<&'a str> {
+    if let Some((k, _)) = platforms.get_key_value(current) {
+        return Some(k.as_str());
+    }
+    let family = current.split('-').next().unwrap_or("");
+    if matches!(family, "macos" | "windows" | "linux") {
+        if let Some((k, _)) = platforms.get_key_value(family) {
+            return Some(k.as_str());
+        }
+    }
+    for g in GENERIC_PLATFORM_KEYS {
+        if let Some((k, _)) = platforms.get_key_value(g) {
+            return Some(k.as_str());
+        }
+    }
+    None
+}
+
 /// Human label for a platform key (the dialog lists every platform).
 pub fn platform_label(key: &str) -> &'static str {
     match key {
@@ -138,6 +168,10 @@ pub fn platform_label(key: &str) -> &'static str {
         "windows-aarch64" => "Windows · ARM64",
         "linux-x86_64" => "Linux · x64",
         "linux-aarch64" => "Linux · ARM64",
+        "macos" => "macOS · any architecture",
+        "windows" => "Windows · any architecture",
+        "linux" => "Linux · any architecture",
+        "generic" | "portable" | "any" | "all" => "Generic / portable",
         _ => "unknown platform",
     }
 }
@@ -157,6 +191,14 @@ pub fn app_bundle_ancestor(exe: &Path) -> Option<PathBuf> {
 /// The install ROOT for an executable path: the bundle on macOS, the portable
 /// directory on Windows, the AppImage file on Linux.
 pub fn install_root_for(exe: &Path) -> PathBuf {
+    // v5.0.0: the standalone CLI executables (`close`, `close-mcp`) are their
+    // own install root, so an `executable` update swaps exactly that file.
+    if let Some(name) = exe.file_name().and_then(|n| n.to_str()) {
+        let low = name.to_ascii_lowercase();
+        if matches!(low.as_str(), "close" | "close.exe" | "close-mcp" | "close-mcp.exe") {
+            return exe.to_path_buf();
+        }
+    }
     #[cfg(target_os = "macos")]
     {
         app_bundle_ancestor(exe).unwrap_or_else(|| exe.to_path_buf())
@@ -501,6 +543,13 @@ impl Available {
     pub fn asset(&self, key: &str) -> Option<&Asset> {
         self.manifests.get(key)
     }
+
+    /// v5.0.0: the asset that serves this machine (exact platform, then OS
+    /// family, then a generic entry), with the manifest key it came from.
+    pub fn asset_for_current(&self) -> Option<(&str, &Asset)> {
+        let k = resolve_platform_key(&self.manifests, platform_key())?;
+        self.manifests.get_key_value(k).map(|(k, v)| (k.as_str(), v))
+    }
 }
 
 impl UpdateClient {
@@ -638,8 +687,9 @@ impl UpdateClient {
         if !is_newer(&manifest.version, &self.current) {
             return Ok((CheckOutcome::UpToDate, None));
         }
+        // v5.0.0: exact platform → OS family → generic manifest key.
         let key = platform_key();
-        if !manifest.platforms.contains_key(key) {
+        if resolve_platform_key(&manifest.platforms, key).is_none() {
             return Ok((CheckOutcome::NoManifest, None));
         }
         let blocked = is_blacklisted(read_failure(paths, &manifest.version).as_ref());

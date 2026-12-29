@@ -285,6 +285,7 @@ impl PackageKind {
             PackageKind::AppBundleZip => "app-bundle-zip",
             PackageKind::PortableZip => "portable-zip",
             PackageKind::AppImage => "appimage",
+            PackageKind::Executable => "executable",
         }
     }
 
@@ -293,6 +294,7 @@ impl PackageKind {
             "app-bundle-zip" => Some(PackageKind::AppBundleZip),
             "portable-zip" => Some(PackageKind::PortableZip),
             "appimage" => Some(PackageKind::AppImage),
+            "executable" => Some(PackageKind::Executable),
             _ => None,
         }
     }

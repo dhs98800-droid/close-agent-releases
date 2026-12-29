@@ -10,7 +10,7 @@ This file is the single format authority for every release. If an implementation
 
 ## Tags
 
-- Format: `v<MAJOR>.<MINOR>.<PATCH>` (for example `v4.5.0`), no build metadata.
+- Format: `v<MAJOR>.<MINOR>.<PATCH>` (for example `v5.0.0`), no build metadata.
 - `latest` is ordered by publish time, not version number. Re-publishing an older release must mark it Pre-release.
 
 ## Asset names (fixed, no aliases)
@@ -24,14 +24,17 @@ Manual installers (`bundle_output` in `build/targets.toml`):
 | `windows-x86_64` | `Close-Agent-<version>-windows-x64-setup.exe` |
 | `linux-x86_64` | `Close-Agent-<version>-linux-x86_64.AppImage` |
 
-Auto-update units (the updater only accepts the three kinds in `close-core/src/update/manifest.rs KINDS`; `scripts/release-manifest.py` deliberately skips `.dmg`, `.exe` and `.deb`):
+Auto-update units (the updater accepts the kinds in `close-core/src/update/manifest.rs KINDS`; `scripts/release-manifest.py` deliberately skips `.dmg`, installer `.exe` and `.deb`):
 
 | Platform key | File name | Kind | Produced by |
 |---|---|---|---|
 | `macos-aarch64` | `Close-Agent-<version>-macos-aarch64.zip` (contains `Close Agent.app/`) | `app-bundle-zip` | `scripts/build-macos-dmg.sh` calls `scripts/package-macos-app-zip.sh` next to the DMG |
-| `macos-x86_64` | `Close-Agent-<version>-macos-x86_64.zip` | `app-bundle-zip` | same script for x86_64 builds |
-| `windows-x86_64` | `Close-Agent-<version>-windows-x64.zip` | `portable-zip` | none yet: `build.ps1` produces only the manual NSIS `.exe` |
-| `linux-x86_64` | `Close-Agent-<version>-linux-x86_64.AppImage` | `appimage` | `scripts/build-linux-packages.sh` verifies it; Linux target is `verified = false` and not published |
+| `linux-x86_64` | `Close-Agent-<version>-linux-x86_64-cli` | `executable` | `scripts/build-cross-cli.sh linux-x86_64` (cargo-zigbuild + zig cc) |
+| `windows-x86_64` | `Close-Agent-<version>-windows-x64-cli.exe` | `executable` | `scripts/build-cross-cli.sh windows-x86_64` (cargo-zigbuild + zig cc) |
+| `linux` / `windows` / `macos` (family) | `Close-Agent-<version>-<os>.zip` | `portable-zip` | optional archive for any architecture of that OS |
+| `generic` / `portable` / `any` / `all` | e.g. `Close-Agent-<version>-generic.zip` | `portable-zip` (or `executable`) | optional archive for any platform without an exact or family entry |
+
+v5.0.0 opens auto-update to every platform. Lookup order in `close-core/src/update/state.rs` (`resolve_platform_key`): the exact `platform_key()` first, then the running OS family (`macos`, `windows`, `linux` — used by an unknown architecture of a known OS), then a generic key (`generic`, `portable`, `any`, `all`). An unknown OS never borrows another OS's family entry; it can only resolve to a generic key. Any platform key is accepted by manifest validation: there is no hard-coded platform list.
 
 `latest.json` must be uploaded in the same release as the packages.
 
@@ -39,12 +42,12 @@ Auto-update units (the updater only accepts the three kinds in `close-core/src/u
 
 ```json
 {
-  "version": "4.5.0",
+  "version": "5.0.0",
   "published_at": "2026-12-26T14:00:00Z",
-  "notes_url": "https://github.com/dhs98800-droid/close-agent-releases/releases/tag/v4.5.0",
+  "notes_url": "https://github.com/dhs98800-droid/close-agent-releases/releases/tag/v5.0.0",
   "platforms": {
     "macos-aarch64": {
-      "url": "https://github.com/dhs98800-droid/close-agent-releases/releases/download/v4.5.0/Close-Agent-4.5.0-macos-aarch64.zip",
+      "url": "https://github.com/dhs98800-droid/close-agent-releases/releases/download/v5.0.0/Close-Agent-5.0.0-macos-aarch64.zip",
       "sha256": "64 lowercase hex characters",
       "size": 90000000,
       "kind": "app-bundle-zip"
@@ -58,8 +61,8 @@ Hard rules:
 2. `sha256` matches the uploaded file byte for byte and is computed at publish time.
 3. `url` is an absolute https URL of that release, never a `latest` redirect.
 4. `size` is in bytes.
-5. `kind` is one of the auto-update unit values above (`dmg`, `exe` and `deb` are not kinds).
-6. Clients only accept platform keys present in `platforms`; a missing platform means auto-update is unsupported there.
+5. `kind` is one of `app-bundle-zip`, `portable-zip`, `appimage`, `executable` (`dmg`, installer `exe` and `deb` are not kinds).
+6. Clients resolve their serving entry from `platforms` by exact key, then OS family, then generic key; only when none matches is auto-update unsupported there.
 
 ## Release order
 

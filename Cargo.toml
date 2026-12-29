@@ -22,7 +22,7 @@ members = [
 exclude = ["tools/sfx"]
 
 [workspace.package]
-version = "4.5.0"
+version = "5.1.0"
 edition = "2021"
 authors = ["Cognition Assembly"]
 license = "MIT OR Apache-2.0"
@@ -90,7 +90,10 @@ futures-util = "0.3"
 tauri = { version = "2", features = [] }
 
 # HTTP
-reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream", "gzip", "blocking"] }
+# v5.0.0: no native-tls default. rustls-tls was already on; dropping the
+# default-tls feature removes the OpenSSL dependency on Linux so the CLI and
+# GUI build neutral across platforms without libssl-dev.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "gzip", "blocking", "charset", "http2", "system-proxy"] }
 encoding_rs = "0.8"
 
 # Document text extraction (docx/xlsx/pptx are ZIP+DEFLATE; PDF streams too)

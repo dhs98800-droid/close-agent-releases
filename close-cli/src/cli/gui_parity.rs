@@ -867,14 +867,33 @@ pub(super) fn cmd_item_status(id: &str, status: &str) -> Result<()> {
 
 pub(super) fn cmd_item_cancel(id: &str, session: &str) -> Result<()> {
     let full = crate::commands_session::resolve_item_id(id)?;
-    let v = app_call(
+    match app_call(
         "POST",
         &format!("/api/items/{full}/tasks/{session}/cancel"),
         None,
-    )?;
-    let _ = v;
-    println!("requested stop of task session {session} on item {full}");
-    Ok(())
+    ) {
+        Ok(_) => {
+            println!("requested stop of task session {session} on item {full}");
+            Ok(())
+        }
+        Err(_) => {
+            // v5.0.0: no live GUI app — stop the task locally: the row becomes
+            // stopped in the shared store and any in-process turn is cancelled.
+            let db = close_gui::db::Db::open()?;
+            let stopped = close_gui::items::mark_task_stopped_now(
+                &db,
+                session,
+                "Stopped by the user: the task did not finish.",
+            )?;
+            let rt = close_cli::close_local::ensure_installed();
+            let local = rt.cancel_session(session);
+            if !stopped && !local {
+                bail!("no running task session {session} on item {full}");
+            }
+            println!("stopped task session {session} on item {full}");
+            Ok(())
+        }
+    }
 }
 
 /// v4.3.0: unified pause from the CLI. With the app running this goes through
@@ -901,9 +920,25 @@ pub(super) fn cmd_item_stop_all(id: &str, json: bool) -> Result<()> {
             }
             Ok(())
         }
-        Err(e) => {
+        Err(_) => {
+            // v5.0.0: no live GUI app — stop locally. stop_all_tasks moves the
+            // rows to stopped in the shared store (which a worker in another
+            // process polls), and the in-process local runtime flips its cancel
+            // flags for any worker owned by this process.
             let db = close_gui::db::Db::open()?;
             let stopped = close_gui::items::stop_all_tasks(&db, &full)?;
+            let rt = close_cli::close_local::ensure_installed();
+            let mut cancelled = 0usize;
+            for t in &stopped {
+                if rt.cancel_session(&t.session_id) {
+                    cancelled += 1;
+                }
+            }
+            let item_status = close_gui::items::get_item(&db, &full)
+                .ok()
+                .flatten()
+                .map(|d| d.item.status)
+                .unwrap_or_default();
             if json {
                 let rows: Vec<serde_json::Value> = stopped
                     .iter()
@@ -920,14 +955,16 @@ pub(super) fn cmd_item_stop_all(id: &str, json: bool) -> Result<()> {
                     serde_json::to_string_pretty(&serde_json::json!({
                         "ok": true,
                         "item_id": full,
+                        "item_status": item_status,
                         "stopped_count": rows.len(),
                         "stopped": rows,
-                        "runtime_down": true,
+                        "cancelled": cancelled,
+                        "runtime_down": false,
                     }))?
                 );
             } else {
                 println!(
-                    "app not reachable ({e}); marked {} task(s) stopped on item {full} (no runtime to cancel)",
+                    "stopped {} task(s) on item {full} (local runtime cancelled {cancelled})",
                     stopped.len()
                 );
                 for t in &stopped {

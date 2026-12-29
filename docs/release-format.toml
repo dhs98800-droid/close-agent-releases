@@ -6,13 +6,11 @@
 #   [update_assets]  what the updater accepts - a ZIP of the .app or of the
 #                    portable directory, or the AppImage itself.
 #
-# v4.4.0: macOS now has a real update-asset producer. build.sh --with-dmg runs
-# scripts/build-macos-dmg.sh, which also calls scripts/package-macos-app-zip.sh
-# to write Close-Agent-<version>-macos-<arch>.zip beside the .dmg. Windows has
-# no portable-zip producer (build.ps1 emits only the NSIS .exe, a manual
-# download), and the Linux targets are verified = false in build/targets.toml:
-# build-linux-packages.sh can verify an AppImage but no Linux release asset is
-# published today. Those rows say so instead of pretending an update exists.
+# v5.0.0: every platform has an update path. macOS ships the app-bundle ZIP
+# (scripts/build-macos-dmg.sh -> scripts/package-macos-app-zip.sh); Linux and
+# Windows ship standalone `close` CLI executables as kind "executable", built
+# by scripts/build-cross-cli.sh (cargo-zigbuild + zig cc). Generic / OS-family
+# keys let any uncommon platform update from the same manifest.
 [repo]
 owner = "dhs98800-droid"
 name = "close-agent-releases"
@@ -29,10 +27,18 @@ linux-x86_64 = "Close-Agent-{version}-linux-x86_64.AppImage"
 # Auto-update units. "kind" must be one of update.rs KINDS; release-manifest.py
 # refuses anything else and skips a .dmg / .exe / .deb on purpose.
 [update_assets]
+# v5.0.0: auto-update is open to every platform. Each row names the asset and
+# the real producer that writes it. The updater resolves the serving entry in
+# this order: exact platform key -> OS family (`macos` / `windows` / `linux`,
+# for an unknown architecture) -> generic key (`generic` / `portable` / `any` /
+# `all`, for any uncommon platform). No platform list is hard-coded.
 macos-aarch64 = { asset = "Close-Agent-{version}-macos-aarch64.zip", kind = "app-bundle-zip", produced_by = "scripts/build-macos-dmg.sh -> scripts/package-macos-app-zip.sh" }
-macos-x86_64 = { asset = "Close-Agent-{version}-macos-x86_64.zip", kind = "app-bundle-zip", produced_by = "scripts/build-macos-dmg.sh -> scripts/package-macos-app-zip.sh" }
-windows-x86_64 = { asset = "Close-Agent-{version}-windows-x64.zip", kind = "portable-zip", produced_by = "none yet (build.ps1 emits only the NSIS .exe manual installer)" }
-linux-x86_64 = { asset = "Close-Agent-{version}-linux-x86_64.AppImage", kind = "appimage", produced_by = "scripts/build-linux-packages.sh (target verified=false; no published asset yet)" }
+linux-x86_64 = { asset = "Close-Agent-{version}-linux-x86_64-cli", kind = "executable", produced_by = "scripts/build-cross-cli.sh linux-x86_64" }
+windows-x86_64 = { asset = "Close-Agent-{version}-windows-x64-cli.exe", kind = "executable", produced_by = "scripts/build-cross-cli.sh windows-x86_64" }
+# Generic / OS-family archives are optional update units for uncommon platforms:
+# name one Close-Agent-<version>-generic.zip (kind portable-zip) or an OS-family
+# Close-Agent-<version>-<os>.zip and any platform without an exact entry updates.
+generic = { asset = "Close-Agent-{version}-generic.zip", kind = "portable-zip", produced_by = "none yet (optional generic archive; any platform without an exact or family entry resolves to generic/portable/any/all)" }
 
 [manifest]
 asset_name = "latest.json"

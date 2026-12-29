@@ -85,15 +85,17 @@ fn automation_panel_is_visible_and_manages_schedule_goal_team_and_webhooks() {
     assert!(app.handle_command("/automation"));
     assert_eq!(app.mode, Mode::Automation);
     let frame = frame_of(&mut app, 110, 40).join("\n");
-    // v4.0.0 QA (F1): the panel title follows the TUI language (App::new is zh);
-    // English gets the same "Automation" the GUI/CLI use.
-    assert!(frame.contains("自动化编排"), "{frame}");
-    assert_eq!(app.lang, close_cli::i18n::Lang::Zh);
+    // v5.0.0: the terminal is English-only; App::new defaults to En and even
+    // an explicit Lang::Zh handle resolves to the same English panel title.
+    assert!(frame.contains("Automation"), "{frame}");
+    assert_eq!(app.lang, close_cli::i18n::Lang::En);
+    app.lang = close_cli::i18n::Lang::Zh;
+    let frame_zh = frame_of(&mut app, 110, 40).join("\n");
+    assert!(frame_zh.contains("Automation"), "{frame_zh}");
+    assert!(!frame_zh.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{frame_zh}");
     app.lang = close_cli::i18n::Lang::En;
     let frame_en = frame_of(&mut app, 110, 40).join("\n");
     assert!(frame_en.contains("Automation"), "{frame_en}");
-    assert!(frame_en.contains("no schedules, goals, team tasks, workflows or webhook rules yet") == false || frame_en.contains("TUI Ping"), "{frame_en}");
-    app.lang = close_cli::i18n::Lang::Zh;
     assert!(frame.contains("TUI Ping"), "{frame}");
     assert!(frame.contains("TUI Ping"), "{frame}");
     assert!(frame.contains("TUI goal"), "{frame}");

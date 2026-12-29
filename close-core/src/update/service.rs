@@ -373,7 +373,7 @@ impl Service {
         self.advance(UpdateEvent::VerifyOk);
         // Unpack (or, for an AppImage, keep the verified file as-is).
         let prepared = match PackageKind::parse(&asset.kind) {
-            Some(PackageKind::AppImage) => pkg.clone(),
+            Some(PackageKind::AppImage) | Some(PackageKind::Executable) => pkg.clone(),
             Some(kind) => {
                 let bytes = std::fs::read(&pkg)?;
                 let unpack = download_dir.join("unpacked");
@@ -432,12 +432,21 @@ impl Service {
         // a FILE. A GUI started from a plain build directory (`cargo tauri dev`,
         // a standalone `close-gui`) must refuse instead of swapping a binary
         // for a bundle.
+        // v5.0.0: the package kind comes from the manifest asset that serves
+        // this platform (falling back to the native kind), so an `executable`
+        // asset installs as a file and a bundle/portable asset as a directory.
+        let staged_kind = st
+            .available
+            .as_ref()
+            .and_then(|a| a.asset_for_current())
+            .and_then(|(_, asset)| PackageKind::parse(&asset.kind))
+            .unwrap_or_else(native_kind);
         let root_is_dir = install_root.is_dir();
-        match native_kind() {
-            PackageKind::AppImage => {
+        match staged_kind {
+            PackageKind::AppImage | PackageKind::Executable => {
                 if root_is_dir {
                     return Err(UpdateError::NotAnInstallTree(format!(
-                        "{} is a directory, not an AppImage",
+                        "{} is a directory, not a single-file package",
                         install_root.display()
                     )));
                 }
@@ -473,7 +482,7 @@ impl Service {
         let boot_marker = self.paths.boot_marker(&version);
         let failed_marker = self.paths.failure_marker(&version);
         let plan = InstallPlan {
-            kind: native_kind(),
+            kind: staged_kind,
             install_root,
             staged,
             version: version.clone(),
@@ -538,12 +547,12 @@ impl Service {
             );
             return;
         }
-        let key = platform_key();
-        if avail.asset(key).is_none() {
+        let Some((key, _)) = avail.asset_for_current() else {
             return;
-        }
+        };
+        let key = key.to_string();
         tracing::info!(version = %avail.version, "preparing the update in the background");
-        if let Err(e) = self.download(key) {
+        if let Err(e) = self.download(&key) {
             tracing::info!(error = %e, "background update preparation failed (silent)");
         }
     }

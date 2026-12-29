@@ -67,7 +67,8 @@ fn automation_overview_help_and_sections_exist() {
     let (ok, help, stderr) = run(&e, &["--help"]);
     assert!(ok, "close --help failed: {stderr}");
     assert!(help.contains("automation"), "root help lacks automation: {help}");
-    assert!(help.lines().count() <= 62, "root help grew past 62 lines: {}", help.lines().count());
+    // v5.0.0: the `super` command adds help lines; budget follows style_contract (66).
+    assert!(help.lines().count() <= 66, "root help grew past 66 lines: {}", help.lines().count());
 
     // `close automation` prints the overview with all five section names.
     let (ok, out, stderr) = run(&e, &["automation"]);
@@ -92,12 +93,17 @@ fn automation_overview_help_and_sections_exist() {
     }
     assert!(out.contains("Usage: close automation"), "automation help must be scoped: {out}");
 
-    // zh copy uses the same words as the GUI Automation drawer / TUI panel.
+    // v5.0.0: the CLI is English only. CLOSE_LANG=zh must keep the English
+    // overview and must not leak CJK characters (the GUI keeps its languages).
     let (ok, zh, stderr) = run_env(&e, &["automation"], &[("CLOSE_LANG", "zh")]);
-    assert!(ok, "zh automation failed: {stderr}");
-    for needle in ["自动化编排", "定时任务", "目标", "团队任务", "工作流", "Webhook"] {
-        assert!(zh.contains(needle), "zh overview missing {needle:?}: {zh}");
+    assert!(ok, "zh-env automation failed: {stderr}");
+    for needle in ["Automation", "Schedules", "Goal", "Team", "Workflows", "Webhooks"] {
+        assert!(zh.contains(needle), "CLOSE_LANG=zh overview missing English {needle:?}: {zh}");
     }
+    assert!(
+        !zh.chars().any(|c| { let u = c as u32; (0x4e00..=0x9fff).contains(&u) }),
+        "CLOSE_LANG=zh must not produce a Chinese CLI frame: {zh}"
+    );
 }
 
 #[test]

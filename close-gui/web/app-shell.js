@@ -1883,7 +1883,17 @@ function appServerDispatch(msg, replaying) {
       });
       break;
     }
+    case "narration":
+      // v5.0: AgentEvent::Narration arrives as {type, task_id, call_id, text}.
+      handleAgentEvent({
+        type: "narration",
+        task_id: msg.task_id || turnId || undefined,
+        call_id: msg.call_id != null ? String(msg.call_id) : "",
+        text: String(msg.text || "")
+      });
+      break;
     default:
+      if (typeof CloseActivity !== "undefined" && CloseActivity.onUnmappedFrame) CloseActivity.onUnmappedFrame(msg);
       break;
   }
 }
@@ -2060,6 +2070,10 @@ function handleAgentEvent(event, fromHistoryReplay) {
   // v3.2 (agent loop parity): live loop phase / queue / retry chip (own file).
   if (!fromHistoryReplay && window.LoopStatus && typeof window.LoopStatus.onStreamEvent === "function") {
     try { window.LoopStatus.onStreamEvent(event); } catch (e) {}
+  }
+  // v5.0: activity block live state, auto-fold and narration (activity.js).
+  if (!fromHistoryReplay && typeof CloseActivity !== "undefined" && CloseActivity.onEvent) {
+    try { CloseActivity.onEvent(event); } catch (eAct) { softFail("CloseActivity", eAct); }
   }
   switch (event.type) {
     case "resync_needed":
@@ -2298,6 +2312,11 @@ function handleAgentEvent(event, fromHistoryReplay) {
       // or two windows — can never execute the same action twice.
       if (window.CloseWorkspace) window.CloseWorkspace.wake();
       break;
+    case "narration":
+      // v5.0: model's own note for an otherwise unmapped action. Idempotent by
+      // call_id/text; CloseActivity.onEvent already rendered it above.
+      if (typeof CloseActivity !== "undefined" && CloseActivity.renderNarration) CloseActivity.renderNarration(event);
+      break;
     case "reflection":
       // v1.3.3: reasoning is model output; the first reasoning token is TTFT.
       metricsFirstToken();
@@ -2438,6 +2457,9 @@ function handleAgentEvent(event, fromHistoryReplay) {
       refreshChanges();
       break;
     default:
+      // v5.0: unknown event types are logged once per type, never silently lost
+      // and never painted into the transcript.
+      if (typeof CloseActivity !== "undefined" && CloseActivity.onUnmappedFrame) CloseActivity.onUnmappedFrame(event);
       break;
   }
 }
@@ -2685,7 +2707,7 @@ document.addEventListener("visibilitychange", function () {
   if (think) streamTyperDrainNow(think);
 });
 // v1.5.0: the new-task control opens a two-option menu (Close Agent /
-// Close Beta); the menu owns the click, so this old direct binding is gone.
+// Close); the menu owns the click, so this old direct binding is gone.
 on(changesClose, "click", function () { closeDrawer(changesDrawer); });
 on(reportClose, "click", function () { closeDrawer(reportDrawer); subAgentViewId = null; });
 on(hangingKill, "click", function () {

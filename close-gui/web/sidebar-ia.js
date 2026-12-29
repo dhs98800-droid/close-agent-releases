@@ -113,7 +113,6 @@
       // v1.7.0: the entry is "Close list", not "the Close conversation" — the
       // subtitle says what clicking it does.
       sub: "side.close.sub",
-      beta: true,
       available: function () { return true; }, // /api/close/session ships in this build
       // v1.7.0: clicking the entry shows the Close LIST (kindFilter=close). It
       // never silently opens an existing conversation and only creates one when
@@ -186,12 +185,6 @@
         label.appendChild(sub);
       }
       btn.appendChild(label);
-      if (entry.beta) {
-        var beta = document.createElement("span");
-        beta.className = "side-beta";
-        beta.textContent = tt("close.beta");
-        btn.appendChild(beta);
-      }
       btn.addEventListener("click", function () { entry.run(); });
       nav.appendChild(btn);
     });

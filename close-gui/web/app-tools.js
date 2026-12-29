@@ -243,130 +243,9 @@ function subagentDisplayName(evt) {
   return "";
 }
 
-// --- v3.0 R6-A: one receipt per turn ---------------------------------------
-//
-// The group header counts the CALLS of a run; the turn receipt says how long
-// the whole turn took and how fast the model ran. Two questions, two lines:
-// before R6 both carried a duration, so the same number was printed twice.
-
-/// The user message that opened the turn this node belongs to.
-function turnScopeOf(node) {
-  var cur = node;
-  while (cur && cur.previousElementSibling) {
-    cur = cur.previousElementSibling;
-    if (cur.classList && cur.classList.contains("msg") && cur.classList.contains("user")) return cur;
-  }
-  return null;
-}
-
-/// Every tool card of the turn that `head` opens.
-function turnCardsOf(head) {
-  var out = [];
-  var node = head.nextElementSibling;
-  while (node) {
-    if (node.classList && node.classList.contains("msg") && node.classList.contains("user")) break;
-    if (node.classList) {
-      if (node.classList.contains("tool-card")) out.push(node);
-      else if (node.classList.contains("tool-group-body")) {
-        Array.prototype.push.apply(out, node.querySelectorAll(".tool-card"));
-      }
-    }
-    node = node.nextElementSibling;
-  }
-  return out;
-}
-
-function buildTurnHead() {
-  var head = document.createElement("div");
-  head.className = "turn-head";
-  var btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "turn-head-toggle";
-  btn.setAttribute("aria-expanded", "true");
-  btn.innerHTML = '<svg class="ic chev"><use href="#i-chevron-down"/></svg>';
-  var label = document.createElement("span");
-  label.className = "turn-head-label";
-  btn.appendChild(label);
-  btn.addEventListener("click", function () { toggleTurn(head); });
-  head.appendChild(btn);
-  var rate = document.createElement("span");
-  rate.className = "turn-head-rate";
-  head.appendChild(rate);
-  head._label = label;
-  head._rate = rate;
-  return head;
-}
-
-/// Put the turn's receipt right under the user message that opened it, once.
-function ensureTurnHead(card) {
-  if (!messageListEl || !card) return null;
-  var scope = turnScopeOf(card);
-  if (!scope) return null;
-  var first = scope.nextElementSibling;
-  if (first && first.classList && first.classList.contains("turn-head")) {
-    updateTurnHead(first);
-    return first;
-  }
-  var head = buildTurnHead();
-  scope.insertAdjacentElement("afterend", head);
-  updateTurnHead(head);
-  return head;
-}
-
-/// 共执行 7 分 55 秒 — wall clock from the first call to the last one.
-function updateTurnHead(head) {
-  if (!head || !head._label) return;
-  var cards = turnCardsOf(head);
-  var start = 0;
-  var end = 0;
-  var running = false;
-  for (var i = 0; i < cards.length; i += 1) {
-    var s = Number(cards[i].dataset.startedAt || 0);
-    if (!s) continue;
-    if (!start || s < start) start = s;
-    var e = Number(cards[i].dataset.endedAt || 0);
-    if (e) { if (e > end) end = e; } else { running = true; }
-  }
-  if (start) {
-    var span = ((running || !end) ? Date.now() : end) - start;
-    var text = CloseToolCard.turnReceiptText(span);
-    if (text) head._label.textContent = text;
-  }
-  if (head._rate) {
-    var r = (typeof liveRate === "number" && liveRate > 0) ? Math.round(liveRate) : 0;
-    head._rate.textContent = r > 0 ? CloseToolCard.rateText(r) : "";
-  }
-}
-
-/// The active turn is the last one; the ticker and the metrics strip both
-/// refresh through here.
-function updateActiveTurnHead() {
-  if (!messageListEl) return;
-  var heads = messageListEl.querySelectorAll(".turn-head");
-  if (heads.length) updateTurnHead(heads[heads.length - 1]);
-}
-
-/// Fold or unfold the WHOLE turn: every group and every detail under it.
-function toggleTurn(head) {
-  var collapsed = !head.classList.contains("collapsed");
-  head.classList.toggle("collapsed", collapsed);
-  var btn = head.querySelector(".turn-head-toggle");
-  if (btn) {
-    btn.classList.toggle("collapsed", collapsed);
-    btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
-  }
-  var node = head.nextElementSibling;
-  while (node) {
-    if (node.classList && node.classList.contains("msg") && node.classList.contains("user")) break;
-    if (node.classList && node.classList.contains("tool-group-body")) {
-      var gh = node.previousElementSibling;
-      if (gh && gh.classList.contains("tool-group-head")) setGroupCollapsed(gh, node, collapsed);
-      else if (collapsed) { node.classList.add("collapsed"); node.style.overflow = "hidden"; node.inert = true; }
-      else { node.classList.remove("collapsed"); node.style.overflow = "visible"; node.inert = false; }
-    }
-    node = node.nextElementSibling;
-  }
-}
+// v5.0: the turn-head / activity-block functions now live in activity.js
+// (CloseActivity, loaded right after this slice). Call sites keep the same
+// global names: ensureTurnHead, updateTurnHead, updateActiveTurnHead, toggleTurn.
 
 /// A finished sub-agent takes the REAL title of its child session on the row.
 function refreshSubagentRow(card, evt, status) {
@@ -1434,6 +1313,7 @@ function handleReflection(evt) {
     // v3.0 R7-0: this turn has one more thought, so the group header that
     // already counted its calls has to say so now — not after the next call.
     refreshGroupHeadsInTurn(el);
+    if (typeof CloseActivity !== "undefined" && CloseActivity.onThinkCreated) CloseActivity.onThinkCreated(el);
   }
   const text = evt.text ? String(evt.text) : "";
   // Accumulate the full reasoning text (excluded from title/summary/index).
@@ -3926,13 +3806,6 @@ function buildSessionRow(s, keepTicks) {
     // benefit; the list shows just the task name, indented under Close.
     const displayTitle = s.kind === "close_task" ? s.title.replace(/^\[Close\]\s*/, "") : s.title;
     txt.textContent = displayTitle;
-    // v1.5.0: a Close conversation is visibly a different kind of chat.
-    if (s.kind === "close") {
-      const kindTag = document.createElement("span");
-      kindTag.className = "row-kind";
-      kindTag.textContent = t("close.beta");
-      txt.appendChild(kindTag);
-    }
     if (s.pinned) {
       const pinMark = document.createElement("span");
       pinMark.className = "session-pin-mark";

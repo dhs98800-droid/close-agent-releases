@@ -140,7 +140,8 @@ fn probe_help_overlay_lists_slash_commands() {
     let mut app = new_app();
     assert!(app.handle_command("/help"));
     let all = frame_of(&mut app, 100, 72).join("\n");
-    assert!(all.contains("命令"), "help has no Commands section:\n{all}");
+    // v5.0.0: the CLI/TUI is English only, so the section heading is "Commands".
+    assert!(all.contains("Commands"), "help has no Commands section:\n{all}");
     assert!(all.contains("/compact"), "help does not list /compact:\n{all}");
     // Scroll with the real key path (the old App has no help_scroll field).
     for _ in 0..120 {

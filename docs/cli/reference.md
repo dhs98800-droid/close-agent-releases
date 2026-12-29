@@ -45,7 +45,7 @@ groups the commands by purpose and notes which ones are scriptable.
 | `close app` | Open or focus the desktop app |
 | `close memory list\|add\|search\|remove` | Long-term memory store (add/remove are local writes; search is lexical across scopes) |
 
-## Extensions, automation and Close (Beta)
+## Extensions, automation and Close
 
 | Command | Purpose |
 |---|---|
@@ -56,8 +56,9 @@ groups the commands by purpose and notes which ones are scriptable.
 | `close tasks` | Tasks running in other conversations |
 | `close advisor` | Configure or consult the advisor model |
 | `close update status\|download\|cancel\|check\|install\|sign` | Show the running app's update state, start/cancel a download, check the release source, install a staged package or sign a manifest |
-| `close item` | Close (Beta) items: list, show, new, dispatch, cancel (one task), status (todo/in_progress/done) |
-| `close close [goal]` | Open the Close conversation (`--new` creates a fresh Close conversation); `--status` prints item, tasks, results and brief |
+| `close item` | Close items: list, show, new, dispatch [--wait] (local runtime when the app is not running), cancel (one task), stop-all (unified pause), status (todo/in_progress/done) |
+| `close close [goal]` | Open the Close conversation (`--new` creates a fresh one); runs the whole Close loop inside the CLI when no app is running (`--wait` prints the final answer); `--status` prints item, tasks, results and brief |
+| `close super <goal>` | Atelier local Super Agent (P0): Frame → Forge → Prove → Land → Distill with a durable ledger, executable acceptance checks, an independent Inspector and bounded Witness-driven repair; `--json` prints the mission record, `--no-verify` skips the Inspector, `--rework N` bounds repair rounds, `--resume` resumes an active mission (same as re-running the goal) |
 | `close schedule` | Scheduled tasks: list, view, create, edit, delete, run, tick, history |
 | `close goal` | Persistent goals: show, create, edit, pause, resume, complete, block, clear, drive |
 | `close team` | Shared task board: enable, disable, list, create, show, update, claim, complete, release, reopen, delete |

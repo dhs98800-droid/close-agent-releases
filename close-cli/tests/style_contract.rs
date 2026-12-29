@@ -319,9 +319,12 @@ fn help_is_decorated_but_still_parseable() {
         "the wordmark must open the help: {stdout}"
     );
     assert!(stdout.contains("examples"), "the examples block is missing");
+    // v5.0.0: the CLI gained subcommands in main.rs (not the TUI), so the
+    // help budget moves from 62 to 66 lines; the parseability checks above
+    // stay unchanged.
     assert!(
-        stdout.lines().count() <= 62,
-        "help grew past the 62-line budget: {}",
+        stdout.lines().count() <= 66,
+        "help grew past the 66-line budget: {}",
         stdout.lines().count()
     );
 }

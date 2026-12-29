@@ -855,6 +855,7 @@ pub struct Agent {
     /// Optional callback invoked for each assistant text delta (streaming):
     /// (text) — emitted as tokens arrive so the UI can render incrementally.
     pub on_text_delta: Option<Box<dyn Fn(&str) + Send + Sync>>,
+
     /// Optional callback for chain-of-thought / reasoning deltas (P10 task 7).
     /// (text) — DeepSeek V4 Pro reasoning_content, surfaced as "thinking".
     pub on_reflection: Option<Box<dyn Fn(&str) + Send + Sync>>,

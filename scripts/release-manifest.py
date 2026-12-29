@@ -39,12 +39,21 @@ import sys
 
 # (regex on the filename, platform id, manifest kind or None to skip)
 PLATFORMS = [
+    # v5.0.0: standalone CLI executables (self-contained, one file per platform).
+    (r"linux-x86_64-cli(?:\.exe)?$", "linux-x86_64", "executable"),
+    (r"windows-x64-cli\.exe$", "windows-x86_64", "executable"),
     (r"macos-aarch64.*\.zip$", "macos-aarch64", "app-bundle-zip"),
     (r"macos-x86_64.*\.zip$", "macos-x86_64", "app-bundle-zip"),
     (r"windows-x64.*\.zip$", "windows-x86_64", "portable-zip"),
     (r"windows-arm64.*\.zip$", "windows-aarch64", "portable-zip"),
     (r"linux-x86_64.*\.(?:AppImage|appimage)$", "linux-x86_64", "appimage"),
     (r"linux-aarch64.*\.(?:AppImage|appimage)$", "linux-aarch64", "appimage"),
+    # OS-family archives: serve any architecture of that OS that has no exact
+    # entry (for example linux-riscv64 or an unknown Linux ABI).
+    (r"-(macos|windows|linux)\.zip$", None, "portable-zip"),
+    # Generic archive: the updater resolves any platform without an exact or
+    # family entry to `generic` / `portable` / `any` / `all` (never hard-coded).
+    (r"-generic\.zip$", "generic", "portable-zip"),
     # Published, but not auto-updatable: the updater refuses these kinds.
     (r"macos-.*\.dmg$", None, None),
     (r"linux-.*\.deb$", None, None),
@@ -61,10 +70,17 @@ def sha256(path: str) -> str:
 
 
 def match_platform(name: str):
-    """(platform, kind) or None when the file is not an auto-update asset."""
+    """(platform, kind) or None when the file is not an auto-update asset.
+
+    The OS-family patterns (e.g. ``Close-Agent-1.0.0-linux.zip``) derive their
+    platform key from capture group 1 (`linux`, `windows`, `macos`).
+    """
     low = name.lower()
     for pattern, platform, kind in PLATFORMS:
-        if re.search(pattern, low):
+        m = re.search(pattern, low)
+        if m:
+            if platform is None and kind is not None and m.groups():
+                return m.group(1), kind
             return platform, kind
     return None
 

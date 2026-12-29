@@ -18,7 +18,12 @@ pub(super) fn cmd_close(
     wait: bool,
     json: bool,
 ) -> anyhow::Result<()> {
-    let app = running_app()?;
+    // v5.0.0: a live desktop app keeps the HTTP path; without one the CLI runs
+    // Close mode locally against the shared SQLite store — no GUI required.
+    let app = match running_app() {
+        Ok(app) => app,
+        Err(_) => return cmd_close_local(goal, fresh, status, wait, json),
+    };
     // Open (or reuse) the ONE Close conversation; --new asks for a fresh one,
     // the same `?new=1` the sidebar's "New task -> Close" sends.
     let open_url = if fresh {
@@ -192,8 +197,110 @@ pub(super) fn cmd_close(
     Ok(())
 }
 
+/// v5.0.0: GUI-free `close close`. Opens or creates the Close conversation in
+/// the shared store (same rules as the app's POST /api/close/session), then
+/// runs the goal turn through the local headless runtime. Dispatched tasks,
+/// their review and the completion summary all run in this process; `--wait`
+/// prints the final answer once they settle. No HTTP/GUI process is started.
+fn cmd_close_local(
+    goal: Option<&str>,
+    fresh: bool,
+    status: bool,
+    wait: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let db = close_gui::db::Db::open()?;
+    let sid = close_cli::close_local::open_close_session(&db, fresh)?;
+    if status {
+        let detail = match close_gui::items::item_for_session(&db, &sid)? {
+            Some(item) => close_gui::items::get_item(&db, &item.id)?,
+            None => None,
+        };
+        let state = serde_json::json!({
+            "ok": true,
+            "close": true,
+            "item": detail,
+        });
+        if json {
+            println!("{}", serde_json::to_string_pretty(&state)?);
+            return Ok(());
+        }
+        match state.get("item") {
+            Some(serde_json::Value::Null) | None => {
+                println!("Close session {sid} — no item yet");
+            }
+            Some(item) => {
+                println!(
+                    "Close session {sid}\nstatus: {}  goal: {}",
+                    item.get("status").and_then(|v| v.as_str()).unwrap_or("?"),
+                    item.get("goal").and_then(|v| v.as_str()).unwrap_or("")
+                );
+                if let Some(tasks) = item.get("tasks").and_then(|v| v.as_array()) {
+                    for t in tasks {
+                        println!(
+                            "  [{}] {}  {}",
+                            t.get("status").and_then(|v| v.as_str()).unwrap_or("?"),
+                            t.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                            t.get("session_id").and_then(|v| v.as_str()).unwrap_or("")
+                        );
+                        if let Some(result) = t
+                            .get("result")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|r| !r.is_empty())
+                        {
+                            for line in result.lines() {
+                                println!("      {line}");
+                            }
+                        }
+                    }
+                }
+                if let Some(brief) = item.get("brief").and_then(|v| v.as_str()) {
+                    if !brief.trim().is_empty() {
+                        println!("\nbrief:\n{brief}");
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
+    let Some(goal) = goal.map(str::trim).filter(|g| !g.is_empty()) else {
+        println!("{sid}");
+        return Ok(());
+    };
+    let result = close_cli::close_local::run_close_goal(&sid, goal)?;
+    // Local mode is self-contained: wait for dispatched tasks, review and the
+    // summary turn before this process exits (background threads die with it).
+    close_cli::close_local::wait_all();
+    if !wait {
+        println!("{sid}");
+        return Ok(());
+    }
+    if json {
+        let rows = db.list_messages(&sid)?;
+        let tail: Vec<_> = rows
+            .into_iter()
+            .rev()
+            .take(8)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&tail)?);
+        return Ok(());
+    }
+    if let Some(answer) = close_cli::close_local::last_assistant_message(&db, &sid) {
+        println!("{answer}");
+    } else if !result.answer.trim().is_empty() {
+        println!("{}", result.answer);
+    } else {
+        println!("{sid}");
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
-// v1.4.0 Close (Beta) — `close item`
+// v1.4.0 Close — `close item`
 // ---------------------------------------------------------------------------
 
 /// Resolve an id or a unique prefix (8 chars is what `list` prints).
@@ -289,61 +396,128 @@ pub(super) fn cmd_item_new(title: &str, goal: &str, cwd: &str) -> anyhow::Result
     Ok(())
 }
 
-pub(super) fn cmd_item_dispatch(id: &str, title: &str, prompt: &str) -> anyhow::Result<()> {
+pub(super) fn cmd_item_dispatch(
+    id: &str,
+    title: &str,
+    prompt: &str,
+    wait: bool,
+) -> anyhow::Result<()> {
     let full = resolve_item_id(id)?;
-    let h = runtime_handle().ok_or_else(|| {
-        anyhow::anyhow!("the app is not running (no runtime.json); dispatch needs it")
-    })?;
-    let port = h.get("port").and_then(|v| v.as_u64()).unwrap_or(0);
-    let token = h.get("token").and_then(|v| v.as_str()).unwrap_or("");
-    if port == 0 || token.is_empty() {
-        anyhow::bail!("runtime.json is incomplete; restart the app");
+    // GUI path when the desktop app is live: dispatch over its HTTP API.
+    if let Some(h) = runtime_handle() {
+        let port = h.get("port").and_then(|v| v.as_u64()).unwrap_or(0);
+        let token = h.get("token").and_then(|v| v.as_str()).unwrap_or("");
+        if port != 0 && !token.is_empty() {
+            // 127.0.0.1 must bypass a system proxy (see close_core::net).
+            let client = reqwest::blocking::Client::builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()?;
+            let base_url = format!("http://127.0.0.1:{port}");
+            let alive = client
+                .get(format!("{base_url}/api/state"))
+                .bearer_auth(token)
+                .timeout(std::time::Duration::from_secs(3))
+                .send()
+                .map(|r| r.status().is_success())
+                .unwrap_or(false);
+            if alive {
+                let resp = client
+                    .post(format!("{base_url}/api/items/{full}/dispatch"))
+                    .bearer_auth(token)
+                    .json(&serde_json::json!({ "title": title, "prompt": prompt }))
+                    .send()
+                    .map_err(|e| anyhow::anyhow!("cannot reach the running app at {base_url}: {e}"))?;
+                let status = resp.status();
+                let body: serde_json::Value = resp.json().unwrap_or_else(|_| serde_json::json!({}));
+                if !status.is_success()
+                    || body.get("ok").and_then(|v| v.as_bool()) != Some(true)
+                {
+                    anyhow::bail!(
+                        "dispatch failed (HTTP {}): {}",
+                        status.as_u16(),
+                        body.get("message")
+                            .or_else(|| body.get("error"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("no detail")
+                    );
+                }
+                println!(
+                    "{}",
+                    body.get("session_id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                );
+                return Ok(());
+            }
+        }
     }
-    // 127.0.0.1 must bypass a system proxy (see close_core::net).
-    let client = reqwest::blocking::Client::builder()
-        .no_proxy()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()?;
-    // A stale runtime.json (crashed app) used to surface as a raw reqwest error;
-    // say what actually happened and what to do.
-    let base_url = format!("http://127.0.0.1:{port}");
-    let alive = client
-        .get(format!("{base_url}/api/state"))
-        .bearer_auth(token)
-        .timeout(std::time::Duration::from_secs(3))
-        .send()
-        .map(|r| r.status().is_success())
-        .unwrap_or(false);
-    if !alive {
-        anyhow::bail!(
-            "runtime.json points at port {port}, but no Close Agent is answering (stale file). \
-             Start the app, then retry: close app"
-        );
+    // v5.0.0: no live GUI runtime (missing or stale runtime.json) — run the
+    // task locally from the CLI process. --wait blocks until it settles;
+    // without it a detached worker process keeps running after we return.
+    cmd_item_dispatch_local(&full, title, prompt, wait)
+}
+
+fn cmd_item_dispatch_local(
+    full: &str,
+    title: &str,
+    instructions: &str,
+    wait: bool,
+) -> anyhow::Result<()> {
+    let title = title.trim();
+    if title.is_empty() {
+        anyhow::bail!("a task needs a title");
     }
-    let resp = client
-        .post(format!("{base_url}/api/items/{full}/dispatch"))
-        .bearer_auth(token)
-        .json(&serde_json::json!({ "title": title, "prompt": prompt }))
-        .send()
-        .map_err(|e| anyhow::anyhow!("cannot reach the running app at {base_url}: {e}"))?;
-    let status = resp.status();
-    let body: serde_json::Value = resp.json().unwrap_or_else(|_| serde_json::json!({}));
-    if !status.is_success() || body.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-        anyhow::bail!(
-            "dispatch failed (HTTP {}): {}",
-            status.as_u16(),
-            body.get("message")
-                .or_else(|| body.get("error"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("no detail")
-        );
-    }
-    println!(
-        "{}",
-        body.get("session_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
+    let db = close_gui::db::Db::open()?;
+    let detail = close_gui::items::get_item(&db, full)?
+        .ok_or_else(|| anyhow::anyhow!("item not found: {full}"))?;
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let ts = close_gui::now_iso();
+    let session_title: String = format!("[Close] {title}").chars().take(80).collect();
+    db.create_session_kind(&session_id, &session_title, &ts, "close_task")?;
+    let task_prompt = close_gui::close_ops::item_task_prompt(
+        &detail.item.title,
+        &detail.item.goal,
+        title,
+        "",
+        instructions,
+        &detail.item.cwd,
     );
+    if let Err(e) =
+        close_gui::items::dispatch_task(&db, full, &session_id, title, &task_prompt)
+    {
+        let _ = db.delete_session(&session_id);
+        return Err(anyhow::anyhow!("failed to record the task: {e}"));
+    }
+    if wait {
+        let _ = close_cli::close_local::ensure_installed();
+        close_cli::close_local::dispatch_local_task(close_gui::close_ops::LocalTaskRequest {
+            item_id: full.to_string(),
+            session_id: session_id.clone(),
+            title: title.to_string(),
+            goal: detail.item.goal.clone(),
+            note: String::new(),
+            instructions: instructions.to_string(),
+            cwd: detail.item.cwd.clone(),
+            prompt: task_prompt,
+        })?;
+        close_cli::close_local::wait_all();
+        println!("{session_id}");
+        if let Ok(Some(task)) = close_gui::items::task_for_session(&db, &session_id) {
+            println!("status: {}", task.status);
+            if !task.result.trim().is_empty() {
+                println!("{}", task.result);
+            }
+        }
+        return Ok(());
+    }
+    close_cli::close_local::spawn_detached_task(
+        &session_id,
+        title,
+        &task_prompt,
+        &detail.item.cwd,
+    )?;
+    println!("{session_id}");
     Ok(())
 }
 
@@ -509,6 +683,9 @@ pub(super) fn cmd_update_check(json: bool) -> anyhow::Result<()> {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("available without a payload"))?;
             println!("{}", st.note(&format!("update available: v{}", a.version)));
+            // v5.0.0: exact platform → OS family → generic entry; mark the one
+            // that actually serves this machine, not only an exact key match.
+            let resolved = a.asset_for_current().map(|(k, _)| k.to_string());
             for (key, asset) in &a.manifests {
                 println!(
                     "  {:<16} {:>10}  {}  {}",
@@ -517,7 +694,7 @@ pub(super) fn cmd_update_check(json: bool) -> anyhow::Result<()> {
                     asset.sha256_prefix(),
                     asset.kind
                 );
-                if key == close_core::update::platform_key() {
+                if key == close_core::update::platform_key() || resolved.as_deref() == Some(key.as_str()) {
                     println!("  {}", st.note("(this machine)"));
                 }
             }

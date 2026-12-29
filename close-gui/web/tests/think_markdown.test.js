@@ -359,6 +359,7 @@ function makeHarness() {
   load("app-core.js");
   load("app-chat.js");
   load("app-tools.js");
+  load("activity.js");
   load("app-sessions.js");
   // Discard any init timers; tests only care about timers armed by the turn.
   timers.length = 0;
@@ -483,4 +484,62 @@ test("(e) expanded thought block allows normal markdown layout", () => {
   assert.ok(!/white-space:\s*pre-wrap/.test(m[0]), "expanded block must not force pre-wrap over markdown blocks");
   assert.ok(/\.ref-think-body\s*\{[^}]*white-space:\s*normal/.test(css), "the inner body must normalize whitespace");
   assert.ok(/\.ref-think\.collapsed\s*\{[^}]*white-space:\s*nowrap/.test(css), "collapsed row stays a single nowrap line");
+});
+
+// v5.0 — streaming reflection keeps the progressive reveal: newly arrived
+// blocks carry .stream-fade.ref-fade, unchanged blocks are reused as-is, the
+// final flush is static, and prefers-reduced-motion disables the animation.
+test("(f) streaming reflection fades only newly arrived blocks", () => {
+  const h = makeHarness();
+  h.sandbox.handleReflection({ text: "**bold** one" });
+  h.runTimers();
+  const think = h.messageList.querySelector(".ref-think");
+  const body = think.querySelector(".ref-think-body");
+  assert.ok(body, "the reasoning body must exist after the first tick");
+  const firstP = body.children[0];
+  assert.ok(firstP, "first block rendered");
+  assert.ok(firstP.classList.contains("stream-fade"), "a new block starts with stream-fade");
+  assert.ok(firstP.classList.contains("ref-fade"), "reasoning fades to the muted .ref-fade keyframe");
+
+  h.sandbox.handleReflection({ text: "\n\n- item one\n- item two" });
+  h.runTimers();
+  const body2 = think.querySelector(".ref-think-body");
+  assert.strictEqual(body2.children[0], firstP, "the unchanged prefix block is reused, not re-created");
+  const list = body2.querySelector("ul");
+  assert.ok(list, "the newly arrived list renders as a block");
+  assert.ok(list.classList.contains("stream-fade") && list.classList.contains("ref-fade"), "only the new tail block fades in");
+  assert.strictEqual(body2.querySelectorAll("li").length, 2, "the new list carries both items");
+  assert.strictEqual(body2.children[0].classList.contains("stream-fade"), true, "earlier faded block keeps its class without reflow");
+  assert.ok(body2.querySelector("strong"), "markdown still renders during streaming");
+});
+
+test("(g) streaming reflection respects prefers-reduced-motion", () => {
+  const h = makeHarness();
+  h.reduce(true);
+  h.sandbox.handleReflection({ text: "**plain** reasoning\n\n- one" });
+  h.runTimers();
+  const think = h.messageList.querySelector(".ref-think");
+  const body = think.querySelector(".ref-think-body");
+  assert.ok(body && body.querySelector("strong"), "content still renders under reduced motion");
+  assert.strictEqual(body.querySelectorAll(".stream-fade").length, 0, "no fade class may be applied under reduced motion");
+});
+
+test("(h) final flush renders static markdown without re-running the fade", () => {
+  const h = makeHarness();
+  h.sandbox.handleReflection({ text: "**bold** reasoning\n\n- alpha" });
+  h.runTimers();
+  const think = h.messageList.querySelector(".ref-think");
+  assert.ok(think.querySelector(".ref-think-body .stream-fade"), "streaming applied the fade");
+  h.sandbox.streamTyperFlush(think, true);
+  assert.strictEqual(think._typer.done, true, "flush marks the typesetter done");
+  const body = think.querySelector(".ref-think-body");
+  assert.ok(body && body.querySelector("strong"), "the final markdown document is complete");
+  assert.strictEqual(body.querySelectorAll(".stream-fade").length, 0, "the final render must not animate again");
+});
+
+test("(i) style.css keeps the reflect fade keyframes and reduced-motion guard", () => {
+  const css = fs.readFileSync(path.join(WEB, "style.css"), "utf8");
+  assert.ok(/\.stream-fade\.ref-fade\s*\{[^}]*animation-name:\s*stream-fade-in-reflect/.test(css), "reasoning batches use the reflect animation");
+  assert.ok(/@keyframes\s+stream-fade-in-reflect\s*\{[^}]*from\s*\{\s*opacity:\s*0;\s*\}[^}]*to\s*\{\s*opacity:\s*\.7;\s*\}/.test(css), "the reflect keyframes fade 0 -> .7");
+  assert.ok(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.stream-fade,\s*\.stream-fade\.ref-fade\s*\{\s*animation:\s*none;\s*\}/.test(css), "reduced motion disables the stream fade");
 });

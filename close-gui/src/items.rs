@@ -798,6 +798,54 @@ pub fn finish_review(db: &Db, session_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// One task row by its worker session id (v5.0.0: used by the local CLI
+/// runtime for status polling, stop detection and --wait reporting).
+pub fn task_for_session(db: &Db, session_id: &str) -> Result<Option<ItemTask>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT item_id,session_id,title,status,created_at,updated_at,result \
+             FROM item_tasks WHERE session_id=?1 LIMIT 1",
+            params![session_id],
+            |r| {
+                Ok(ItemTask {
+                    item_id: r.get(0)?,
+                    session_id: r.get(1)?,
+                    title: r.get(2)?,
+                    status: r.get(3)?,
+                    created_at: r.get(4)?,
+                    updated_at: r.get(5)?,
+                    result: r.get(6)?,
+                })
+            },
+        )
+        .optional()?)
+    })
+}
+
+/// The status of one task row, by worker session id.
+pub fn task_status_for(db: &Db, session_id: &str) -> Result<Option<String>> {
+    Ok(task_for_session(db, session_id)?.map(|t| t.status))
+}
+
+/// Record which process owns a queued task row. Used when the CLI hands a
+/// task to a detached local worker so the startup sweep treats it as alive.
+pub fn set_task_owner_pid(db: &Db, session_id: &str, pid: i64) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE item_tasks SET owner_pid=?1 WHERE session_id=?2",
+            params![pid, session_id],
+        )?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Startup convergence over the shared store (runs the same sweep Db::init
+/// performs, for a runtime installed against an already-open database).
+pub fn recover_interrupted(db: &Db) -> Result<usize> {
+    db.with_conn(|c| recover_interrupted_tasks(c))
+}
+
 /// The task's own title (the row the panel shows), by session.
 pub fn task_title_for(db: &Db, session_id: &str) -> Option<String> {
     db.with_conn(|c| {

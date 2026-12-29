@@ -20,7 +20,8 @@ fn seq_of(msg: &ServerMessage) -> u64 {
         | ServerMessage::CommandAck { .. }
         | ServerMessage::Pong { .. }
         | ServerMessage::SessionCreated { .. }
-        | ServerMessage::SessionList { .. } => {
+        | ServerMessage::SessionList { .. }
+        | ServerMessage::Narration { .. } => {
             panic!("not a turn event")
         }
     }

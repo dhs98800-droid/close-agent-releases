@@ -11,7 +11,9 @@ approvals, settings and conversations.
 | `i` | Enter typing mode (start with `/` for a slash command) |
 | `Enter` | In typing mode: send; on a folded receipt: expand; on the plan strip: expand/collapse |
 | `Tab` | Complete a slash command; outside typing mode toggles plan/build mode |
-| `Space` | Fold or expand a run of tool receipts |
+| `[` / `]` | Select the previous / next folded activity block |
+| `e` | Expand or collapse the selected activity block (persisted in this session) |
+| `Space` | Fold or expand all tool receipts |
 | `j` / `k`, arrows, PgUp/PgDn, Home/End | Scroll the transcript |
 | `/` | Filter the transcript; Esc clears the query |
 | `s` | Conversations overlay (open, new, delete) |
@@ -33,13 +35,23 @@ approvals, settings and conversations.
 - **Settings** — editable rows for model, sandbox tier and mode; providers and
   allowlists stay in the app.
 
-## Localization
+## Folded activity blocks and narration
 
-The TUI follows `CLOSE_LANG`, then `LC_ALL`, `LC_MESSAGES` and `LANG`.
-Supported locales are en, zh, ja, ko, de, fr, es, pt and ru. The chrome is
-localized from `close-cli/src/i18n.rs`; tool rows read the shared table (`zh`
-for Chinese, `en` for the other locales). The default language of directly
-constructed `App` instances is zh so existing frame tests stay stable.
+Long or abnormal tool runs fold into one activity block per turn. Its header
+is generated from real agent events, for example
+`Edited 14 files, Read 6 files, Thought 27 times, Reading utils.js`, and the
+selected block is marked with a leading cursor. `[` and `]` move between
+blocks, `e` expands or collapses the selected block (the choice survives
+redraws and session switches), and `Space`/`Enter` keep the global receipt
+toggle. An expanded block lists the edited and read files, thinking segments,
+modules and tool calls. Model self-narration lines (`[SAY] ...`) render as a
+quiet `Note:` line beside the dialogue, never as a tool result.
+
+## Language
+
+The terminal interface is English only (v5.0.0). `CLOSE_LANG`, `LC_ALL`,
+`LC_MESSAGES` and `LANG` do not switch the CLI to another language; the
+localized UI resources live in the desktop frontend (`close-gui/web/`).
 
 ## Slash commands
 

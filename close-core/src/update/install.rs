@@ -387,7 +387,7 @@ pub fn locate_staged(dest: &Path, kind: PackageKind) -> Result<PathBuf> {
             }
         }
         // An AppImage is one file; the "staged tree" is the file itself.
-        PackageKind::AppImage => Ok(dest.to_path_buf()),
+        PackageKind::AppImage | PackageKind::Executable => Ok(dest.to_path_buf()),
     }
 }
 
@@ -436,6 +436,7 @@ pub(super) fn posix_launch(plan: &InstallPlan) -> String {
             "launch() {{ {} >> \"$LOG\" 2>&1 & }}",
             sh_quote(&plan.install_root.to_string_lossy())
         ),
+        PackageKind::Executable => "launch() { :; }".to_string(),
     }
 }
 
@@ -456,19 +457,24 @@ pub fn script_sh(plan: &InstallPlan) -> String {
     } else {
         String::new()
     };
-    let chmod = if plan.kind == PackageKind::AppImage {
+    let chmod = if matches!(plan.kind, PackageKind::AppImage | PackageKind::Executable) {
         format!("chmod +x {install} >> \"$LOG\" 2>&1 || log \"chmod failed\"\n")
     } else {
         String::new()
     };
+    let finish = if plan.kind == PackageKind::Executable {
+        "log \"executable replaced\"\nrm -rf \"$STAGE\" >> \"$LOG\" 2>&1\nexit 0\n"
+    } else {
+        ""
+    };
     // AppImage is a file, the others are directories: one flag decides how to
     // remove the (failed) new install.
-    let remove_new = if plan.kind == PackageKind::AppImage {
+    let remove_new = if matches!(plan.kind, PackageKind::AppImage | PackageKind::Executable) {
         format!("rm -f {install}\n")
     } else {
         format!("rm -rf {install}\n")
     };
-    let move_in = if plan.kind == PackageKind::AppImage {
+    let move_in = if matches!(plan.kind, PackageKind::AppImage | PackageKind::Executable) {
         format!("mv -f {staged} {install} >> \"$LOG\" 2>&1")
     } else {
         format!("mv {staged} {install} >> \"$LOG\" 2>&1")
@@ -527,6 +533,7 @@ log "writability probe ok"
 mv "$INSTALL" "$BACKUP" >> "$LOG" 2>&1 || {{ log "cannot move the old install aside"; fail_update 8 backup; }}
 {move_in} || {{ log "cannot move the new install into place"; fail_update 9 place; }}
 {quarantine}{chmod}log "new build is in place"
+{finish}
 rm -f "$BOOT" 2>/dev/null
 launch
 i=0
@@ -553,6 +560,7 @@ fail_update 10 boot-timeout
         move_in = move_in,
         quarantine = quarantine,
         chmod = chmod,
+        finish = finish,
         parent = parent,
     )
 }
@@ -572,8 +580,17 @@ pub fn script_cmd(plan: &InstallPlan) -> String {
     let parent = cmd_quote(&plan.parent().to_string_lossy());
     let stage = cmd_quote(&plan.staging_root().to_string_lossy());
     let relaunch = match plan.kind {
-        PackageKind::AppImage => install.clone(),
+        PackageKind::AppImage | PackageKind::Executable => install.clone(),
         _ => cmd_quote(&format!("{install_raw}\\Close Agent.exe")),
+    };
+    let place = match plan.kind {
+        PackageKind::Executable => format!("move /Y {staged} {install} >>\"%LOG%\" 2>&1"),
+        _ => "xcopy \"%STAGED%\" \"%INSTALL%\\\" /E /I /H /Y /Q >>\"%LOG%\" 2>&1".to_string(),
+    };
+    let finish = if plan.kind == PackageKind::Executable {
+        ">>\"%LOG%\" echo executable replaced\nrd /s /q \"%STAGE%\" >>\"%LOG%\" 2>&1\nexit /b 0\n"
+    } else {
+        ""
     };
     format!(
         r#"@echo off
@@ -610,9 +627,10 @@ del /q "%PROBE%" >nul 2>&1
 >>"%LOG%" echo writability probe ok
 move "%INSTALL%" "%BACKUP%" >>"%LOG%" 2>&1
 if errorlevel 1 goto backupfail
-xcopy "%STAGED%" "%INSTALL%\" /E /I /H /Y /Q >>"%LOG%" 2>&1
+{place}
 if errorlevel 1 goto placefail
 >>"%LOG%" echo new build is in place
+{finish}
 del /q "%BOOT%" >nul 2>&1
 start "" "%APP%"
 set /a N=0
@@ -660,6 +678,8 @@ exit /b 10
         stage = stage,
         relaunch = relaunch,
         boot_timeout = plan.boot_timeout,
+        place = place,
+        finish = finish,
     )
 }
 

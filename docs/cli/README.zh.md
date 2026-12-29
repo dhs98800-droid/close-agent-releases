@@ -15,11 +15,11 @@
 - `--no-color`（或 `NO_COLOR=1` / `CLOSE_NO_COLOR=1`）关闭 ANSI 颜色。
 - 数据路径遵循 `CLOSE_CODE_HOME` 与 `CLOSE_CODE_DATA_DIR`；测试与脚本应始终同时
   设置两者。
-- 消息默认为英文，并按 `CLOSE_LANG`、`LC_ALL`、`LANG` 选择受支持的语言
-  （en、zh、ja、ko、de、fr、es、pt、ru）。
+- CLI 输出固定为英文（v5.0.0）。`CLOSE_LANG` 与 locale 变量不会把终端切换到
+  其他语言；桌面 GUI 保留自己的多语言切换（`close-gui/web/i18n-*.js`）。
 - 文档中标注 `--json` 的命令输出稳定 JSON，便于脚本消费。
 
 ## 文档
 
 - `docs/cli/reference.md` —— 命令分组、用途与可脚本化输出。
-- `docs/cli/tui.md` —— TUI 按键、浮层、斜杠命令与本地化。
+- `docs/cli/tui.md` —— TUI 按键、折叠活动块、旁注与斜杠命令。

@@ -114,6 +114,7 @@ fn gui_rows() -> Vec<String> {
     let script = format!(
         r#"
 var self = {{}};
+var currentLang = 'en';
 {table}
 {js}
 var cases = [{cases}];
@@ -171,6 +172,7 @@ fn a_call_without_printable_arguments_is_not_a_failed_row_on_either_side() {
     let script = format!(
         r#"
 var self = {{}};
+var currentLang = 'en';
 {table}
 {js}
 var cases = [{cases}];
@@ -195,15 +197,15 @@ print(out.join('\n'));
         for (side, row) in [("gui", &gui[i]), ("cli", &cli)] {
             // v3.0.11: a SUCCESSFUL call never says 参数不可用.
             assert!(
-                !row.contains("参数不可用"),
+                !row.contains("parameters unavailable"),
                 "{side} {name}: a successful call must never say 参数不可用: {row:?}"
             );
             assert!(
-                row.contains("已完成"),
+                row.contains(" done"),
                 "{side} {name}: with no object name the row names the call and its state: {row:?}"
             );
             assert!(
-                !row.contains("失败") && !row.contains("failed"),
+                !row.contains("failed") && !row.contains("failed"),
                 "{side} {name}: status is ok, so the row must carry no failure mark: {row:?}"
             );
         }
@@ -238,16 +240,17 @@ fn a_failed_row_reads_the_same_on_both_sides() {
     let table = web("tool_text.js");
     let js = web("tool_card.js");
     let script = format!(
-        "var self = {{}};\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('run_shell', {{\"command\":\"make\"}}, 'error', 'boom'));"
+        "var self = {{}};
+var currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('run_shell', {{\"command\":\"make\"}}, 'error', 'boom'));"
     );
     let gui = common::eval(&script);
     // R24-A: a failed call says why on the SAME line, and both front ends
     // say it the same way - one table, two front ends.
     let cli = close_cli::tool_row::tool_row_text("run_shell", r#"{"command":"make"}"#, false, Some("boom"));
     assert_eq!(cli, gui);
-    assert_eq!(cli, "make · 失败：boom");
-    assert!(cli.contains("失败"), "{cli}");
-    assert!(!cli.contains("已执行"), "a failed call must not claim completion: {cli}");
+    assert_eq!(cli, "make · failed: boom");
+    assert!(cli.contains("failed"), "{cli}");
+    assert!(!cli.contains("Ran "), "a failed call must not claim completion: {cli}");
     assert!(!cli.contains('\n'), "one line, always: {cli}");
 }
 
@@ -260,7 +263,8 @@ fn a_failed_exec_row_shows_the_exit_code_and_no_output_amount_on_both_sides() {
     let js = web("tool_card.js");
     let result = "exit_code=7\nstdout:\nline 1\nline 2\nline 3\n[output truncated, original_length=1234]";
     let script = format!(
-        "var self = {{}};\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('run_shell', {{\"command\":\"make\"}}, 'error', {result:?}));"
+        "var self = {{}};
+var currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('run_shell', {{\"command\":\"make\"}}, 'error', {result:?}));"
     );
     let gui = common::eval(&script);
     let cli = close_cli::tool_row::tool_row_text(
@@ -270,10 +274,10 @@ fn a_failed_exec_row_shows_the_exit_code_and_no_output_amount_on_both_sides() {
         Some(result),
     );
     assert_eq!(gui, cli, "GUI and CLI must agree on a failed exec row");
-    assert_eq!(gui, "make · 失败：退出码 7", "got: {gui:?}");
-    assert!(!gui.contains("已执行"), "failed exec claimed completion: {gui:?}");
+    assert_eq!(gui, "make · failed: exit 7", "got: {gui:?}");
+    assert!(!gui.contains("Ran "), "failed exec claimed completion: {gui:?}");
     assert!(!gui.contains("1234"), "failed row leaked an output amount: {gui:?}");
-    assert!(!gui.contains("行"), "failed row leaked a line count: {gui:?}");
+    assert!(!gui.contains(" lines"), "failed row leaked a line count: {gui:?}");
 }
 
 /// v3.1.1: a failed read whose RESULT text contains several lines (and could
@@ -285,14 +289,15 @@ fn a_failed_read_with_a_multi_line_result_never_prints_a_line_count_on_both_side
     let result = "Error: io error\nline 2\nline 3\nline 4";
     let args = r#"{"path":"/tmp/a.txt"}"#;
     let script = format!(
-        "var self = {{}};\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('read_file', {args}, 'error', {result:?}));"
+        "var self = {{}};
+var currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('read_file', {args}, 'error', {result:?}));"
     );
     let gui = common::eval(&script);
     let cli = close_cli::tool_row::tool_row_text("read_file", args, false, Some(result));
     assert_eq!(gui, cli);
-    assert_eq!(gui, "a.txt · 失败：io error", "got: {gui:?}");
-    assert!(!gui.contains("全文件"), "failed read claimed a whole-file count: {gui:?}");
-    assert!(!gui.contains("3 行") && !gui.contains("4 行"), "line count leaked: {gui:?}");
+    assert_eq!(gui, "a.txt · failed: io error", "got: {gui:?}");
+    assert!(!gui.contains(" all "), "failed read claimed a whole-file count: {gui:?}");
+    assert!(!gui.contains("3 lines") && !gui.contains("4 lines"), "line count leaked: {gui:?}");
 }
 
 /// v3.0.9: every built-in tool's FAILED row names the object + failure reason
@@ -347,6 +352,7 @@ fn every_builtin_tool_failed_row_says_object_and_reason_only() {
     let script = format!(
         r#"
 var self = {{}};
+var currentLang = 'en';
 {table}
 {js}
 var cases = [{cases}];
@@ -398,16 +404,16 @@ print(out.join(String.fromCharCode(10)));
         );
         assert_eq!(gui_ok, cli_ok, "{name}: GUI and CLI disagree on the ok row");
         for (side, row) in [("gui", gui_err), ("cli", cli_err.as_str())] {
-            assert!(row.contains("失败"), "{side} {name}: failed row must say 失败: {row:?}");
+            assert!(row.contains("failed"), "{side} {name}: failed row must say 失败: {row:?}");
             assert!(
-                !row.contains("已"),
+                !row.contains(" done") && !row.contains("Edited ") && !row.contains("Read file ") && !row.contains("Ran "),
                 "{side} {name}: a failed row must not claim completion: {row:?}"
             );
             assert!(
                 !row.chars().any(|c| c.is_ascii_digit()),
                 "{side} {name}: a failed row must not carry a number derived from the error text: {row:?}"
             );
-            assert!(!row.contains("全文件"), "{side} {name}: derived line count leaked: {row:?}");
+            assert!(!row.contains(" all "), "{side} {name}: derived line count leaked: {row:?}");
             assert!(!row.contains('\n'), "{side} {name}: not one line: {row:?}");
             assert!(row.chars().count() <= 80, "{side} {name}: too long: {row:?}");
         }
@@ -416,7 +422,7 @@ print(out.join(String.fromCharCode(10)));
                 !row.trim().is_empty(),
                 "{side} {name}: success row became empty: {row:?}"
             );
-            assert!(!row.contains("失败"), "{side} {name}: ok row marked failed: {row:?}");
+            assert!(!row.contains("failed"), "{side} {name}: ok row marked failed: {row:?}");
         }
     }
 
@@ -425,7 +431,8 @@ print(out.join(String.fromCharCode(10)));
     let png_args = r#"{"path":"/Users/example/workspace/astra-video/out/v2-700.png"}"#;
     let png_err = "Error: binary file not supported by read_file; use screenshot/vision path instead";
     let gui = common::eval(&format!(
-        "var self = {{}};\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('read_file', {png_args}, 'error', {png_err:?}));",
+        "var self = {{}};
+var currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('read_file', {png_args}, 'error', {png_err:?}));",
         table = table,
         js = js,
         png_args = png_args,
@@ -433,10 +440,10 @@ print(out.join(String.fromCharCode(10)));
     ));
     let cli = close_cli::tool_row::tool_row_text("read_file", png_args, false, Some(png_err));
     assert_eq!(gui, cli, "read_file PNG failure must read identically on both sides");
-    assert!(gui.starts_with("v2-700.png · 失败："), "got: {gui:?}");
-    assert!(!gui.contains("已读取"), "got: {gui:?}");
-    assert!(!gui.contains("全文件"), "got: {gui:?}");
-    assert!(!gui.contains("1 行"), "got: {gui:?}");
+    assert!(gui.starts_with("v2-700.png · failed: "), "got: {gui:?}");
+    assert!(!gui.contains("Read file"), "got: {gui:?}");
+    assert!(!gui.contains(" all "), "got: {gui:?}");
+    assert!(!gui.contains("1 lines"), "got: {gui:?}");
 }
 
 /// v3.0.9 success path unchanged: the same read_file with a real one-line
@@ -447,14 +454,15 @@ fn read_file_success_row_still_counts_its_result() {
     let js = web("tool_card.js");
     let args = r#"{"path":"/tmp/a.txt"}"#;
     let gui = common::eval(&format!(
-        "var self = {{}};\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('read_file', {args}, 'ok', 'hello'));",
+        "var self = {{}};
+var currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('read_file', {args}, 'ok', 'hello'));",
         table = table,
         js = js,
         args = args
     ));
     let cli = close_cli::tool_row::tool_row_text("read_file", args, true, Some("hello"));
     assert_eq!(gui, cli);
-    assert_eq!(gui, "已读取文件 a.txt 全文件 1 行");
+    assert_eq!(gui, "Read file a.txt all 1 lines");
 }
 
 /// The run summary is the same sentence the GUI header prints.
@@ -464,13 +472,14 @@ fn the_run_summary_is_the_same_sentence() {
     // R24-D: the files a run looked at come before the commands it ran.
     assert_eq!(
         close_cli::tool_row::receipt_for(&calls),
-        "查看 1 个文件，执行 2 条命令"
+        "viewed 1 files, ran 2 commands"
     );
     // ... and the GUI builds it from the same table.
     let table = web("tool_text.js");
     let js = web("tool_card.js");
     let script = format!(
-        "var self = {{}};\n{table}\n{js}\nprint(self.CloseToolCard.summaryLine({{run: 2, read: 1}}));"
+        "var self = {{}};
+var currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.summaryLine({{run: 2, read: 1}}));"
     );
     assert_eq!(common::eval(&script), close_cli::tool_row::receipt_for(&calls));
 }
@@ -533,6 +542,7 @@ fn every_builtin_tool_prints_one_sentence_in_every_state() {
     let script = format!(
         r#"
 var self = {{}};
+var currentLang = 'en';
 {table}
 {js}
 var cases = [{cases}];
@@ -595,6 +605,7 @@ fn every_builtin_tool_with_empty_arguments_says_the_same_thing() {
     let script = format!(
         r#"
 var self = {{}};
+var currentLang = 'en';
 {table}
 {js}
 var cases = [{cases}];
@@ -619,13 +630,13 @@ print(out.join(String.fromCharCode(10)));
         }
         // Whatever the sentence, an unreadable argument object is not a failure.
         assert!(
-            !gui[i].contains("失败") && !cli.contains("失败"),
+            !gui[i].contains("failed") && !cli.contains("failed"),
             "{name}: an unreadable argument object is not a failed call: gui {:?} cli {cli:?}",
             gui[i]
         );
         // v3.0.11: a successful call never says 参数不可用 on either side.
         assert!(
-            !gui[i].contains("参数不可用") && !cli.contains("参数不可用"),
+            !gui[i].contains("parameters unavailable") && !cli.contains("parameters unavailable"),
             "{name}: success must never say 参数不可用: gui {:?} cli {cli:?}",
             gui[i]
         );
@@ -641,7 +652,8 @@ fn a_long_row_is_truncated_the_same_way_on_both_sides() {
     let args = r#"{"command":"cargo test --workspace --all-features --no-default-features -- --test-threads=1 --nocapture --exact some::long::test::name"}"#;
     for status in ["ok", "error"] {
         let script = format!(
-            "var self = {{}};\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('run_shell', {args}, {status:?}, 'boom'));"
+            "var self = {{}};
+var currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('run_shell', {args}, {status:?}, 'boom'));"
         );
         let gui = common::eval(&script);
         let cli = close_cli::tool_row::tool_row_text(
@@ -652,7 +664,7 @@ fn a_long_row_is_truncated_the_same_way_on_both_sides() {
         );
         assert_eq!(gui, cli, "a cut row must cut the same way ({status})");
         assert!(gui.chars().count() <= 80, "the row is capped at 80: {gui:?}");
-        assert!(gui.ends_with('…') || gui.contains("失败"), "the cut is at the tail: {gui:?}");
+        assert!(gui.ends_with('…') || gui.contains("failed"), "the cut is at the tail: {gui:?}");
     }
 }
 
@@ -664,6 +676,7 @@ fn an_unknown_tool_with_no_summary_names_the_call_on_both_sides() {
     let script = format!(
         r#"
 var self = {{}};
+var currentLang = 'en';
 {table}
 {js}
 print(self.CloseToolCard.toolLine('some_future_tool', '{{"x":1}}', 'ok', null));
@@ -672,7 +685,7 @@ print(self.CloseToolCard.toolLine('some_future_tool', '{{"x":1}}', 'ok', null));
     let gui = common::eval(&script);
     let cli = close_cli::tool_row::tool_row_text("some_future_tool", r#"{"x":1}"#, true, None);
     assert_eq!(gui, cli);
-    assert_eq!(gui, "some_future_tool 已完成");
+    assert_eq!(gui, "some_future_tool done");
 }
 
 /// The run summary, the turn receipt and the rate: zero counts included.
@@ -683,6 +696,7 @@ fn the_run_summary_and_turn_receipt_agree_even_when_they_are_empty() {
     let script = format!(
         r#"
 var self = {{}};
+var currentLang = 'en';
 {table}
 {js}
 print(JSON.stringify({{
@@ -702,19 +716,19 @@ print(JSON.stringify({{
     assert_eq!(close_cli::tool_row::receipt_for(&[]), "");
     assert_eq!(
         close_cli::tool_row::receipt_for(&[("run_shell", 1), ("run_shell", 1), ("read_file", 1)]),
-        "查看 1 个文件，执行 2 条命令"
+        "viewed 1 files, ran 2 commands"
     );
-    assert_eq!(close_cli::tool_row::turn_receipt_text(1200), "共执行 1 秒");
-    assert_eq!(close_cli::tool_row::turn_receipt_text(475000), "共执行 7 分 55 秒");
+    assert_eq!(close_cli::tool_row::turn_receipt_text(1200), "1s total");
+    assert_eq!(close_cli::tool_row::turn_receipt_text(475000), "7m 55s total");
     assert_eq!(close_cli::tool_row::turn_receipt_text(0), "");
 
     // ... and the browser's own JSON must carry the identical values.
     for expect in [
         "\"zero\":\"\"",
-        "\"one\":\"查看 1 个文件，执行 2 条命令\"",
+        "\"one\":\"viewed 1 files, ran 2 commands\"",
         "\"rate\":\"304 token/s\"",
-        "\"t1200\":\"共执行 1 秒\"",
-        "\"t475000\":\"共执行 7 分 55 秒\"",
+        "\"t1200\":\"1s total\"",
+        "\"t475000\":\"7m 55s total\"",
         "\"t0\":\"\"",
     ] {
         assert!(gui.contains(expect), "the GUI lost {expect}: {gui}");
@@ -754,7 +768,8 @@ fn one_gui_line(name: &str, args_json: &str, status: &str, result_js: &str) -> S
     let table = web("tool_text.js");
     let js = web("tool_card.js");
     let script = format!(
-        "var self = {{}};\n{table}\n{js}\nprint(self.CloseToolCard.toolLine({name:?}, {args_json}, {status:?}, {result_js}));"
+        "var self = {{}};
+var currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.toolLine({name:?}, {args_json}, {status:?}, {result_js}));"
     );
     common::eval(&script).trim().to_string()
 }
@@ -789,8 +804,8 @@ fn v311_screenshot_preview_renders_the_same_row_on_both_sides() {
     let gui = one_gui_line("write_file", &args, "ok", &format!("{SCREENSHOT_RESULT:?}"));
     assert_eq!(gui, cli, "one call, two sentences");
     assert!(gui.contains("theo-town-web.html"), "lost the file name: {gui:?}");
-    assert!(!gui.contains("参数不可用"), "success must never say 参数不可用: {gui:?}");
-    assert!(gui.starts_with("已编辑 "), "{gui:?}");
+    assert!(!gui.contains("parameters unavailable"), "success must never say 参数不可用: {gui:?}");
+    assert!(gui.starts_with("Edited "), "{gui:?}");
 }
 
 /// A prefix that truly cannot be parsed (no path inside) but the call
@@ -802,9 +817,9 @@ fn v311_unparseable_preview_success_takes_result_name_only_on_both_sides() {
     let gui = one_gui_line("write_file", &args, "ok", &format!("{SCREENSHOT_RESULT:?}"));
     assert_eq!(gui, cli, "one call, two sentences");
     assert!(gui.contains("theo-town-web.html"), "lost the result file name: {gui:?}");
-    assert!(!gui.contains("参数不可用"), "success must never say 参数不可用: {gui:?}");
+    assert!(!gui.contains("parameters unavailable"), "success must never say 参数不可用: {gui:?}");
     assert!(!gui.contains("18046"), "no number is taken from the result: {gui:?}");
-    assert_eq!(gui, "已编辑 theo-town-web.html ? ?");
+    assert_eq!(gui, "Edited theo-town-web.html ? ?");
 }
 
 /// Failure keeps the 3.0.9 rule on both sides: object (if the prefix has it)
@@ -815,16 +830,16 @@ fn v311_failed_preview_remnant_matches_on_both_sides() {
     let cli = close_cli::tool_row::tool_row_text("write_file", &args, false, Some("Error: permission denied"));
     let gui = one_gui_line("write_file", &args, "error", r#""Error: permission denied""#);
     assert_eq!(gui, cli, "one call, two sentences");
-    assert_eq!(gui, "theo-town-web.html · 失败：permission denied");
-    assert!(!gui.contains("已编辑"), "{gui:?}");
-    assert!(!gui.contains("参数不可用"), "{gui:?}");
+    assert_eq!(gui, "theo-town-web.html · failed: permission denied");
+    assert!(!gui.contains("Edited "), "{gui:?}");
+    assert!(!gui.contains("parameters unavailable"), "{gui:?}");
 
     // No path in the prefix: the failed row names the tool + reason only.
     let truncated = screenshot_preview_truncated();
     let cli2 = close_cli::tool_row::tool_row_text("write_file", &truncated, false, Some("Error: permission denied"));
     let gui2 = one_gui_line("write_file", &truncated, "error", r#""Error: permission denied""#);
     assert_eq!(gui2, cli2, "one call, two sentences");
-    assert_eq!(gui2, "write_file · 失败：permission denied");
+    assert_eq!(gui2, "write_file · failed: permission denied");
 }
 
 /// read_file's REAL schema fields (start_line/end_line) and the legacy
@@ -833,11 +848,11 @@ fn v311_failed_preview_remnant_matches_on_both_sides() {
 #[test]
 fn v311_read_file_range_is_the_same_sentence_on_both_sides() {
     let cases: [(&str, &str); 5] = [
-        (r#"{"path":"/tmp/a.txt","start_line":12,"end_line":40}"#, "已读取文件 a.txt 行 12–40"),
-        (r#"{"path":"/tmp/a.txt","start_line":12}"#, "已读取文件 a.txt 行 12–…"),
-        (r#"{"path":"/tmp/a.txt","end_line":40}"#, "已读取文件 a.txt 行 1–40"),
-        (r#"{"path":"/tmp/a.txt","offset":12,"limit":29}"#, "已读取文件 a.txt 行 12–40"),
-        (r#"{"path":"/tmp/a.txt","offset":0,"limit":0}"#, "已读取文件 a.txt 行 0–0"),
+        (r#"{"path":"/tmp/a.txt","start_line":12,"end_line":40}"#, "Read file a.txt lines 12–40"),
+        (r#"{"path":"/tmp/a.txt","start_line":12}"#, "Read file a.txt lines 12–…"),
+        (r#"{"path":"/tmp/a.txt","end_line":40}"#, "Read file a.txt lines 1–40"),
+        (r#"{"path":"/tmp/a.txt","offset":12,"limit":29}"#, "Read file a.txt lines 12–40"),
+        (r#"{"path":"/tmp/a.txt","offset":0,"limit":0}"#, "Read file a.txt lines 0–0"),
     ];
     let mut bad: Vec<String> = Vec::new();
     for (args, expected) in cases {
@@ -857,15 +872,15 @@ fn v311_read_file_range_is_the_same_sentence_on_both_sides() {
 #[test]
 fn v311_unknown_tool_summary_matches_gui() {
     let cases: [(&str, &str); 9] = [
-        (r#"{"command":"ls -la"}"#, "工具 $ ls -la"),
-        (r#"{"cmd":"pwd"}"#, "工具 $ pwd"),
-        (r#"{"path":"/tmp/a.py","command":"ls"}"#, "工具 $ ls"),
-        (r#"{"code":"x = 1"}"#, "工具 code: x = 1"),
-        (r#"{"pattern":"TODO"}"#, "工具 pattern: TODO"),
-        (r#"{"query":"find thing"}"#, "工具 query: find thing"),
-        (r#"{"goal":"ship it"}"#, "工具 ship it"),
-        (r#"{"task":"do it"}"#, "工具 do it"),
-        (r#"{"options":{"deep":true}}"#, "some_future_tool 已完成"),
+        (r#"{"command":"ls -la"}"#, "Tool $ ls -la"),
+        (r#"{"cmd":"pwd"}"#, "Tool $ pwd"),
+        (r#"{"path":"/tmp/a.py","command":"ls"}"#, "Tool $ ls"),
+        (r#"{"code":"x = 1"}"#, "Tool code: x = 1"),
+        (r#"{"pattern":"TODO"}"#, "Tool pattern: TODO"),
+        (r#"{"query":"find thing"}"#, "Tool query: find thing"),
+        (r#"{"goal":"ship it"}"#, "Tool ship it"),
+        (r#"{"task":"do it"}"#, "Tool do it"),
+        (r#"{"options":{"deep":true}}"#, "some_future_tool done"),
     ];
     let mut bad: Vec<String> = Vec::new();
     for (args, expected) in cases {

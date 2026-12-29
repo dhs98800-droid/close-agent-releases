@@ -10,6 +10,10 @@
 //!   └───────────────────────────┘
 
 pub mod app;
+/// v5.0.0: activity blocks (turn folds + live summary). Declared here instead
+/// of lib.rs so the binary and the #[path] test harnesses share one module.
+#[path = "../activity.rs"]
+pub mod activity;
 pub mod commands;
 pub mod panels;
 pub mod render;
@@ -186,8 +190,8 @@ pub fn run_tui() -> anyhow::Result<()> {
 
     let mut app = App::new(to_agent, from_agent, ui);
     app.cancel_flag = cancel_flag;
-    // v3.2: follow CLOSE_LANG / LC_ALL / LANG for the TUI chrome.
-    app.lang = close_cli::i18n::detect();
+    // v5.0.0: the terminal front end is English-only in every environment.
+    app.lang = close_cli::i18n::Lang::En;
     // Conversations live in the app's database, so the sidebar and the terminal
     // see one list. A database that cannot be opened is not fatal: the TUI
     // still runs, it just cannot list or resume. The reason goes to `notice`
@@ -452,6 +456,23 @@ fn register_worker_provider(
     }
 }
 
+/// Parse a narration wire event: `{"type":"narration","text":"..."}` (with
+/// optional identity fields). Returns the non-empty text.
+pub(crate) fn parse_narration_json(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    if let Some(t) = v.get("type").and_then(|x| x.as_str()) {
+        if t != "narration" {
+            return None;
+        }
+    }
+    let text = v.get("text")?.as_str()?.trim();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
+    }
+}
+
 /// v4.3.1: store one buffered reasoning segment as an assistant row carrying
 /// the `reasoning` column (the GUI's shape), so history replay keeps the
 /// per-step order between Thinking blocks and tool rows.
@@ -556,6 +577,24 @@ fn agent_worker(
 
     let tx_trace = tx.clone();
     let tx_delta = tx.clone();
+    // v5.0.0: model self-narration. `[SAY] ...` lines are extracted from the
+    // streamed text before it reaches the transcript; the rest is ordinary
+    // Delta. SayGuard applies the per-turn cap and near-duplicate filter.
+    let say_stream = std::sync::Arc::new(parking_lot::Mutex::new(
+        close_core::narration::SayStream::new(),
+    ));
+    let say_guard = std::sync::Arc::new(parking_lot::Mutex::new(
+        close_core::narration::SayGuard::default(),
+    ));
+    let say_stream_delta = say_stream.clone();
+    let say_guard_delta = say_guard.clone();
+    let tx_narration = tx.clone();
+    // v5.1.0: visible text streamed in the current step, buffered so a tool
+    // boundary can persist it BEFORE the tool row (history replay keeps prose
+    // and tool rows interleaved in true arrival order, matching the GUI).
+    let persist_buf: std::sync::Arc<parking_lot::Mutex<String>> =
+        std::sync::Arc::new(parking_lot::Mutex::new(String::new()));
+    let persist_buf_start = persist_buf.clone();
     let tx_reasoning = tx.clone();
     // v4.3.1: the reasoning segment in flight. Flushed into the session at
     // every tool-call boundary and at turn end, so replay keeps each step's
@@ -610,12 +649,34 @@ fn agent_worker(
         let session_cell = session_cell.clone();
         let rows = tool_rows.clone();
         let reasoning_buf = reasoning_buf.clone();
+        let persist_buf = persist_buf.clone();
+        let tx_start = tx.clone();
         move |call_id, name, args| {
+            // v5.0.0: tell the UI a call STARTED before the session guard, so
+            // a brand-new conversation also gets a live "Reading x" summary.
+            let _ = tx_start.send(AgentEvent::ToolCallStarted {
+                tool: name.to_string(),
+                args: args.to_string(),
+            });
             let session = session_cell.lock().clone();
             if session.is_empty() {
                 return;
             }
             persist_reasoning_segment(&db, &session, &reasoning_buf);
+            // v5.1.0: persist the assistant paragraph that streamed before this
+            // call BEFORE inserting the tool row, so the session database keeps
+            // text -> tool -> text order on replay.
+            {
+                let text = {
+                    let mut b = persist_buf.lock();
+                    std::mem::take(&mut *b)
+                };
+                let text = close_core::agent::strip_done_markers(text);
+                if !text.trim().is_empty() {
+                    let ts = crate::parity::now_iso();
+                    let _ = db.add_message(&session, "assistant", &text, None, &ts);
+                }
+            }
             let meta = serde_json::json!([{
                 "name": name,
                 "status": "running",
@@ -637,8 +698,8 @@ fn agent_worker(
         let rows = tool_rows.clone();
         move |call_id, name, args, status, ms, result| {
         // v3.1.1: carry the SAME bounded result preview the GUI receives, so a
-        // failed row prints "失败：<reason>" (and a successful row carries the
-        // same derived counts) instead of a bare "失败".
+        // failed row prints "failed: <reason>" (and a successful row carries
+        // the same derived counts) instead of a bare "failed".
         let _ = tx_trace.send(AgentEvent::ToolCall(
             name.to_string(),
             args.to_string(),
@@ -688,7 +749,21 @@ fn agent_worker(
     })
     // P-fix: stream model output live into the TUI.
     .with_text_delta(move |text| {
-        let _ = tx_delta.send(AgentEvent::Delta(text.to_string()));
+        let (visible, notes) = say_stream_delta.lock().push(text);
+        if !visible.is_empty() {
+            {
+                let mut b = persist_buf.lock();
+                if b.len() < 200_000 {
+                    b.push_str(&visible);
+                }
+            }
+            let _ = tx_delta.send(AgentEvent::Delta(visible));
+        }
+        for raw in notes {
+            if let Some(note) = say_guard_delta.lock().admit(&raw) {
+                let _ = tx_narration.send(AgentEvent::Narration(note));
+            }
+        }
     })
     // v4.3.0: stream the model's reasoning/thinking deltas too, in their own
     // block, instead of dropping them at the worker boundary.
@@ -743,6 +818,8 @@ fn agent_worker(
     // the terminal status row, mirroring the GUI's loop-state chip.
     .with_event_sink({
         let tx_loop = tx.clone();
+        let seen_narration_calls =
+            std::sync::Arc::new(parking_lot::Mutex::new(std::collections::HashSet::<String>::new()));
         move |json: &str| {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
                 return;
@@ -783,11 +860,25 @@ fn agent_worker(
                         started: true,
                     });
                 }
+                Some("narration") => {
+                    // v5.0.0: model-authored narration side note. Dedupe by
+                    // call_id when the transport supplies one; the App also
+                    // dedupes by text and caps the count per turn.
+                    let call_id = v.get("call_id").and_then(|x| x.as_str()).unwrap_or("");
+                    if !call_id.is_empty() {
+                        let mut seen = seen_narration_calls.lock();
+                        if !seen.insert(call_id.to_string()) {
+                            return;
+                        }
+                    }
+                    if let Some(text) = parse_narration_json(json) {
+                        let _ = tx_loop.send(AgentEvent::Narration(text));
+                    }
+                }
                 _ => {}
             }
         }
     });
-
     // Announce ready
     let _ = tx.send(AgentEvent::Status(format!(
         "Ready · model={} · provider={} · tools={}",
@@ -966,6 +1057,10 @@ fn agent_worker(
                     close_core::agent::build_verify_threshold(&user_msg),
                 );
                 let _ = tx.send(AgentEvent::Thinking);
+                // Each turn gets a fresh narration stream + anti-spam guard.
+                *say_stream.lock() = close_core::narration::SayStream::new();
+                *say_guard.lock() = close_core::narration::SayGuard::default();
+                persist_buf_start.lock().clear();
                 let start = std::time::Instant::now();
                 // v4.0.0 (P1-2): open the turn in the session event log before
                 // any model request or tool body.
@@ -974,6 +1069,25 @@ fn agent_worker(
                 }
 
                 let outcome = agent.run_continued(history.clone(), &user_msg);
+                // v5.1.0: the final paragraph is persisted by the screen at
+                // Done/Cancelled/Error; only tool-boundary paragraphs are
+                // flushed here. Drop the remaining buffer so it cannot leak
+                // into the next turn.
+                persist_buf_start.lock().clear();
+                // v5.0.0: release whatever the narration stream still holds
+                // (an unclosed final `[SAY]` line becomes a note, the rest is
+                // visible text) before the terminal event is announced.
+                {
+                    let (visible, notes) = say_stream.lock().finish();
+                    if !visible.is_empty() {
+                        let _ = tx.send(AgentEvent::Delta(visible));
+                    }
+                    for raw in notes {
+                        if let Some(note) = say_guard.lock().admit(&raw) {
+                            let _ = tx.send(AgentEvent::Narration(note));
+                        }
+                    }
+                }
                 // v4.3.1: persist the reasoning segment that led to the final
                 // answer before Done/Error/Cancelled is announced, mirroring
                 // the tool-call boundary flush above.
@@ -1467,7 +1581,7 @@ mod agent_config_tests {
         assert_eq!(ac.max_steps, usize::MAX);
     }
 
-    /// v4.0.3: the reported "CLI 跑着跑着自己停了" was a 30-minute turn
+    /// v4.0.3: the reported "CLI stopped by itself" was a 30-minute turn
     /// deadline armed from `AgentConfig::default()` (1800 s) while
     /// `[tools] max_turn_secs = 0` (no limit) never reached the terminal
     /// agent. The same config must mean the same turn ceiling in the terminal
@@ -1491,7 +1605,7 @@ mod agent_config_tests {
 
     // ---- v1.1.16: the thinking toggle -------------------------------------
     //
-    // Reported as "模型现在不会思考了". The profile's `reasoning`/`effort` were
+    // Reported as "the model stopped thinking". The profile's `reasoning`/`effort` were
     // read by the app and never by the terminal, so the same config produced a
     // thinking app and a non-thinking terminal.
 
@@ -1646,7 +1760,7 @@ mod agent_config_tests {
         assert_eq!(ac.reasoning_effort, Some(ReasoningEffort::High));
     }
 
-    /// v4.0.4: the reported "CLI 里 max_tokens 根本没映射进来". The terminal
+    /// v4.0.4: the reported "max_tokens is not mapped in the CLI at all". The terminal
     /// must map [model].max_tokens / temperature / max_steps and every
     /// [tools]/[model] runtime field the GUI maps, with zero kept verbatim.
     ///
@@ -2002,9 +2116,28 @@ mod g07_worker_helpers {
                 .unwrap_or(0)
         ));
         std::fs::create_dir_all(&dir).unwrap();
+        // v5.0.0: BUILDING THE REGISTRY LOADS CONFIG AND PLUGIN SERVICES. Without
+        // these overrides this helper read the developer's real config (keychain
+        // refs included) and left a cached config + an active service tree behind
+        // for later tests in this binary; the next worker test then blocked on
+        // keychain resolution while installing tools and missed its Ready timeout.
+        // Isolate this build exactly like the other env-touching tests here.
+        let _lock = super::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let prev_home = std::env::var_os("CLOSE_CODE_HOME");
+        let prev_data = std::env::var_os("CLOSE_CODE_DATA_DIR");
+        let prev_keyring = std::env::var_os("CLOSE_CODE_KEYRING");
+        std::env::set_var("CLOSE_CODE_HOME", &dir);
+        std::env::set_var("CLOSE_CODE_DATA_DIR", dir.join("data"));
+        std::env::set_var("CLOSE_CODE_KEYRING", "memory");
+        close_core::config::Config::invalidate_cache();
         let db = close_gui::db::Db::open_at(&dir.join("t.db")).expect("temp db");
         let state = close_cli::shared::state_from_db(db);
-        close_cli::shared::build_registry(state, Arc::new(ProviderRegistry::new()))
+        let registry = close_cli::shared::build_registry(state, Arc::new(ProviderRegistry::new()));
+        match prev_home { Some(v) => std::env::set_var("CLOSE_CODE_HOME", v), None => std::env::remove_var("CLOSE_CODE_HOME") }
+        match prev_data { Some(v) => std::env::set_var("CLOSE_CODE_DATA_DIR", v), None => std::env::remove_var("CLOSE_CODE_DATA_DIR") }
+        match prev_keyring { Some(v) => std::env::set_var("CLOSE_CODE_KEYRING", v), None => std::env::remove_var("CLOSE_CODE_KEYRING") }
+        close_core::config::Config::invalidate_cache();
+        registry
     }
 
     #[test]

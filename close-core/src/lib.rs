@@ -4,7 +4,7 @@
 //! agent ReAct loop, compiler supervisor, and skill store.
 
 /// Core version
-pub const CORE_VERSION: &str = "4.5.0";
+pub const CORE_VERSION: &str = "5.1.0";
 
 /// Test-only helpers.
 #[cfg(test)]
@@ -104,6 +104,9 @@ pub mod document_kit;
 pub mod session_query;
 pub mod provider;
 pub mod agent;
+/// v5.0.0: model-authored narration side notes: inline tag parser, sanitisation,
+/// per-turn anti-spam guard and the unmapped-event hint.
+pub mod narration;
 /// v3.0.6: the per-turn dead-end ledger that makes failure change the next
 /// attempt instead of repeating it (see the module docs for the papers).
 pub mod strategy;
@@ -275,6 +278,8 @@ pub mod memory_store;
 /// v3.1.2: memory_write/memory_search/memory_list/memory_delete tools shared by
 /// every front end (GUI, CLI, TUI).
 pub mod memory_tools;
+/// v5.0.0: Atelier (local Super Agent paradigm) P0 deterministic kernel.
+pub mod atelier;
 
 #[cfg(test)]
 mod version_tests {

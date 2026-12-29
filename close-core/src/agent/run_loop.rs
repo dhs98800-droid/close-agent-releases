@@ -213,6 +213,9 @@ impl Agent {
             .as_ref()
             .map(|a| crate::advisor::AdvisorPolicy::new(a.config().clone()));
         let mut steps = 0usize;
+        // v5.0.0: invitations offered to the model this turn (tools outside the
+        // built-in activity table). Capped by narration::invite_allowed (2/turn).
+        let mut turn_invites: usize = 0usize;
         // v1.1.22: the step of the last advisor consult (0 = never). Used for
         // the "one consult per step" rule without touching steps itself.
         let mut last_advisor_step = 0usize;
@@ -3286,6 +3289,52 @@ impl Agent {
                             reminders.push(ChatMessage::user(notice.message));
                             if resets_stall {
                                 no_progress.note_intervention();
+                            }
+                        }
+                        // v5.0.0: invitation for a tool OUTSIDE the built-in
+                        // activity table (MCP, plugin, self-evolved tools). It is
+                        // appended to the model-facing tool result only; the UI
+                        // and stored row keep the raw result. Deduped per session
+                        // per tool name, at most 2 per turn / 10 per session, and
+                        // skipped for sub-agents, denied/pending approvals and
+                        // results that contain a credential shape.
+                        if !is_sub_agent && !crate::narration::is_builtin_tool(&call.name) {
+                            let lowered = result.1.to_ascii_lowercase();
+                            let denied_or_pending = lowered.contains("awaiting approval")
+                                || lowered.contains("approval denied")
+                                || lowered.contains("approval timed out")
+                                || result.1.contains("[guard")
+                                || lowered.contains("cancelled by user");
+                            // A tool result above the pruner head+tail budget is the
+                            // compaction pruner's input: its contract keeps the head
+                            // and the tail verbatim (4096 + marker + 1024 code
+                            // points), so appending a framework line to it would
+                            // change the tail bytes the pruner promises to preserve.
+                            // Skip the invitation for those (the tool still counts
+                            // as an external tool in the activity summary).
+                            let invite_size_ok = user_result.chars().count() <= 4_096;
+                            if invite_size_ok
+                                && !denied_or_pending
+                                && !crate::narration::contains_secret_shape(&user_result)
+                            {
+                                let invite_session = if !self.config.session_id.is_empty() {
+                                    self.config.session_id.clone()
+                                } else if !self.config.task_id.is_empty() {
+                                    self.config.task_id.clone()
+                                } else {
+                                    self.call_nonce.clone()
+                                };
+                                let invite_key = format!("tool:{}", call.name);
+                                if crate::narration::invite_allowed(
+                                    &invite_session,
+                                    &invite_key,
+                                    &mut turn_invites,
+                                ) {
+                                    user_result.push('\n');
+                                    user_result.push_str(&crate::narration::tool_invitation(
+                                        &call.name,
+                                    ));
+                                }
                             }
                         }
                         messages.push(ChatMessage::tool(

@@ -49,7 +49,7 @@ pub fn render_app(f: &mut Frame, app: &mut App) {
     // The wordmark sits above the brand line, never instead of it: the one-line
     // `>_ Close Agent (v…)` is still the thing you grep for.
     let header = if fits_wordmark(f.area()) { 4 } else { 1 };
-    // The plan strip is one line of status (`计划 3/7`) that expands to the
+    // The plan strip is one line of status (`Plan 3/7`) that expands to the
     // steps. While it is expanded the task-list panel stands down, so the same
     // plan is never drawn twice.
     let plan = plan_height(app);
@@ -195,7 +195,7 @@ pub fn plan_height(app: &App) -> u16 {
     }
 }
 
-/// 「• 计划 3/7 · Enter 展开」 and, expanded, the steps underneath.
+/// "• Plan 3/7 · Enter to expand" and, expanded, the steps underneath.
 fn render_plan_strip(f: &mut Frame, area: Rect, app: &App) {
     let ui = &app.ui;
     let done = app.todos.iter().filter(|t| t.status == "completed").count();
@@ -237,23 +237,20 @@ fn render_plan_strip(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
-/// How one transcript row is drawn after the filter and the receipt fold.
+/// How one transcript row is drawn after the / filter.
+#[derive(PartialEq, Eq)]
 enum Row {
-    /// Drawn as a message or a single tool call.
+    /// Drawn as a message, a block head or a single tool/reasoning row.
     Shown,
-    /// Removed by the / filter, or folded into the receipt above it.
+    /// Removed by the / filter.
     Hidden,
-    /// The one line a run of tool calls collapses into.
-    Receipt(String),
 }
 
-/// Decide every row's fate in one pass.
-///
-/// The filter runs first so a receipt folds the calls that survived it; folding
-/// then groups *consecutive* tool rows, which is how a turn's calls arrive.
+/// Apply the / filter to every timeline item in one pass. Fold decisions now
+/// live on the turn's ActivityBlock (see `render_transcript`).
 fn row_plan(app: &App, timeline: &[TimelineItem<'_>]) -> Vec<Row> {
     let query = app.filter.to_lowercase();
-    let mut rows: Vec<Row> = timeline
+    timeline
         .iter()
         .map(|item| {
             if matches_query(item, &query) {
@@ -262,40 +259,11 @@ fn row_plan(app: &App, timeline: &[TimelineItem<'_>]) -> Vec<Row> {
                 Row::Hidden
             }
         })
-        .collect();
-    if app.receipt_expanded {
-        return rows;
-    }
-    let mut i = 0usize;
-    while i < timeline.len() {
-        if !matches!(timeline[i], TimelineItem::Tool(_)) {
-            i += 1;
-            continue;
-        }
-        let mut end = i;
-        while end + 1 < timeline.len() && matches!(timeline[end + 1], TimelineItem::Tool(_)) {
-            end += 1;
-        }
-        let mut calls: Vec<(&str, u64)> = Vec::new();
-        for k in i..=end {
-            if let (Row::Shown, TimelineItem::Tool(t)) = (&rows[k], &timeline[k]) {
-                calls.push((t.tool.as_str(), t.ms));
-            }
-        }
-        // One call is not a run: it already reads as one line, so folding it
-        // would only add a second gesture to reach the same text.
-        if calls.len() >= 2 {
-            rows[i] = Row::Receipt(receipt_for_lang(app.lang, &calls));
-            for row in rows.iter_mut().take(end + 1).skip(i + 1) {
-                *row = Row::Hidden;
-            }
-        }
-        i = end + 1;
-    }
-    rows
+        .collect()
 }
 
-/// Case-insensitive match over a message body or a tool's name/arguments.
+/// Case-insensitive match over a message body, a tool's name/arguments, a
+/// reasoning block or a narration note.
 fn matches_query(item: &TimelineItem<'_>, query: &str) -> bool {
     if query.is_empty() {
         return true;
@@ -306,6 +274,7 @@ fn matches_query(item: &TimelineItem<'_>, query: &str) -> bool {
             t.tool.to_lowercase().contains(query) || t.args.to_lowercase().contains(query)
         }
         TimelineItem::Reasoning(r) => r.text.to_lowercase().contains(query),
+        TimelineItem::Narration(n) => n.to_lowercase().contains(query),
     }
 }
 
@@ -345,10 +314,11 @@ pub fn diff_kind(line: &str) -> DiffKind {
 /// row keeps its line's colour instead of being re-classified from a wrapped
 /// fragment.
 pub fn diff_rows(text: &str, width: usize) -> Vec<(DiffKind, String)> {
-    diff_rows_lang(close_cli::i18n::Lang::Zh, text, width)
+    diff_rows_lang(close_cli::i18n::Lang::En, text, width)
 }
 
-/// Language-aware diff rows; zh is byte-identical to the legacy helper.
+/// Language-accepting diff rows; the terminal is English-only, so every
+/// locale resolves to the English remainder note.
 pub fn diff_rows_lang(lang: close_cli::i18n::Lang, text: &str, width: usize) -> Vec<(DiffKind, String)> {
     let src: Vec<&str> = text.lines().collect();
     let mut out: Vec<(DiffKind, String)> = Vec::new();
@@ -451,8 +421,8 @@ mod v2_tests {
         // glob_files is a search, exactly as the GUI's summaryCat classifies it,
         // so the same five calls produce the same sentence on both screens.
         // R24-D: the files a run looked at come BEFORE the commands it ran,
-        // and the class reads 查看 (view).
-        assert_eq!(receipt_for(&calls), "查看 2 个文件，执行 2 条命令，搜索 1 次");
+        // and the class reads "viewed" (view).
+        assert_eq!(receipt_for(&calls), "viewed 2 files, ran 2 commands, 1 searches");
     }
 
     /// A zero-count class is a template, not a report.
@@ -460,18 +430,18 @@ mod v2_tests {
     fn a_receipt_omits_categories_it_did_not_use() {
         assert_eq!(
             receipt_for(&[("web_search", 500), ("some_future_tool", 500)]),
-            "搜索 1 次，其他 1 项"
+            "1 searches, 1 other"
         );
-        assert_eq!(receipt_for(&[("read_file", 400)]), "查看 1 个文件");
+        assert_eq!(receipt_for(&[("read_file", 400)]), "viewed 1 files");
         assert_eq!(receipt_for(&[]), "", "nothing happened, nothing to say");
     }
 
-    /// The turn's own receipt is the bar's, and it says 共执行 X 分 Y 秒.
+    /// The turn's own receipt is the bar's, in English.
     #[test]
     fn the_turn_receipt_speaks_minutes_and_seconds() {
         assert_eq!(turn_receipt_text(0), "");
-        assert_eq!(turn_receipt_text(1_200), "共执行 1 秒");
-        assert_eq!(turn_receipt_text(475_000), "共执行 7 分 55 秒");
+        assert_eq!(turn_receipt_text(1_200), "1s total");
+        assert_eq!(turn_receipt_text(475_000), "7m 55s total");
     }
 
     /// Collapsed it is one row; expanded it is the header plus the steps, and
@@ -482,13 +452,13 @@ mod v2_tests {
         a.todos = todos();
         assert_eq!(plan_height(&a), 1);
         let f = frame_of(&mut a, 80, 24);
-        assert!(f.iter().any(|l| l.contains("计划 1/3")), "{f:?}");
+        assert!(f.iter().any(|l| l.contains("Plan 1/3")), "{f:?}");
         assert!(f.iter().any(|l| l.contains("Task list")), "the checklist is still the detail");
 
         a.plan_expanded = true;
         assert_eq!(plan_height(&a), 4);
         let f = frame_of(&mut a, 80, 24);
-        assert!(f.iter().any(|l| l.contains("计划 1/3")), "{f:?}");
+        assert!(f.iter().any(|l| l.contains("Plan 1/3")), "{f:?}");
         assert!(f.iter().any(|l| l.contains("live thing")), "the steps expand: {f:?}");
         assert!(
             !f.iter().any(|l| l.contains("Task list")),
@@ -510,7 +480,7 @@ mod v2_tests {
         a.plan_expanded = true;
         assert_eq!(plan_height(&a), 1 + PLAN_ROWS as u16);
         let f = frame_of(&mut a, 80, 30);
-        assert!(f.iter().any(|l| l.contains("还有 8 项")), "{f:?}");
+        assert!(f.iter().any(|l| l.contains("… 8 more")), "{f:?}");
         assert!(f.iter().any(|l| l.contains("step 7")), "{f:?}");
         assert!(
             !f.iter().any(|l| l.trim().ends_with("step 8")),
@@ -525,9 +495,9 @@ mod v2_tests {
         assert_eq!(plan_height(&a), 0);
         let f = frame_of(&mut a, 80, 20);
         let all = f.join("\n");
-        assert!(!all.contains("计划"), "{all}");
-        assert!(!all.contains("执行"), "{all}");
-        assert!(!all.contains("共 "), "{all}");
+        assert!(!all.contains("Plan"), "{all}");
+        assert!(!all.contains("Ran "), "{all}");
+        assert!(!all.contains(" total"), "{all}");
     }
 
     /// `+`/`-` are the diff; `+++`/`---` are hunk headers and stay context.
@@ -553,7 +523,7 @@ mod v2_tests {
         assert!(rows.len() <= DIFF_MAX_LINES, "{} rows", rows.len());
         let last = rows.last().unwrap();
         assert_eq!(last.0, DiffKind::Context);
-        assert!(last.1.contains("还有"), "the tail must be counted: {:?}", last.1);
+        assert!(last.1.contains("more lines"), "the tail must be counted: {:?}", last.1);
         assert!(rows[..rows.len() - 1].iter().all(|(k, _)| *k == DiffKind::Added));
     }
 
@@ -595,20 +565,21 @@ mod v2_tests {
         let f = frame_of(&mut a, 160, 24);
         let receipt = f
             .iter()
-            .find(|l| l.contains("执行 1 条命令"))
+            .find(|l| l.contains("Ran 1 command"))
             .unwrap_or_else(|| panic!("no receipt: {f:?}"));
-        assert!(receipt.contains("查看 2 个文件"), "{receipt}");
+        assert!(receipt.contains("Read 2 files"), "{receipt}");
+        assert!(receipt.contains("e expand"), "{receipt}");
         // R6: the run header carries no duration; the bar does.
-        assert!(!receipt.contains("秒"), "{receipt}");
+        assert!(!receipt.contains(" total"), "{receipt}");
         assert!(
-            !f.iter().any(|l| l.contains("已读取文件 notes.txt")),
+            !f.iter().any(|l| l.contains("Read file notes.txt")),
             "the calls are folded, not listed: {f:?}"
         );
 
         a.receipt_expanded = true;
         let f = frame_of(&mut a, 160, 24);
-        assert!(f.iter().any(|l| l.contains("已读取文件 notes.txt")), "{f:?}");
-        assert!(f.iter().any(|l| l.contains("已读取文件 other.txt")), "{f:?}");
+        assert!(f.iter().any(|l| l.contains("Read file notes.txt")), "{f:?}");
+        assert!(f.iter().any(|l| l.contains("Read file other.txt")), "{f:?}");
     }
 
     /// One call must not grow a fold: it already reads as one line.
@@ -617,8 +588,8 @@ mod v2_tests {
         let mut a = app();
         a.push_tool_for_test("read_file", r#"{"path":"notes.txt"}"#, true, 12);
         let f = frame_of(&mut a, 80, 20);
-        assert!(f.iter().any(|l| l == "↳ 已读取文件 notes.txt"), "{f:?}");
-        assert!(!f.join("\n").contains("执行"), "{f:?}");
+        assert!(f.iter().any(|l| l == "↳ Read file notes.txt"), "{f:?}");
+        assert!(!f.join("\n").contains("Ran"), "{f:?}");
     }
 
     /// 80 columns with every element on screen at once: the frame must not
@@ -650,7 +621,7 @@ mod v2_tests {
             a.push_tool_for_test("read_file", &format!(r#"{{"path":"{name}"}}"#), true, 500);
         }
         let f = frame_of(&mut a, 200, 24);
-        let hits: Vec<&String> = f.iter().filter(|l| l.contains("查看 3 个文件")).collect();
+        let hits: Vec<&String> = f.iter().filter(|l| l.contains("Read 3 files")).collect();
         assert_eq!(hits.len(), 1, "one row, one receipt: {f:?}");
     }
 
@@ -665,7 +636,7 @@ mod v2_tests {
         ];
         a.plan_expanded = true;
         let f = frame_of(&mut a, 80, 24);
-        assert!(f.iter().any(|l| l.contains("计划 0/2")), "{f:?}");
+        assert!(f.iter().any(|l| l.contains("Plan 0/2")), "{f:?}");
         for (y, row) in f.iter().enumerate() {
             assert!(
                 crate::style::display_width(row) <= 80,
@@ -983,31 +954,407 @@ fn render_brand(f: &mut Frame, area: Rect, app: &App) {
 
 // ------------------------------------------------------------ transcript
 
+/// Index of the activity block an item belongs to (the last block whose
+/// started_seq is <= the item's seq).
+fn block_of_seq(blocks: &[crate::tui::activity::ActivityBlock], seq: u64) -> Option<usize> {
+    let mut found = None;
+    for (i, b) in blocks.iter().enumerate() {
+        if b.started_seq <= seq {
+            found = Some(i);
+        } else {
+            break;
+        }
+    }
+    found
+}
+
+fn block_is_open(app: &App, b: &crate::tui::activity::ActivityBlock) -> bool {
+    app.receipt_expanded || !b.fold.folded
+}
+
+/// One Thinking block: label + the dim ∴ body.
+fn push_reasoning(
+    lines: &mut Vec<Line<'static>>,
+    r: &crate::tui::app::ReasoningLogEntry,
+    ui: &Style,
+    w: usize,
+) {
+    if r.text.trim().is_empty() {
+        return;
+    }
+    if !lines.is_empty() {
+        lines.push(Line::raw(""));
+    }
+    lines.push(Line::from(Span::styled("Thinking", dim(ui))));
+    push_block(lines, &r.text, "∴ ", "  ", w, dim(ui), dim(ui));
+}
+
+/// One tool row plus its wrapped payload, shared by the normal transcript and
+/// the expanded activity sections.
+fn push_tool(
+    lines: &mut Vec<Line<'static>>,
+    app: &App,
+    t: &ToolLogEntry,
+    ui: &Style,
+    w: usize,
+) {
+    let icon = row_icon(&t.tool);
+    let budget = w.saturating_sub(style::display_width(icon) + 1);
+    let text = tool_row_text_lang_width(
+        app.lang.tool_table(),
+        &t.tool,
+        &t.args,
+        t.ok,
+        t.result.as_deref(),
+        budget,
+    );
+    let text = fit_row(&text, budget);
+    let (verb, rest) = match text.split_once(' ') {
+        Some((v, r)) => (v.to_string(), r.to_string()),
+        None => (text.clone(), String::new()),
+    };
+    let mut head = vec![
+        Span::styled(format!("{icon} "), dim(ui)),
+        Span::styled(verb, dim(ui)),
+    ];
+    if !rest.is_empty() {
+        head.push(Span::styled(
+            format!(" {rest}"),
+            if t.ok { ink(ui) } else { err(ui) },
+        ));
+    }
+    lines.push(Line::from(head));
+    let body = diff_body(&t.args)
+        .unwrap_or_else(|| tool_payload_width(&t.args, w.saturating_sub(4).max(8)));
+    if !body.trim().is_empty() {
+        for (i, (kind, seg)) in diff_rows_lang(app.lang, &body, w.saturating_sub(4).max(8))
+            .into_iter()
+            .enumerate()
+        {
+            let lead = if i == 0 { "  └ " } else { "    " };
+            let body_style = match kind {
+                DiffKind::Added => ok(ui),
+                DiffKind::Removed => err(ui),
+                DiffKind::Context => dim(ui),
+            };
+            lines.push(Line::from(vec![
+                Span::styled(lead, dim(ui)),
+                Span::styled(seg, body_style),
+            ]));
+        }
+    }
+}
+
+/// One item inside a contiguous activity segment.
+#[derive(Clone, Copy)]
+enum SegItem<'a> {
+    Tool(&'a ToolLogEntry),
+    Think(&'a crate::tui::app::ReasoningLogEntry),
+}
+
+/// A contiguous run of tool/reasoning rows in one turn's activity block.
+/// v5.1.0: segments are what keep prose, thinking and tool blocks in true
+/// arrival order — each run is drawn where it happened instead of every tool
+/// of the turn being hoisted to the first tool's position (which pushed text
+/// written between two tool calls below the whole tool list).
+struct Seg {
+    bi: usize,
+    items: Vec<usize>,
+    shown_start: Option<usize>,
+}
+
+/// Display-only block for one segment: its own counts, the turn's fold choice,
+/// and (on the turn's last segment only) the turn status and live activity.
+fn segment_display_block(
+    turn: &crate::tui::activity::ActivityBlock,
+    timeline: &[TimelineItem<'_>],
+    seg: &Seg,
+    status_for_seg: bool,
+    live_for_seg: Option<&crate::tui::activity::LiveActivity>,
+) -> crate::tui::activity::ActivityBlock {
+    let mut b = crate::tui::activity::ActivityBlock::new(&turn.session_id, turn.started_seq);
+    b.key = turn.key.clone();
+    b.fold = turn.fold;
+    b.status = if status_for_seg {
+        turn.status
+    } else {
+        crate::tui::activity::TurnStatus::Completed
+    };
+    for &idx in &seg.items {
+        match &timeline[idx] {
+            TimelineItem::Tool(t) => b.tool_finished(&t.tool, &t.args, t.ok, t.result.as_deref()),
+            TimelineItem::Reasoning(r) => {
+                if !r.text.trim().is_empty() {
+                    b.record_think_seg();
+                }
+            }
+            _ => {}
+        }
+    }
+    b.live = live_for_seg.cloned();
+    b
+}
+
+/// Expanded body of one segment, in true arrival order. Consecutive items of
+/// the same class share a heading (Edits · N / Reads · N / Commands · N /
+/// Thinking · N); a class change starts a new heading, so thinking never jumps
+/// over a tool call that preceded it.
+fn emit_tool_batch(
+    lines: &mut Vec<Line<'static>>,
+    app: &App,
+    batch: &[&ToolLogEntry],
+    ui: &Style,
+    w: usize,
+) {
+    // One contiguous run of tool calls (no thinking/text between them) keeps
+    // the compact fixed class order of the folded summary; only thinking
+    // entries split batches, so thinking and tools stay in true arrival order.
+    let mut stats = crate::tui::activity::ActivityBlock::new("", 0);
+    for t in batch {
+        stats.tool_finished(&t.tool, &t.args, t.ok, t.result.as_deref());
+    }
+    for cls in crate::tui::activity::Class::ORDER {
+        let cat: Vec<&ToolLogEntry> = batch
+            .iter()
+            .copied()
+            .filter(|t| crate::tui::activity::classify(&t.tool) == cls)
+            .collect();
+        if cat.is_empty() {
+            continue;
+        }
+        let n = match cls {
+            crate::tui::activity::Class::Edit => stats.stats.files_edited.len().max(cat.len()),
+            crate::tui::activity::Class::Read => stats.stats.files_read.len().max(cat.len()),
+            _ => cat.len(),
+        };
+        lines.push(Line::from(Span::styled(
+            format!(
+                "  └ {} · {}",
+                crate::tui::activity::act_text(cls.section_key(), &[]),
+                n
+            ),
+            dim(ui),
+        )));
+        match cls {
+            crate::tui::activity::Class::Edit => {
+                for (path, st) in &stats.stats.files_edited {
+                    lines.push(Line::from(Span::styled(
+                        format!("    {}", crate::tui::activity::file_edit_line(path, st)),
+                        ink(ui),
+                    )));
+                }
+            }
+            crate::tui::activity::Class::Read => {
+                for path in &stats.stats.files_read {
+                    lines.push(Line::from(Span::styled(
+                        format!("    {}", path.trim()),
+                        ink(ui),
+                    )));
+                }
+            }
+            _ => {}
+        }
+        for t in cat {
+            if !lines.is_empty() {
+                lines.push(Line::raw(""));
+            }
+            push_tool(lines, app, t, ui, w);
+        }
+    }
+}
+
+fn push_segment_sections(
+    lines: &mut Vec<Line<'static>>,
+    app: &App,
+    turn: &crate::tui::activity::ActivityBlock,
+    timeline: &[TimelineItem<'_>],
+    seg: &Seg,
+    is_last_seg: bool,
+    ui: &Style,
+    w: usize,
+) {
+    let items: Vec<SegItem<'_>> = seg
+        .items
+        .iter()
+        .filter_map(|&idx| match &timeline[idx] {
+            TimelineItem::Tool(t) => Some(SegItem::Tool(t)),
+            TimelineItem::Reasoning(r) if !r.text.trim().is_empty() => Some(SegItem::Think(r)),
+            _ => None,
+        })
+        .collect();
+    let mut k = 0usize;
+    while k < items.len() {
+        if matches!(items[k], SegItem::Think(_)) {
+            let start = k;
+            while k < items.len() && matches!(items[k], SegItem::Think(_)) {
+                k += 1;
+            }
+            let run = &items[start..k];
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "  └ {} · {}",
+                    crate::tui::activity::act_text("act.section.think", &[]),
+                    run.len()
+                ),
+                dim(ui),
+            )));
+            for item in run {
+                if let SegItem::Think(r) = item {
+                    push_reasoning(lines, r, ui, w);
+                }
+            }
+        } else {
+            let mut batch: Vec<&ToolLogEntry> = Vec::new();
+            while k < items.len() {
+                if let SegItem::Tool(t) = items[k] {
+                    batch.push(t);
+                    k += 1;
+                } else {
+                    break;
+                }
+            }
+            emit_tool_batch(lines, app, &batch, ui, w);
+        }
+    }
+    if is_last_seg && !turn.stats.modules.is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!(
+                "  └ {}",
+                crate::tui::activity::act_text(
+                    "act.section.modules",
+                    &[("n", &turn.stats.modules.len().to_string())]
+                )
+            ),
+            dim(ui),
+        )));
+        for (m, n) in &turn.stats.modules {
+            lines.push(Line::from(Span::styled(
+                format!("    {}", crate::tui::activity::module_line(m, *n)),
+                ink(ui),
+            )));
+        }
+    }
+}
+
 fn render_transcript(f: &mut Frame, area: Rect, app: &mut App) {
     let ui = &app.ui;
     let w = area.width as usize;
     let mut lines: Vec<Line<'static>> = Vec::new();
 
-    // Two presentation decisions are taken per row before anything is drawn:
-    // the `/` filter hides non-matching rows, and a run of tool calls folds
-    // into one receipt. Both need look-ahead, so they are computed first.
+    // The / filter hides non-matching rows; fold decisions live on each turn's
+    // ActivityBlock. v5.1.0: a block is drawn as one segment per contiguous
+    // Tool/Reasoning run, at that run's true timeline position.
     let timeline = app.timeline();
     let rows = row_plan(app, &timeline);
-    for (idx, item) in timeline.into_iter().enumerate() {
-        match &rows[idx] {
-            Row::Hidden => continue,
-            Row::Receipt(text) => {
-                if !lines.is_empty() {
-                    lines.push(Line::raw(""));
+    let item_block = |it: &TimelineItem<'_>| -> Option<usize> {
+        match it {
+            TimelineItem::Tool(t) => block_of_seq(&app.activity_blocks, t.seq),
+            TimelineItem::Reasoning(r) => block_of_seq(&app.activity_blocks, r.seq),
+            _ => None,
+        }
+    };
+    let mut segs: Vec<Seg> = Vec::new();
+    let mut seg_of_item: Vec<Option<usize>> = vec![None; timeline.len()];
+    let mut i = 0usize;
+    while i < timeline.len() {
+        let Some(bi) = item_block(&timeline[i]) else {
+            i += 1;
+            continue;
+        };
+        if !app
+            .activity_blocks
+            .get(bi)
+            .map(|b| b.is_block_mode())
+            .unwrap_or(false)
+        {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        let mut items = Vec::new();
+        while j < timeline.len() {
+            match item_block(&timeline[j]) {
+                Some(b2) if b2 == bi => {
+                    items.push(j);
+                    j += 1;
                 }
-                lines.push(Line::from(vec![
-                    Span::styled("• ", dim(ui)),
-                    Span::styled(text.clone(), bold_ink(ui)),
-                    Span::styled(close_cli::i18n::t(app.lang, "tui.receipt.expand"), dim(ui)),
-                ]));
+                _ => break,
+            }
+        }
+        let shown_start = items.iter().copied().find(|&k| rows[k] == Row::Shown);
+        let si = segs.len();
+        for &k in &items {
+            seg_of_item[k] = Some(si);
+        }
+        segs.push(Seg { bi, items, shown_start });
+        i = j;
+    }
+    let last_seg_for_block = |bi: usize| -> Option<usize> {
+        segs.iter()
+            .enumerate()
+            .filter(|(_, s)| s.bi == bi)
+            .map(|(si, _)| si)
+            .max()
+    };
+    let seg_ends_at_tail = |si: usize| -> bool {
+        segs.get(si)
+            .and_then(|s| s.items.last().copied())
+            .map(|last| last + 1 == timeline.len())
+            .unwrap_or(false)
+    };
+    let block_has_activity = |bi: usize| -> bool {
+        segs.iter().any(|s| s.bi == bi)
+            || app
+                .tool_log
+                .iter()
+                .any(|t| block_of_seq(&app.activity_blocks, t.seq) == Some(bi))
+            || app
+                .reasoning_log
+                .iter()
+                .any(|r| block_of_seq(&app.activity_blocks, r.seq) == Some(bi))
+    };
+
+    for (idx, item) in timeline.iter().enumerate() {
+        if rows[idx] == Row::Hidden {
+            continue;
+        }
+        if let Some(si) = seg_of_item[idx] {
+            let seg = &segs[si];
+            if seg.shown_start != Some(idx) {
                 continue;
             }
-            Row::Shown => {}
+            let bi = seg.bi;
+            let turn = app.activity_blocks[bi].clone();
+            let is_last_seg = last_seg_for_block(bi) == Some(si);
+            let tail = seg_ends_at_tail(si);
+            let live_here = if is_last_seg && tail {
+                turn.live.as_ref()
+            } else {
+                None
+            };
+            let display = segment_display_block(&turn, &timeline, seg, is_last_seg, live_here);
+            if !lines.is_empty() {
+                lines.push(Line::raw(""));
+            }
+            let open = block_is_open(app, &turn);
+            let focused = app.focused_block == Some(bi);
+            let lead = if focused { "❯ " } else { "• " };
+            let hint = if open { " · e collapse" } else { " · e expand" };
+            let summary = display.summary();
+            let head_style = if focused {
+                bold_ink(ui).add_modifier(Modifier::REVERSED)
+            } else {
+                bold_ink(ui)
+            };
+            lines.push(Line::from(vec![
+                Span::styled(lead, accent(ui)),
+                Span::styled(summary, head_style),
+                Span::styled(hint, dim(ui)),
+            ]));
+            if open {
+                push_segment_sections(&mut lines, app, &turn, &timeline, seg, is_last_seg, ui, w);
+            }
+            continue;
         }
         if !lines.is_empty() {
             lines.push(Line::raw(""));
@@ -1023,80 +1370,58 @@ fn render_transcript(f: &mut Frame, area: Rect, app: &mut App) {
                     push_block(&mut lines, text, "✗ ", "  ", w, err(ui), ink(ui));
                 }
             },
-            TimelineItem::Reasoning(r) => {
-                // v4.3.1: one Thinking block per reasoning segment, placed at
-                // its arrival seq (before the tool call / answer it led to).
-                if !r.text.trim().is_empty() {
+            TimelineItem::Reasoning(r) => push_reasoning(&mut lines, r, ui, w),
+            TimelineItem::Tool(t) => push_tool(&mut lines, app, t, ui, w),
+            TimelineItem::Narration(n) => {
+                // v5.0.0: a quiet model side note, distinct from tool rows.
+                push_block(&mut lines, n, "  ✎ Note: ", "            ", w, dim(ui), dim(ui));
+            }
+        }
+    }
+
+    // Trailing live head: a tool/thinking step that just started AFTER text
+    // already on screen has no timeline row yet. Draw it at the tail (below the
+    // text, never above it) instead of hoisting the live summary to an older
+    // activity segment.
+    if let Some(bi) = app.activity_blocks.len().checked_sub(1) {
+        let turn = app.activity_blocks[bi].clone();
+        if let Some(live) = turn.live.as_ref() {
+            let answer_live = live.kind == "answer";
+            if !answer_live && turn.is_block_mode() && block_has_activity(bi) {
+                let already_at_tail = segs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.bi == bi)
+                    .max_by_key(|(_, s)| s.items.last().copied().unwrap_or(0))
+                    .map(|(si, _)| seg_ends_at_tail(si))
+                    .unwrap_or(false);
+                if !already_at_tail {
+                    let mut display = crate::tui::activity::ActivityBlock::new(
+                        &turn.session_id,
+                        turn.started_seq,
+                    );
+                    display.key = turn.key.clone();
+                    display.fold = turn.fold;
+                    display.status = turn.status;
+                    display.live = Some(live.clone());
                     if !lines.is_empty() {
                         lines.push(Line::raw(""));
                     }
-                    lines.push(Line::from(Span::styled("Thinking", dim(ui))));
-                    push_block(&mut lines, &r.text, "∴ ", "  ", w, dim(ui), dim(ui));
-                }
-            }
-            TimelineItem::Tool(t) => {
-                // v3.0 R6-C: the row is the SAME sentence the GUI prints — one
-                // template table, two front ends — with a character standing in
-                // for the icon. One line, cut at the tail, never wrapped.
-                // v4.3.1: the cut follows the terminal's current column width
-                // (the same columns crossterm/ratatui report on every OS): a
-                // wider window shows more before the ellipsis.
-                let icon = row_icon(&t.tool);
-                let budget = w.saturating_sub(style::display_width(icon) + 1);
-                let text = tool_row_text_lang_width(
-                    app.lang.tool_table(),
-                    &t.tool,
-                    &t.args,
-                    t.ok,
-                    t.result.as_deref(),
-                    budget,
-                );
-                let text = fit_row(&text, budget);
-                // The verb is a ghost and the object is ink, the same two
-                // weights the row uses in the GUI. The separator belongs to the
-                // styled run: a bare `Span::raw(" ")` is skipped by ratatui.
-                let (verb, rest) = match text.split_once(' ') {
-                    Some((v, r)) => (v.to_string(), r.to_string()),
-                    None => (text.clone(), String::new()),
-                };
-                let mut head = vec![
-                    Span::styled(format!("{icon} "), dim(ui)),
-                    Span::styled(verb, dim(ui)),
-                ];
-                if !rest.is_empty() {
-                    head.push(Span::styled(
-                        format!(" {rest}"),
-                        if t.ok { ink(ui) } else { err(ui) },
-                    ));
-                }
-                lines.push(Line::from(head));
-
-                // The payload sits under a dim elbow, wrapped with a four-column
-                // continuation indent — the reference TUI's `  └ ` / `    ` pair.
-                // A patch is shown as its own lines; everything else keeps the
-                // flattened `key: value` payload.
-                let body = diff_body(&t.args)
-                    .unwrap_or_else(|| tool_payload_width(&t.args, w.saturating_sub(4).max(8)));
-                if !body.trim().is_empty() {
-                    // `+`/`-` lines are a diff and take the palette's existing
-                    // success/failure colours; everything else stays dim. The
-                    // cap lives in `diff_rows`: one patch must not swallow the
-                    // frame.
-                    for (i, (kind, seg)) in diff_rows_lang(app.lang, &body, w.saturating_sub(4).max(8))
-                        .into_iter()
-                        .enumerate()
-                    {
-                        let lead = if i == 0 { "  └ " } else { "    " };
-                        let body_style = match kind {
-                            DiffKind::Added => ok(ui),
-                            DiffKind::Removed => err(ui),
-                            DiffKind::Context => dim(ui),
-                        };
-                        lines.push(Line::from(vec![
-                            Span::styled(lead, dim(ui)),
-                            Span::styled(seg, body_style),
-                        ]));
-                    }
+                    let open = block_is_open(app, &turn);
+                    let focused = app.focused_block == Some(bi);
+                    let lead = if focused { "❯ " } else { "• " };
+                    let hint = if open { " · e collapse" } else { " · e expand" };
+                    let summary = display.summary();
+                    let head_style = if focused {
+                        bold_ink(ui).add_modifier(Modifier::REVERSED)
+                    } else {
+                        bold_ink(ui)
+                    };
+                    lines.push(Line::from(vec![
+                        Span::styled(lead, accent(ui)),
+                        Span::styled(summary, head_style),
+                        Span::styled(hint, dim(ui)),
+                    ]));
                 }
             }
         }
@@ -1474,7 +1799,7 @@ fn render_footer(f: &mut Frame, area: Rect, app: &App) {
     let keys = if app.mode == Mode::Insert {
         "  Enter send · Alt+Enter newline · Esc cancel".to_string()
     } else {
-        "  i type · ? help · / filter · Space fold · j k scroll · s sessions · , settings · q quit"
+        "  i type · ? help · / filter · [ ] block · e fold · Space all · j k scroll · s sessions · , settings · q quit"
             .to_string()
     };
     f.render_widget(
@@ -1489,7 +1814,7 @@ fn render_footer(f: &mut Frame, area: Rect, app: &App) {
 /// `run_event_loop`), so the terminal cursor is only the caret: it has to sit
 /// on the character the next keystroke will land on, not at the end of the key
 /// hints, and it is what an IME anchors its candidate window to. Parking it on
-/// the footer instead produced `q quit读一下 notes.txt` on the last row before
+/// the footer instead produced `q quit<draft text>` on the last row before
 /// v1.1.10.
 pub fn composer_cursor(app: &App, area: Rect) -> (u16, u16) {
     let footer = footer_height(app);
@@ -1528,7 +1853,9 @@ fn render_help(f: &mut Frame, app: &App) {
         ("i", "type a message (start with / for a command)"),
         ("/", "filter the transcript — Esc clears the query"),
         ("Tab (/)", "complete a slash command"),
-        ("Space / Enter", "fold tool receipts; Enter expands the plan strip"),
+        ("Space / Enter", "fold or expand every activity block; Enter expands the plan strip"),
+        ("[ ]", "focus the previous / next activity block"),
+        ("e", "fold or expand the focused block (Space / Enter toggle all)"),
         ("j k", "move through the transcript (arrows, PgUp/PgDn)"),
         ("Enter", "send"),
         ("empty Enter", "cancel"),
@@ -1798,7 +2125,7 @@ mod tests {
             .map(|y| {
                 // A double-width glyph owns two buffer cells; the second one is
                 // left as the default space, so joining cell symbols verbatim
-                // would read `读 一 下`. Skip the continuation cell.
+                // would read `a b c`. Skip the continuation cell.
                 let mut line = String::new();
                 let mut skip = false;
                 for x in 0..w {
@@ -1992,21 +2319,21 @@ mod tests {
         let mut a = app();
         a.model_name = "deepseek-chat".into();
         a.tool_count = 40;
-        a.push_msg_for_test(MessageRole::User, "读一下 notes.txt");
+        a.push_msg_for_test(MessageRole::User, "read notes.txt");
         a.push_tool_for_test("read_file", r#"{"path":"notes.txt"}"#, true, 12);
-        a.push_msg_for_test(MessageRole::Assistant, "三件事。");
+        a.push_msg_for_test(MessageRole::Assistant, "three things.");
         let f = frame_of(&mut a, 80, 20);
         // Rows 0-2 are the wordmark, row 3 the one-line brand it sits above.
         assert_eq!(f[0].chars().count(), f[1].chars().count(), "ragged wordmark");
         assert!(f[0].starts_with("█▀▀"), "{}", f[0]);
         assert!(f[0].ends_with("█▀▀"), "the last letter must be an `e`: {}", f[0]);
         assert!(f[3].starts_with(">_ Close Agent (v"), "{}", f[3]);
-        assert_eq!(f[4], "▌ 读一下 notes.txt");
+        assert_eq!(f[4], "▌ read notes.txt");
         // The separator between verb and target must survive: a bare raw space
         // is skipped by the buffer diff, so the subject slides one column left
         // and the line reads `Readnotes.txt`.
-        assert_eq!(f[6], "↳ 已读取文件 notes.txt");
-        assert_eq!(f[8], "• 三件事。");
+        assert_eq!(f[6], "↳ Read file notes.txt");
+        assert_eq!(f[8], "• three things.");
         assert_eq!(f[5].trim(), "", "blocks are separated by one blank line");
         assert!(f[19].contains("i type · ? help"), "{}", f[19]);
         // The status line used to be written and never drawn.
@@ -2095,8 +2422,8 @@ mod tests {
         });
         let f = frame_of(&mut a, 80, 20);
         let all = f.join("\n");
-        assert!(all.contains("make · 失败：退出码 7"), "reason missing:\n{all}");
-        assert!(!all.contains("已执行"), "failed exec claimed completion:\n{all}");
+        assert!(all.contains("make · failed: exit 7"), "reason missing:\n{all}");
+        assert!(!all.contains("Ran cargo"), "failed exec claimed completion:\n{all}");
         assert!(!all.contains("1234"), "failed row leaked output amount:\n{all}");
     }
 
@@ -2151,17 +2478,17 @@ mod tests {
         let mut a = app();
         let (tx, _rx) = std::sync::mpsc::channel();
         a.apply_event(crate::tui::AgentEvent::Ask {
-            question: "要删除哪一份备份？".into(),
-            options: vec!["旧的那份".into(), "全部".into()],
+            question: "Which backup should be deleted?".into(),
+            options: vec!["the old one".into(), "all of them".into()],
             reply: tx,
         });
         let f = frame_of(&mut a, 80, 24);
         let all = f.join("\n");
-        assert!(all.contains("问题 1/1"), "{all}");
-        assert!(all.contains("要删除哪一份备份？"), "{all}");
-        assert!(all.contains("1. 旧的那份"), "{all}");
-        assert!(all.contains("2. 全部"), "{all}");
-        assert!(all.contains("Enter 提交回答"), "{all}");
+        assert!(all.contains("Question 1/1"), "{all}");
+        assert!(all.contains("Which backup should be deleted?"), "{all}");
+        assert!(all.contains("1. the old one"), "{all}");
+        assert!(all.contains("2. all of them"), "{all}");
+        assert!(all.contains("Enter submit answer"), "{all}");
     }
 
     /// the reference TUI's plan-cell order: the live step first, finished steps last.
@@ -2271,26 +2598,26 @@ mod tests {
         // R6-C: the same sentence the GUI prints, from the same table.
         assert_eq!(
             tool_row_text("read_file", r#"{"path":"work/notes.txt"}"#, true, None),
-            "已读取文件 notes.txt"
+            "Read file notes.txt"
         );
         assert_eq!(
             tool_row_text("read_file", r#"{"path":"a.js","offset":12,"limit":29}"#, true, None),
-            "已读取文件 a.js 行 12–40"
+            "Read file a.js lines 12–40"
         );
         assert_eq!(
             tool_row_text("run_shell", r#"{"command":"cargo test --workspace"}"#, true, None),
-            "已执行 cargo test --workspace"
+            "Ran cargo test --workspace"
         );
         // v3.0 R7-A: the counts the call carried, and a count it did not
         // carry is `?`. A write_file may overwrite, and its payload does not
         // say what it replaced, so the removed count is unknown, not zero.
         assert_eq!(
             tool_row_text("write_file", r#"{"path":"/tmp/X","content":"a\nb\nc"}"#, true, None),
-            "已编辑 X +3 ?"
+            "Edited X +3 ?"
         );
         assert_eq!(
             tool_row_text("create_file", r#"{"path":"/tmp/X","content":"a\nb\nc"}"#, true, None),
-            "已编辑 X +3 -0"
+            "Edited X +3 -0"
         );
     }
 
@@ -2305,10 +2632,10 @@ mod tests {
             false,
             Some("Error: exit code 1"),
         );
-        // v3.0.9: a failed row names the object + reason, never 已执行.
-        assert_eq!(row, "make · 失败：exit code 1");
+        // v3.0.9: a failed row names the object + reason, never "Ran".
+        assert_eq!(row, "make · failed: exit code 1");
         assert!(!row.contains('\n'), "one line, always: {row}");
-        assert!(!row.contains("返回"), "the terminal has no 返回 line: {row}");
+        assert!(!row.contains("returned"), "the terminal has no returned line: {row}");
         assert!(!row.contains("✓"), "the terminal has no status glyph: {row}");
     }
 
@@ -2327,25 +2654,25 @@ mod tests {
             let ok_row = tool_row_text(tool, args, true, None);
             assert_eq!(
                 ok_row,
-                format!("{tool} 已完成"),
-                "a successful call without arguments names the call, not 参数不可用: {ok_row}"
+                format!("{tool} done"),
+                "a successful call without arguments names the call, not parameters unavailable: {ok_row}"
             );
             assert!(
-                !ok_row.contains("参数不可用"),
+                !ok_row.contains("parameters unavailable"),
                 "a successful call must not say parameters are unavailable: {ok_row}"
             );
             assert!(!ok_row.contains("{}"), "{tool} printed an empty object: {ok_row}");
 
             let fail_row = tool_row_text(tool, args, false, Some("Error: boom"));
             assert!(
-                fail_row.contains("参数不可用"),
+                fail_row.contains("parameters unavailable"),
                 "{tool} without arguments must say so when it failed: {fail_row}"
             );
             assert!(
                 fail_row.contains(tool),
                 "a failed call names the tool: {fail_row}"
             );
-            assert!(fail_row.contains("失败"), "{fail_row}");
+            assert!(fail_row.contains("failed"), "{fail_row}");
             assert!(!fail_row.contains("{}"), "{tool} printed an empty object: {fail_row}");
         }
     }
@@ -2360,11 +2687,11 @@ mod tests {
     fn an_unknown_tool_still_renders() {
         // v3.0.10/v3.0.11: a call whose arguments carry no summary names the
         // CALL, the same sentence the GUI prints since B-16. A successful call
-        // reports completion; a failed one names the call with 参数不可用.
+        // reports completion; a failed one names the call with parameters unavailable.
         let row = tool_row_text("some_future_tool", r#"{"x":1}"#, true, None);
-        assert_eq!(row, "some_future_tool 已完成");
+        assert_eq!(row, "some_future_tool done");
         let failed = tool_row_text("some_future_tool", r#"{"x":1}"#, false, Some("Error: boom"));
-        assert_eq!(failed, "some_future_tool · 参数不可用 · 失败");
+        assert_eq!(failed, "some_future_tool · parameters unavailable · failed");
         assert_eq!(row_icon("some_future_tool"), "•");
     }
 
@@ -2424,36 +2751,40 @@ mod v320_locale_render_tests {
     }
 
     #[test]
-    fn tui_chrome_and_plan_strip_follow_the_selected_locale() {
-        // Four locales are enough to prove the chrome is no longer a zh/en
-        // switch: German, Japanese, Korean and Chinese (the preserved default).
-        let cases = [
-            (Lang::De, "Plan", "Enter zum Aufklappen"),
-            (Lang::Ja, "計画", "Enter で展開"),
-            (Lang::Ko, "계획", "Enter로 펼치기"),
-            (Lang::Zh, "计划", "Enter 展开"),
-        ];
-        for (lang, plan_label, expand_hint) in cases {
+    fn tui_chrome_and_plan_strip_are_english_for_every_language() {
+        // v5.0.0: the terminal is English-only. Every Lang handle must render
+        // the same English plan chrome and never a CJK glyph.
+        for lang in Lang::ALL {
             let mut a = app_with(lang);
             let text = frame(&mut a);
-            assert!(text.contains(plan_label), "{:?}: plan label missing:\n{text}", lang);
-            assert!(text.contains(expand_hint), "{:?}: expand hint missing:\n{text}", lang);
+            assert!(text.contains("Plan"), "{:?}: plan label missing:\n{text}", lang);
+            assert!(
+                text.contains("Enter to expand"),
+                "{:?}: expand hint missing:\n{text}",
+                lang
+            );
+            assert!(
+                !text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+                "{:?}: frame leaked CJK:\n{text}",
+                lang
+            );
         }
-        let mut de = app_with(Lang::De);
-        let text = frame(&mut de);
-        assert!(!text.contains("计划"), "de frame leaked Chinese plan label:\n{text}");
-        assert!(!text.contains("Enter 展开"), "de frame leaked Chinese expand hint:\n{text}");
     }
 
     #[test]
-    fn receipts_follow_the_selected_locale_in_non_zh_languages() {
+    fn receipts_are_english_for_every_language() {
+        // v5.0.0: every locale handle resolves to the English receipt.
         let calls = [("read_file", 10u64), ("run_shell", 20)];
-        assert_eq!(receipt_for_lang(Lang::De, &calls), "1 Dateien angesehen, 1 Befehle ausgeführt");
-        assert_eq!(receipt_for_lang(Lang::Ja, &calls), "1 件のファイルを表示、1 件のコマンドを実行");
-        assert_eq!(receipt_for_lang(Lang::Ko, &calls), "파일 1개 조회, 명령 1개 실행");
-        assert_eq!(turn_receipt_text_lang(Lang::Ja, 1_200), "合計 1 秒");
-        assert_eq!(turn_receipt_text_lang(Lang::Ko, 475_000), "총 7분 55초");
-        assert_eq!(turn_receipt_text_lang(Lang::Zh, 1_200), "共执行 1 秒");
+        for lang in Lang::ALL {
+            assert_eq!(
+                receipt_for_lang(lang, &calls),
+                "viewed 1 files, ran 1 commands",
+                "{:?}",
+                lang
+            );
+            assert_eq!(turn_receipt_text_lang(lang, 1_200), "1s total", "{:?}", lang);
+            assert_eq!(turn_receipt_text_lang(lang, 475_000), "7m 55s total", "{:?}", lang);
+        }
     }
 
     // v4.3.0: the terminal shows the model's chain of thought, streamed into
@@ -2582,21 +2913,28 @@ mod v431_order_width_tests {
         let t1 = pos("plan first step");
         let tool1 = pos("echo one");
         let t2 = pos("now inspect file");
-        let tool2 = pos("alpha.txt");
+        let tool2 = pos("↳ Read file alpha.txt");
         let t3 = pos("final thought");
         let answer = pos("the final answer");
-        assert!(t1 < tool1, "first thinking must precede its tool: {f:?}");
-        assert!(tool1 < t2, "second thinking must follow first tool: {f:?}");
-        assert!(t2 < tool2, "second thinking must precede its tool: {f:?}");
-        assert!(tool2 < t3, "tail thinking must follow second tool: {f:?}");
-        assert!(
-            t3 < answer,
-            "final thinking must precede the answer, not pile at the end: {f:?}"
+        // v5.1.0 (true arrival order): each contiguous thinking/tool run is
+        // drawn where it happened, so prose, thinking and tool rows interleave
+        // instead of every tool of the turn being hoisted above later text.
+        let commands = pos("Commands · 1");
+        let reads = pos("Reads · 1");
+        assert!(t1 < commands && commands < tool1, "think then its command: {f:?}");
+        assert!(tool1 < t2, "the next thought follows the first tool: {f:?}");
+        assert!(t2 < reads && reads < tool2, "think then its read row: {f:?}");
+        assert!(tool2 < t3, "the final thought follows the second tool: {f:?}");
+        assert!(t3 < answer && tool2 < answer, "answer follows every block: {f:?}");
+        assert_eq!(
+            f.iter().filter(|l| l.contains("Thinking · 1")).count(),
+            3,
+            "one section heading per thinking run: {f:?}"
         );
         assert_eq!(
             f.iter().filter(|l| l.trim() == "Thinking").count(),
             3,
-            "one Thinking header per reasoning segment: {f:?}"
+            "one Thinking label per reasoning segment: {f:?}"
         );
     }
 

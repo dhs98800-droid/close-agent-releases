@@ -38,6 +38,10 @@ pub fn build_registry(
     state: Arc<ServerState>,
     providers: Arc<ProviderRegistry>,
 ) -> Arc<parking_lot::RwLock<ToolRegistry>> {
+    // v5.0.0: register the local Close runtime factory before the shared tool
+    // surface is built; build_shared_registry installs it so close_plan /
+    // close_dispatch / close_stop work in the CLI and TUI without a GUI.
+    crate::close_local::register_factory();
     close_gui::tool_surface::build_shared_registry(state, providers)
 }
 

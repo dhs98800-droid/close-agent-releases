@@ -65,6 +65,7 @@ cargo test -p close-app-server --test doc_coverage -- --nocapture
 | `tool_call_finished` | `turn_id`、`seq`、`call_id`、`ok`、`duration_ms`（可选 `result`：失败原因/输出开头） | `tool_call_finished_round_trips` |
 | `plan_updated` | `turn_id`、`seq`、`items` | `plan_updated_round_trips` |
 | `context_compacted` | `turn_id`、`seq`、`tokens_before`、`tokens_after`、`level` | `context_compacted_round_trips` |
+| `narration` | `task_id`、`call_id`、`text` | `narration_round_trips_with_the_fixed_shape` |
 | `error` | `code`、`message`、`retryable`、`hint`、`request_id` | `four_error_fixtures_match_the_real_paths` |
 | `command_ack` | `command`、`request_id`、`turn_id`、`duplicate` | `command_ack_round_trips` |
 | `approval_request` | `turn_id`、`seq`、`id`、`tool`、`args_digest`、`expires_at` | `approval_allow_deny_timeout_and_duplicate_response` |

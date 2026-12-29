@@ -264,19 +264,29 @@ fn lock_recover<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 fn flush_stream_tail(
     st: &ServerState,
+    session: &str,
     tid: &str,
     partial_text: &std::sync::Mutex<String>,
     done_tail: &std::sync::Mutex<String>,
     pending: &std::sync::Mutex<String>,
+    say_stream: &std::sync::Mutex<close_core::narration::SayStream>,
+    say_guard: &std::sync::Mutex<close_core::narration::SayGuard>,
 ) {
+    // v5.0.0: close the [SAY] splitter first: a final unterminated [SAY] line
+    // becomes a note, a held partial marker prefix becomes visible text.
+    let (say_visible, say_raws) = lock_recover(&say_stream).finish();
+    deliver_say_notes(st, session, tid, say_guard, say_raws);
     let tail_owned = lock_recover(&done_tail).clone();
     let buf = lock_recover(&pending).clone();
-    if tail_owned.is_empty() && buf.is_empty() {
+    if tail_owned.is_empty() && buf.is_empty() && say_visible.is_empty() {
         return;
     }
     let mut comb = String::new();
     comb.push_str(&tail_owned);
     comb.push_str(&buf);
+    if !say_visible.is_empty() {
+        comb.push_str(&say_visible);
+    }
     comb = close_core::agent::strip_done_markers(comb);
     if comb.is_empty() {
         lock_recover(&done_tail).clear();
@@ -327,6 +337,94 @@ fn flush_stream_tail(
     lock_recover(&done_tail).clear();
 }
 
+/// v5.0.0: deliver extracted `[SAY]` bodies as narration side notes.
+///
+/// Each note passes the per-turn `SayGuard` (sanitise, near-duplicate dedup,
+/// max 3 per turn); an admitted note is persisted as a replay-only
+/// `role="system"` row `[narration] {"text":...,"call_id":null,"at":...}`
+/// and broadcast as `AgentEvent::Narration { task_id, call_id: None, text }`.
+fn deliver_say_notes(
+    st: &ServerState,
+    session: &str,
+    tid: &str,
+    guard: &std::sync::Mutex<close_core::narration::SayGuard>,
+    raws: Vec<String>,
+) {
+    for raw in raws {
+        let Some(text) = lock_recover(guard).admit(&raw) else {
+            continue;
+        };
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let payload = serde_json::json!({
+            "text": text,
+            "call_id": serde_json::Value::Null,
+            "at": at,
+        })
+        .to_string();
+        if !session.is_empty() {
+            st.push_history_to(session, "system", format!("[narration] {payload}"), None);
+        }
+        st.broadcast(AgentEvent::Narration {
+            task_id: Some(tid.to_string()),
+            call_id: None,
+            text,
+        });
+    }
+}
+
+fn pending_unmapped_events(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<String>>> {
+    static PENDING: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
+    > = std::sync::OnceLock::new();
+    PENDING.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// v5.0.0: remember one loop-event type that has no UI mapping (per session).
+fn record_unmapped_loop_event(session: &str, json: &str) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return;
+    };
+    let Some(kind) = value.get("type").and_then(|t| t.as_str()) else {
+        return;
+    };
+    if kind.is_empty() {
+        return;
+    }
+    let key = if session.is_empty() { "_" } else { session };
+    let mut map = lock_recover(pending_unmapped_events());
+    let entry = map.entry(key.to_string()).or_default();
+    if !entry.iter().any(|t| t == kind) {
+        entry.push(kind.to_string());
+    }
+}
+
+/// v5.0.0: invitations to inject before the NEXT model request for unmapped
+/// loop-event types (user messages, never role=tool; one per type per session,
+/// bounded by `narration::invite_allowed`).
+fn take_unmapped_event_hints(session: &str) -> Vec<String> {
+    let key = if session.is_empty() { "_" } else { session };
+    let kinds = {
+        let mut map = lock_recover(pending_unmapped_events());
+        map.remove(key).unwrap_or_default()
+    };
+    let mut hints = Vec::new();
+    let mut turn_invites = 0usize;
+    for kind in kinds {
+        if close_core::narration::invite_allowed(
+            session,
+            &format!("event:{kind}"),
+            &mut turn_invites,
+        ) {
+            hints.push(close_core::narration::event_invitation(&kind));
+        }
+    }
+    hints
+}
+
 /// P22 task 1: strip the plan-complete answer ("design doc generated: [PLAN_COMPLETE:
 /// path]") from the stream, holding back any partial marker/prefix.
 fn strip_plan_complete(buf: &mut String) -> String {
@@ -354,7 +452,10 @@ fn strip_plan_complete(buf: &mut String) -> String {
     }
     // No marker yet —hold back any trailing prefix of MARKER / PREFIX, plus the
     // other marker prefixes so we don't drain partial [STEP_DONE:]/[REFLECT]/etc.
-    let hold = longest_suffix_prefix(buf, &[MARKER, PREFIX, "[STEP_DONE:", "[REFLECT]", "[ESCALATE:"]);
+    let hold = longest_suffix_prefix(
+        buf,
+        &[MARKER, PREFIX, "[STEP_DONE:", "[REFLECT]", "[ESCALATE:", close_core::narration::SAY_MARKER],
+    );
     let cut = buf.len() - hold;
     let out = buf[..cut].to_string();
     buf.drain(..cut);
@@ -1632,6 +1733,11 @@ fn run_one_task_blocking(
     // (otherwise the last ~5 bytes of every answer are silently dropped).
     let pending = Arc::new(std::sync::Mutex::new(String::new()));
     let done_tail = Arc::new(std::sync::Mutex::new(String::new()));
+    // v5.0.0: [SAY] narration extraction for this turn: a streaming splitter
+    // (handles split markers / unfinished lines) plus the per-turn anti-spam
+    // guard (<=3 notes, duplicate / near-duplicate rejection, drop counters).
+    let say_stream = Arc::new(std::sync::Mutex::new(close_core::narration::SayStream::new()));
+    let say_guard = Arc::new(std::sync::Mutex::new(close_core::narration::SayGuard::default()));
 
     // v1.1.22: a running task is visible to OTHER conversations from this
     // moment, not only after it finishes.
@@ -1743,14 +1849,27 @@ fn run_one_task_blocking(
         // concurrent conversation's compaction/verdict line cannot be stamped
         // with this one's id (or dropped for having none).
         let tid = tid.clone();
-        move |json: &str| st.broadcast_loop_json_for(json, Some(&tid))
+        let session = session.clone();
+        move |json: &str| {
+            // v5.0.0: a loop event with no UI mapping is an unmapped event. Record
+            // its type so the NEXT model request gets one [narration] invitation
+            // (user message, never role=tool) and the model may choose to [SAY].
+            if crate::events::AgentEvent::from_core_loop_json(json).is_none() {
+                record_unmapped_loop_event(&session, json);
+            }
+            st.broadcast_loop_json_for(json, Some(&tid));
+        }
     })
+
     .with_text_delta({
         let st = st.clone();
         let tid = tid.clone();
+        let session = session.clone();
         let pending = pending.clone();
         let partial_text = partial_text.clone();
         let done_tail = done_tail.clone();
+        let say_stream = say_stream.clone();
+        let say_guard = say_guard.clone();
         // v1.3.4: runaway guard. A model that starts printing tool-call logs as
         // prose will keep going; stop the turn instead of burning the budget.
         let cancel_guard = cancel_flag.clone();
@@ -1778,6 +1897,15 @@ fn run_one_task_blocking(
                 *tail_guard = stripped[keep..].to_string();
                 stripped[..keep].to_string()
             };
+            // v5.0.0: pull complete [SAY] lines out of the stream (holding a
+            // split marker / unfinished [SAY] line in say_stream for the next
+            // delta). The line NEVER reaches partial_text, AssistantDelta or the
+            // answer; it becomes a narration side note + a replay-only system row.
+            let (cleaned, say_raws) = {
+                let mut stream = lock_recover(&say_stream);
+                stream.push(&cleaned)
+            };
+            deliver_say_notes(&st, &session, &tid, &say_guard, say_raws);
             lock_recover(&partial_text).push_str(&cleaned);
             // Count lines that look like a tool log in the visible answer. Three
             // is already a runaway: the model is narrating calls instead of
@@ -2433,6 +2561,11 @@ fn run_one_task_blocking(
     if let Some(note) = build_attachment_note(&enriched_attachments) {
         history.push(ChatMessage::system(note));
     }
+    // v5.0.0: unmapped loop-event invitations ride into THIS request as plain
+    // user messages after the history (no extra model call, never role=tool).
+    for hint in take_unmapped_event_hints(&session) {
+        history.push(ChatMessage::user(hint));
+    }
     let mut outcome = agent.run_from(history, initial_vision.clone());
     // P25 task 5: if the provider rejected the request for context overflow and
     // nothing was streamed, retry ONCE with a hard (tighter) tail window.
@@ -2456,7 +2589,16 @@ fn run_one_task_blocking(
     // P-31: drain the held-back stream tail so the final bytes of the answer
     // are never lost (mid-answer CJK/word truncation). Runs for both success
     // and error outcomes — partial text should survive either way.
-    flush_stream_tail(&st, &tid, &partial_text, &done_tail, &pending);
+    flush_stream_tail(
+        &st,
+        &session,
+        &tid,
+        &partial_text,
+        &done_tail,
+        &pending,
+        &say_stream,
+        &say_guard,
+    );
     // v1.0.104: the turn is over — close any tool row still marked "running"
     // (Stop / error / crash before the tool reported back) so a replay can never
     // show a card spinning forever.
@@ -3288,7 +3430,12 @@ fn extract_prior_compaction_summary(history: &[&crate::dto::HistoryEntry]) -> Op
     history
         .iter()
         .rev()
-        .find(|e| e.role == "system" && !e.content.trim().is_empty())
+        .find(|e| {
+            e.role == "system"
+                && !e.content.trim().is_empty()
+                // v5.0.0: [narration] rows are side notes, never a compaction summary.
+                && !e.content.starts_with("[narration]")
+        })
         .map(|e| e.content.clone())
 }
 

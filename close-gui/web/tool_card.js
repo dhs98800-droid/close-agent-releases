@@ -489,7 +489,10 @@
     var T = (typeof CloseToolText !== "undefined") ? CloseToolText : null;
     if (!T) return null;
     var lang = langNow();
-    return T[lang] || T.zh || null;
+    if (T[lang]) return T[lang];
+    // Recognised non-zh locale without a column falls back to English, never
+    // to Chinese; the default when currentLang is unset stays zh for Boa.
+    return lang === "zh" ? T.zh : (T.en || T.zh || null);
   }
 
   /// One template from the table, or "" when the table is absent.
@@ -655,7 +658,7 @@
     if (extra && extra.subagentName) return clipTail(extra.subagentName, 24);
     var raw = String((a && (a.title || a.task || a.goal || a.description)) || "");
     var first = raw.split(/[\n\u3002\uff1b;]/)[0];
-    return clipTail(first, 24) || (typeof t === "function" ? t("tool.subagentName") : "子代理");
+    return clipTail(first, 24) || (typeof t === "function" ? t("tool.subagentName") : "subagent");
   }
 
   /// v3.0.9: a FAILED row names the call's object and nothing else.

@@ -591,6 +591,26 @@ fn run_turn_with_cwd_lock(
     if let Some(schema) = &opts.output_schema {
         system_prompt.push_str(&crate::schema::structured_instruction(schema));
     }
+    // v5.0.0: parity with the GUI runtime for Close conversations. A turn on a
+    // session whose kind is "close" carries the orchestrator contract, except
+    // the completion-summary turn. The model sees the protocol prefix while
+    // the transcript keeps the user's original text.
+    let is_close = db
+        .session_kind(&session_id)
+        .map(|k| k == "close")
+        .unwrap_or(false);
+    let is_close_summary = is_close && opts.task.contains("[Close system notice]");
+    if is_close && !is_close_summary {
+        system_prompt.push_str(close_gui::close_ops::CLOSE_PROMPT);
+    }
+    let model_task = if is_close && !is_close_summary && !opts.task.contains("[Close protocol]") {
+        format!(
+            "[Close protocol] You are not the writer; you are the dispatcher. Do not complete this goal directly: first break it down with close_plan, then call close_dispatch for every task so workers produce the output.\n\n{}",
+            opts.task
+        )
+    } else {
+        opts.task.clone()
+    };
 
     // v4.0.4: every Config-owned field goes through the shared mapper so the
     // headless engine (close ask / serve / sdk / acp) behaves like the GUI:
@@ -851,7 +871,7 @@ fn run_turn_with_cwd_lock(
 
     let build_messages = |extra: &[(String, String)]| -> Vec<ChatMessage> {
         let mut msgs = history.clone();
-        msgs.push(ChatMessage::user(&opts.task));
+        msgs.push(ChatMessage::user(&model_task));
         for (role, content) in extra {
             if role == "assistant" {
                 msgs.push(ChatMessage::assistant(content));

@@ -95,7 +95,8 @@ fn v12_client_and_server_messages_round_trip() {
     // Tags list stays consistent with the variant set (documentation gate also
     // enforces this against docs/v3/PROTOCOL.md).
     assert_eq!(ClientMessage::TAGS.len(), 13);
-    assert_eq!(ServerMessage::TAGS.len(), 14);
+    // v5.0.0: one new server event, `narration` (documented in docs/v3/PROTOCOL.md).
+    assert_eq!(ServerMessage::TAGS.len(), 15);
     assert_eq!(ApprovalDecision::AllowOnce.label(), "allow_once");
 }
 

@@ -134,8 +134,6 @@
         if (generic) generic.classList.toggle("hidden", close);
         if (closeEl) closeEl.classList.toggle("hidden", !close);
       });
-      var chip = byId("close-title-chip");
-      if (chip) chip.classList.toggle("hidden", !close);
       // v4.3.0: the task table must be openable from the top bar whenever the
       // conversation is a Close conversation — including after the user hid
       // the rail (previously Hide was a one-way door until a reload).
@@ -1153,10 +1151,6 @@
     if (toggleBtn) toggleBtn.addEventListener("click", function (e) {
       if (e && e.stopPropagation) e.stopPropagation();
       toggleRail();
-    });
-    var titleChip = byId("close-title-chip");
-    if (titleChip) titleChip.addEventListener("click", function () {
-      if (applyCloseMode.last) toggleRail();
     });
     var refreshBtn = byId("close-rail-refresh");
     if (refreshBtn) refreshBtn.addEventListener("click", function () {

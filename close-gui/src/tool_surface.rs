@@ -167,6 +167,11 @@ pub fn build_shared_registry(
     state: Arc<ServerState>,
     providers: Arc<ProviderRegistry>,
 ) -> Arc<parking_lot::RwLock<ToolRegistry>> {
+    // v5.0.0: when close-cli registered a local Close runtime factory, install
+    // it here so close_plan/close_dispatch/close_stop work in CLI/TUI process
+    // without a GUI. In the GUI process no factory is registered and the
+    // runtime worker (command_tx) stays the only backend.
+    crate::close_ops::ensure_local_runtime();
     let tools = Arc::new(parking_lot::RwLock::new(ToolRegistry::new()));
     {
         let reg = tools.read();

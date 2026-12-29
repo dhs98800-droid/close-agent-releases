@@ -528,10 +528,37 @@ fn assembled_prompt_hash_is_stable_per_wire() {
     // No tool was added, renamed or removed, no assertion was relaxed and no
     // test was deleted. Previous v4.4.0 values: openai 0xa6b3_6bae_0f0d_c861 /
     // anthropic 0xc592_479e_6c7b_d56e / local 0x9b4e_424b_241d_8e14.
+    // Re-recorded for v5.0.0 (event narration): TWO named model-visible changes:
+    //  1. CORE_VERSION in the prompt header moved 4.5.0 -> 5.0.0 (version bump
+    //     already in the tree; it alone moves all three hashes);
+    //  2. every wire contract's §6 gained one bullet telling the model about the
+    //     `[SAY]` line for unmapped events:
+    //     "Unmapped event: if the user should know what you are doing, start
+    //      one line with [SAY] and one plain sentence (<=140 chars, no markdown,
+    //      file contents or secrets); else stay silent."
+    // No tool was added, renamed or removed; no assertion was relaxed or removed.
+    // Previous v4.5.0 values (pinned before both changes): openai
+    // 0xb8e4_861b_9c1c_db67 / anthropic 0x79f3_4bcd_770e_0e7f / local
+    // 0x6d76_4548_95a9_9b3b.
+    // CORRECTED for v5.0.0: the first v5 recording (openai 0x2940_f245_9c2c_b5fd /
+    // anthropic 0x41af_53ab_4866_e0a1 / local 0x29d3_ba3d_34df_b66d) was made
+    // with the developer's installed user skill packs present in the assembled
+    // prompt (the skill index is part of the prompt), not in the clean isolated
+    // environment this test documents. In a clean environment
+    // (CLOSE_CODE_HOME / CLOSE_CODE_DATA_DIR pointing at empty directories) the
+    // same two named v5.0.0 changes (CORE_VERSION header + the [SAY] bullet in
+    // each wire contract) yield: openai 0xa3f6_9e43_60d7_20e0 /
+    // anthropic 0xeae1_6dd4_8bbc_052c / local 0x511c_a62f_5385_0530. No prompt
+    // text, tool description or assertion changed in this correction.
+    // Re-recorded for v5.1.0 (TUI/Atelier release): ONE named model-visible
+    // change: CORE_VERSION in the prompt header moved 5.0.0 -> 5.1.0. No
+    // prompt text, tool description or assertion changed. Previous v5.0.0
+    // values: openai 0xa3f6_9e43_60d7_20e0 / anthropic 0xeae1_6dd4_8bbc_052c /
+    // local 0x511c_a62f_5385_0530.
     const SNAPSHOTS: &[(&str, u64)] = &[
-        ("openai", 0xb8e4_861b_9c1c_db67),
-        ("anthropic", 0x79f3_4bcd_770e_0e7f),
-        ("local", 0x6d76_4548_95a9_9b3b),
+        ("openai", 0x7ee9_1752_10a1_52a3),
+        ("anthropic", 0xe185_6108_10ee_b11f),
+        ("local", 0xc11a_4c68_5096_c733),
     ];
     let mut failures = Vec::new();
     for (wire, want) in SNAPSHOTS {
