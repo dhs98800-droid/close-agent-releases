@@ -134,8 +134,8 @@ pub static TABLE: &[Entry] = &[
     ),
     // ---- TUI: plan strip & diff ----
     entry!("tui.plan", "Plan"),
-    entry!("tui.plan.expand", " · Enter to expand"),
-    entry!("tui.plan.collapse", " · Enter to collapse"),
+    entry!("tui.plan.expand", " · Enter/e to expand"),
+    entry!("tui.plan.collapse", " · Enter/e to collapse"),
     entry!("tui.plan.more", "… {n} more"),
     entry!("tui.diff.more", "… {n} more lines"),
     // ---- TUI: run receipts (same semantics as tool-text.json sum.*/dur.*) ----

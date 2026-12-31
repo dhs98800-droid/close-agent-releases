@@ -343,25 +343,25 @@ fn label(desc: &str) -> String {
 fn render_table(specs: &[ToolSpec]) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "**{} built-in tools** (generated from the live registry — this table is always accurate).\n\n",
+        "**{} built-in tools** (generated from the live registry; this table is always accurate).\n\n",
         specs.len()
     ));
-    out.push_str("| Tool | Use for | Params (required → optional) |\n");
+    out.push_str("| Tool | Use for | Params (required -> optional) |\n");
     out.push_str("|---|---|---|\n");
     for s in specs {
         let (req, opt) = params_of(s);
         let req_s = if req.is_empty() {
-            "—".to_string()
+            "none".to_string()
         } else {
             req.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")
         };
         let opt_s = if opt.is_empty() {
-            "—".to_string()
+            "none".to_string()
         } else {
             opt.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")
         };
         out.push_str(&format!(
-            "| `{}` | {} | {} → {} |\n",
+            "| `{}` | {} | {} -> {} |\n",
             s.name,
             label(&s.description),
             req_s,
@@ -373,7 +373,7 @@ fn render_table(specs: &[ToolSpec]) -> String {
 
 fn render_reference(specs: &[ToolSpec]) -> String {
     let mut out = String::new();
-    out.push_str("# TOOL REFERENCE — Close Agent Built-in Tools\n\n");
+    out.push_str("# TOOL REFERENCE - Close Agent Built-in Tools\n\n");
     out.push_str(&format!(
         "Generated from the live tool registry ({count} tools). \
          Read it any time with `read_file(\"TOOL_REFERENCE.md\")` (or `read_file(\"/manual\")`).\n\n",
@@ -383,7 +383,7 @@ fn render_reference(specs: &[ToolSpec]) -> String {
     out.push_str("1. **Be surgical**: pass only the fields a tool actually needs; omit defaults.\n");
     out.push_str("2. **Batch when possible**: multiple independent tool calls in one turn run in parallel.\n");
     out.push_str("3. **Token economy**: every byte in arguments counts.\n");
-    out.push_str("4. **Error handling**: tool errors come back to you automatically — fix from the message, don't guess.\n\n");
+    out.push_str("4. **Error handling**: tool errors come back to you automatically; fix from the message, don't guess.\n\n");
     out.push_str("## Tools\n\n");
     for s in specs {
         let (req, opt) = params_of(s);
@@ -550,7 +550,7 @@ fn render_index(specs: &[ToolSpec]) -> String {
         // character-truncated fragment. Built-in and host descriptions keep it
         // short by contract so the index stays a one-line-per-tool map.
         let purpose = first_sentence(&s.description);
-        out.push_str(&format!("- `{}` — {}\n", s.name, purpose));
+        out.push_str(&format!("- `{}`: {}\n", s.name, purpose));
     }
     out
 }
@@ -671,7 +671,7 @@ fn render_search(specs: &[ToolSpec], hidden: &[ToolSpec], query: &str) -> String
     hits.sort_by(|a, b| a.name.cmp(&b.name));
     let mut out = format!("Tools matching {q:?}:\n");
     for s in hits {
-        out.push_str(&format!("- `{}` — {}\n", s.name, label(&s.description)));
+        out.push_str(&format!("- `{}`: {}\n", s.name, label(&s.description)));
     }
     out
 }
@@ -705,12 +705,12 @@ fn render_help_index_with_limit(specs: &[ToolSpec], limit: usize) -> String {
     });
 
     let header = format!(
-        "Tool index — {} tools available to you. Call `tool_help` with one NAME for its exact schema.\n",
+        "Tool index: {} tools available to you. Call `tool_help` with one NAME for its exact schema.\n",
         entries.len()
     );
     let note = |omitted: usize| {
         format!(
-            "\n(Index truncated at {limit} chars: {omitted} tool(s) omitted — call `tool_help` with a NAME or `query` for details.)\n"
+            "\n(Index truncated at {limit} chars: {omitted} tool(s) omitted; call `tool_help` with a NAME or `query` for details.)\n"
         )
     };
     // Reserve the longest possible note up front, so appending it can never
@@ -729,7 +729,7 @@ fn render_help_index_with_limit(specs: &[ToolSpec], limit: usize) -> String {
             omitted += 1;
             continue;
         }
-        let row = format!("- `{}` — {}\n", s.name, purpose);
+        let row = format!("- `{}`: {}\n", s.name, purpose);
         let row_chars = row.chars().count();
         if used + row_chars <= budget {
             used += row_chars;
@@ -985,7 +985,7 @@ mod tests {
         assert!(!rows.is_empty(), "at least one row must fit: {out}");
         assert!(rows.len() < specs.len(), "the limit must really bite: {} rows", rows.len());
         for row in &rows {
-            let (_, purpose) = row.split_once(" — ").unwrap_or_else(|| panic!("name-only row is forbidden: {row}"));
+            let (_, purpose) = row.split_once("`: ").unwrap_or_else(|| panic!("name-only row is forbidden: {row}"));
             assert!(!purpose.trim().is_empty(), "empty purpose: {row}");
             assert!(
                 purpose.ends_with('.'),
@@ -998,7 +998,7 @@ mod tests {
             let bare = format!("- `{}`", s.name);
             if out.contains(&bare) {
                 assert!(
-                    out.contains(&format!("{bare} — ")),
+                    out.contains(&format!("{bare}: ")),
                     "{} was listed by name only",
                     s.name
                 );
@@ -1010,7 +1010,7 @@ mod tests {
         assert!(full.chars().count() <= HELP_INDEX_MAX_CHARS);
         for s in reg.specs() {
             assert!(
-                full.contains(&format!("- `{}` — ", s.name)),
+                full.contains(&format!("- `{}`: ", s.name)),
                 "{} has no purpose row in the real index: {full}",
                 s.name
             );
@@ -1181,7 +1181,7 @@ mod tests {
         crate::tools::register_builtins(&reg);
         let d = render(&reg);
         for line in d.index.lines().filter(|l| l.starts_with("- `")) {
-            let purpose = line.split('—').nth(1).unwrap_or("").trim();
+            let purpose = line.split_once("`: ").map(|(_, p)| p.trim()).unwrap_or("");
             assert!(!purpose.is_empty(), "empty purpose in: {line}");
             assert!(
                 !purpose.ends_with("(e.") && !purpose.ends_with("(."),

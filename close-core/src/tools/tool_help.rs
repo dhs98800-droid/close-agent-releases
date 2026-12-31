@@ -308,9 +308,9 @@ mod tests {
         for name in crate::tools::MODEL_EXPOSED_TOOLS {
             let row = out
                 .lines()
-                .find(|l| l.starts_with(&format!("- `{name}` — ")))
+                .find(|l| l.starts_with(&format!("- `{name}`: ")))
                 .unwrap_or_else(|| panic!("{name} has no purpose row in the index: {out}"));
-            let (_, purpose) = row.split_once(" — ").unwrap();
+            let (_, purpose) = row.split_once("`: ").unwrap();
             assert!(
                 purpose.ends_with('.') && !purpose.ends_with("..."),
                 "{name}: purpose is not a complete sentence: {purpose}"

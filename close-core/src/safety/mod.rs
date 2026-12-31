@@ -37,7 +37,7 @@ pub const RULE_CLOSE_DATA: &str = "close-data";
 /// v1.0.125: the same nine categories now drive the MECHANICAL gate
 /// (`risk_class` / [`RISK_CLASSES`]). The prompt and the gate read one list, so
 /// they cannot drift apart.
-pub const HIGH_RISK_TABLE: &str = r#"HIGH-RISK OPERATIONS — these nine need approval first:
+pub const HIGH_RISK_TABLE: &str = r#"HIGH-RISK OPERATIONS - these nine need approval first:
 1. Deletion: delete_file, os.remove, rm, del
 2. Registry: reg add/delete
 3. Batch deletion: rm -rf, rmdir /s, shutil.rmtree

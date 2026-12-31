@@ -4,7 +4,9 @@
 
 Close Agent is a local-first AI agent workbench for macOS, Windows and Linux (Linux is a declared target; see [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md)): a Tauri desktop GUI, a terminal TUI and a `close` CLI that share one conversation store, one tool registry and one change journal. It runs against any chat-completions, native-messages or inline-data compatible endpoint — local or self-hosted — and keeps sessions, file backups and undo history on your machine.
 
-> **Version scope**: this page describes the **5.1.x** series. The exact version of a build is whatever `close --version` reports. Dated release records live in the `CHANGELOG-*.md` files and are historical documents; they are not rewritten when capabilities change.
+Every file write goes through a journal you can revert, every tool call is recorded, and a run can be replayed and checked — so "what did the agent actually do" has an answer that does not depend on the model's own summary. Updates arrive as an Ed25519-signed manifest whose hashes you can verify yourself; the installers are dual-licensed (MIT OR Apache-2.0) and the source tree ships with every release.
+
+> **Version scope**: this page describes the **5.3.x** series. The exact version of a build is whatever `close --version` reports. Dated release records live in the `CHANGELOG-*.md` files and are historical documents; they are not rewritten when capabilities change.
 
 ## Install and first launch
 
@@ -46,7 +48,7 @@ Requires Rust stable and Tauri CLI 2 (`cargo install tauri-cli --version "^2"`).
 4. Type a task and press **Ctrl+Enter** to send (**Enter** inserts a newline). Use the **Plan / Do** switch left of the input: Plan hides side-effecting tools (read-only analysis); Do executes.
 5. On first run a three-step wizard starts from the safe default (**balanced** autonomy + **workspace** sandbox): probe local runtimes, or enter a custom endpoint and run **Test connection**, then pick the workspace. You can skip it and configure models later; existing config in `~/.close-code/config.toml` is picked up automatically.
 
-## What works in 4.4.x
+## What works in 5.3.x
 
 ### Sessions, folders and history
 - Sidebar with folders, categories, pinning, rename, delete, archive/unarchive, multi-select delete and lazy paging.
@@ -141,7 +143,7 @@ implementations remain callable).
 - **Deliverables and documents**: `present`, `document_*` tools, deliverables SSE + `close session deliverables`, and the office CLI; see [docs/CHANGELOG-4.0.0.md](./docs/CHANGELOG-4.0.0.md).
 
 ### Updates
-`close update check|install|sign` with an Ed25519-signed `latest.json` manifest (manifest signature plus sha256/size checked; the installers themselves are ad-hoc/self-signed), whole-directory swap and automatic rollback. The authoritative release repository is `dhs98800-droid/close-agent-releases` (`close settings set update-source dhs98800-droid/close-agent-releases`, or configure an https `latest.json` URL) and the trusted signing public key lives in **Settings → General**. Unsigned or invalid manifests are refused. The macOS build produces the updater's `app-bundle-zip` next to the `.dmg`; Windows currently ships only the manual NSIS installer and the Linux targets are declared only, so neither has a published auto-update asset yet.
+`close update check|install|sign` with an Ed25519-signed `latest.json` manifest (manifest signature plus sha256/size checked; the installers themselves are ad-hoc/self-signed), whole-directory swap and automatic rollback. The authoritative release repository is `dhs98800-droid/close-agent-releases` (`close settings set update-source dhs98800-droid/close-agent-releases`, or configure an https `latest.json` URL) and the trusted signing public key lives in **Settings → General**. Unsigned or invalid manifests are refused. The macOS build produces the updater's `app-bundle-zip` next to the `.dmg`; Linux and Windows ship standalone `close` CLI executables as `executable` update units (`scripts/build-cross-cli.sh`), per `docs/release-format.toml` `[update_assets]`. The manual installers (DMG, NSIS `.exe`) are never update units; which update units a given release actually produced is listed in that release's notes and in its `latest.json`.
 
 ## What "sandbox" means in this build
 
@@ -167,8 +169,8 @@ those also labelled **good first issue** are scoped for new contributors:
 - **Kernel sandbox boundaries**: Windows ACL enforcement is reported as `partial` (hard-link, unconfined-read and AppContainer-ACL limits) and Landlock ABI 1–2 is `partial`; Linux without bwrap/Landlock, macOS without `sandbox-exec` or Windows without the runner fail closed. PTY support in `unified_exec` is limited to the opt-in `platform-native` feature + Unix builds. — **roadmap** · **good first issue**: Landlock ABI 3+ and Windows ACL `full` enforcement.
 - **No native desktop notifications / tray badges**; sounds and in-app chips exist.
 - **Legacy Close mode**: the old Close conversation mode is disabled in the GUI; its CLI shims (`close close`, `close item`) remain for compatibility and are superseded by Atelier. Atelier parallelism covers concurrent Artisan turns only; verification, Inspector, repair and landing run deterministically after join, and two driver processes driving one mission concurrently are unsupported. — **roadmap**: isolated worktrees per writable contract.
-- **Update signing and installers**: macOS builds are ad-hoc signed (not notarized), Windows builds use a self-signed certificate; distribution trust still relies on the configured manifest signing key. The macOS `app-bundle-zip` update asset is produced beside the DMG; Windows has no portable-zip update asset (manual NSIS installer only) and Linux targets are declared only, so neither publishes an auto-update asset yet. — **roadmap** · **good first issue**: notarized macOS builds and a real Windows code-signing certificate.
-- **Linux target is declared only**: `linux-x86_64` and `linux-aarch64` are `verified = false` in `build/targets.toml` (they compile in CI but are not release targets; see [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md)) — **roadmap** · **good first issue**: complete a real Linux end-to-end build and smoke test, then mark the target verified.
+- **Update signing and installers**: macOS builds are ad-hoc signed (not notarized), Windows builds use a self-signed certificate; distribution trust still relies on the configured manifest signing key. The macOS `app-bundle-zip` update asset is produced beside the DMG; the Linux and Windows update units are standalone CLI executables, and the manual installers stay manual. — **roadmap** · **good first issue**: notarized macOS builds and a real Windows code-signing certificate.
+- **Linux / Windows-ARM targets remain `verified = false`**: `linux-x86_64`, `linux-aarch64` and `windows-aarch64` are `verified = false` in `build/targets.toml`; a Linux x86_64 archive was built for 5.3.0 but not end-to-end verified, and building these targets from source needs `--allow-unverified` (see [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md)) — **roadmap** · **good first issue**: complete real end-to-end builds and smoke tests, then mark the targets verified.
 
 See [docs/CAPABILITY-MATRIX.md](./docs/CAPABILITY-MATRIX.md) for the capability-by-capability status table and the review roadmap.
 
@@ -259,12 +261,16 @@ Run `close <command> --help` for exact flags. Common commands:
 - [docs/v3/INSTALL.md](./docs/v3/INSTALL.md) — install, keychain prompts, uninstall/rollback, known limits
 - [BUILD.md](./BUILD.md) — build prerequisites and runtime manifest
 - [docs/CLI-GUI-PARITY-5.1.1.md](./docs/CLI-GUI-PARITY-5.1.1.md) — Atelier CLI/GUI parity matrix (mission create/DAG/evidence/budget/deliverables/approve/settings)
+- [CHANGELOG-5.3.0.md](./docs/CHANGELOG-5.3.0.md) — 5.3.0: prompt charters simplified to principles with paper basis and pure ASCII model-visible text, conversation history kept across model switches with a fully synced terminal status bar, persisted sandbox tier, two-form task list with fold-follow and one-key Atelier stop, formula-driven Atelier GUI redesign with mission stop/pause/resume, polished terminal front end and CLI/TUI-GUI parity
+- [CHANGELOG-5.2.2.md](./docs/CHANGELOG-5.2.2.md) — 5.2.2: model edit sheet no longer flashes the Model name field (removed the legacy form-flash highlight and its removal timer)
+- [CHANGELOG-5.2.1.md](./docs/CHANGELOG-5.2.1.md) — 5.2.1: model settings fixes (saved rename, stable selection highlight), per-profile context window isolation in CLI, folded plans in the terminal transcript, two brief charter principles on interface contracts and keeping checks honest
 - [CHANGELOG-5.2.0.md](./docs/CHANGELOG-5.2.0.md) — 5.2.0: dual-charter prompts (Set A single normal charter + Set B Atelier core and per-role cards), forced-verification gates retired, four-element tool contracts and cross-wire tool parity
 - [CHANGELOG-5.1.1.md](./docs/CHANGELOG-5.1.1.md) — 5.1.1: organization renamed to NullVektor (name collision notice in NOTICE.md), Atelier promoted to the formal local autonomy/orchestration mode replacing the retired Close mode in the GUI (CLI/help/i18n/docs/prompts synced), Atelier mission workspace entry + regression fixes, all-surface 5.1.1 version
 - [CHANGELOG-5.1.0.md](./docs/CHANGELOG-5.1.0.md) — 5.1.0: TUI transcript keeps prose, thinking and tool blocks in true arrival order; Ctrl+C commits the interrupted turn once; Atelier P1-P5 (contract bundles and bounded mission reads, parallel leases with write-set locks, deeper Prove gates and transactional land, Archivist/risk tiers/offline profiles, legacy bridge, GUI mission view)
 - [CHANGELOG-5.0.0.md](./docs/CHANGELOG-5.0.0.md) — 5.0.0: CLI runs Close mode without any GUI process, Close leaves Beta, Atelier local Super Agent P0 (`close super`), live folded activity summaries with persistent expand, undefined-event model narration, restored thinking-stream fade, English-only CLI and all-platform auto-update
 - [docs/ATELIER.md](./docs/ATELIER.md) — Atelier paradigm: contracts, append-only ledger, deterministic acceptance checks, witness-driven repair, recovery and roadmap
 - [CHANGELOG-4.5.0.md](./docs/CHANGELOG-4.5.0.md) — 4.5.0 prompt slimming (≥40% shorter model-visible system prompts and wire contracts), unified release/update configuration (dhs98800-droid/close-agent-releases), macOS app-bundle update asset, latest thinking-effort dialects, personal-path cleanup
+- [CHANGELOG-4.4.0.md](./docs/CHANGELOG-4.4.0.md) — 4.4.0 model-visible prompt relaxation (≥40% shorter), unified release/update configuration (dhs98800-droid/close-agent-releases), latest thinking-effort dialects for major vendors, workspace-wide version bump and personal-path cleanup
 - [CHANGELOG-4.3.1.md](./docs/CHANGELOG-4.3.1.md) — 4.3.1 CLI TUI fixes: thinking blocks follow each tool call in arrival order (live, close ask text output and session replay), tool row/payload ellipsis adapts to the live terminal width and resize on every platform
 - [CHANGELOG-4.3.0.md](./docs/CHANGELOG-4.3.0.md) — 4.3.0 GUI approval binds the real tool call, Close unified pause and openable task table, CLI/GUI thinking display and Markdown rendering, CLI hides GUI-only visualization tools, documentation cleanup and NullVektor copyright
 - [CHANGELOG-4.2.2.md](./docs/CHANGELOG-4.2.2.md) — 4.2.2 cross-platform file drag-and-drop: native Tauri drop paths on Windows/macOS/Linux, folders/Unicode/Windows paths, HTML5 browser fallback, DMG delivery (no DMG ZIP)
@@ -285,7 +291,7 @@ Start with [CONTRIBUTING.md](./CONTRIBUTING.md), [AGENT_ATLAS.md](./AGENT_ATLAS.
 
 ## Organization
 
-Close Agent is developed and maintained by **NullVektor**. The organization was formerly known under a different name; because that name was already in use by another organization / partner, the organization was formally renamed to **NullVektor** and all copyright, authorship and licence notices were updated. See [NOTICE.md](./NOTICE.md) for the full notice.
+Close Agent is developed and maintained by **NullVektor**. The GitHub account **dhs98800-droid** is the project lead's account: the BDFL of NullVektor (the "N team"), acting through NullVektor; this repository is operated by that account on behalf of the organization. The organization was formerly known under a different name; because that name was already in use by another organization / partner, the organization was formally renamed to **NullVektor** and all copyright, authorship and licence notices were updated. See [NOTICE.md](./NOTICE.md) § *Organization & ownership* for the full notice.
 
 ## License
 

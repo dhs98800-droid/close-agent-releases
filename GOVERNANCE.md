@@ -11,6 +11,13 @@ Close Agent is led by a Benevolent Dictator For Life (BDFL) — the project
 founder, acting through NullVektor. The BDFL has final authority on
 licensing, trademark, roadmap, releases, security and changes to this document.
 
+The BDFL acts through the GitHub account **dhs98800-droid**, which is the
+project lead's account: the BDFL of NullVektor (the "N team"), acting through
+NullVektor. This repository (`dhs98800-droid/close-agent-releases`) is
+operated by that account on behalf of the organization; releases and the
+signed update manifest are published under the NullVektor name. See
+`NOTICE.md` § *Organization & ownership* for the full notice.
+
 Day to day the BDFL acts as a fallback decision role, not as a chief executive:
 maintainers and contributors decide ordinary technical and documentation matters
 through issues and pull requests, and the BDFL steps in only when reviewers

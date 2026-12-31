@@ -14,12 +14,35 @@ pub mod app;
 /// of lib.rs so the binary and the #[path] test harnesses share one module.
 #[path = "../activity.rs"]
 pub mod activity;
+/// v5.3.0: reusable card blocks (title, rule, key/value rows) for the
+/// welcome screen and the GUI-parity panels.
+pub mod cards;
 pub mod commands;
+/// v5.3.0: the adaptive header (wordmark, brand line, open conversation).
+pub mod header;
+/// v5.3.0: the terminal's version of the desktop side panels.
+pub mod gui_panels;
+/// v5.3.0: the help overlay's content (grouped keys, about, diagnostics).
+pub mod help;
 pub mod panels;
 pub mod render;
 pub mod refs;
+/// v5.3.0: the styled footer (status line, meta line, key hints).
+pub mod status_bar;
+/// v5.3.0: reading the fields out of a worker status line.
+pub mod status_fields;
 pub mod store;
+/// v5.3.0: the terminal front end's visual vocabulary.
+pub mod theme;
+/// v5.3.0: the task-list panel's meter and step markers.
+pub mod todo_card;
 pub mod undo;
+// v5.3.0: one stop gesture (cancel the turn, kill its children, stop the
+// Atelier mission). It lives here so the binary and the #[path] test
+// harnesses share one module.
+pub mod stop;
+/// v5.3.0: the empty-state welcome card.
+pub mod welcome;
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -879,17 +902,20 @@ fn agent_worker(
             }
         }
     });
+    // v5.3.0: the complete model/profile snapshot the status bar shows.
+    let mut model_info = model_info_for(&cfg, &provider_id, &model_name);
     // Announce ready
     let _ = tx.send(AgentEvent::Status(format!(
-        "Ready · model={} · provider={} · tools={}",
-        model_name,
-        provider_id,
+        "Ready · {} · tools={}",
+        model_info.status_fields(),
         tools.read().len()
     )));
 
     // Persistent conversation history → cross-turn context.
-    // First turn includes the system prompt; later turns append only
-    // user/assistant messages so the model remembers the whole conversation.
+    // v5.3.0: the conversation belongs to the session, not to one model. Each
+    // completed turn replaces this with the complete transcript (assistant
+    // tool-call steps, tool results, final reply), and a live model switch
+    // changes model parameters only.
     let mut history: Vec<close_core::provider::ChatMessage> = vec![
         close_core::provider::ChatMessage::system(agent.system_prompt()),
     ];
@@ -992,18 +1018,32 @@ fn agent_worker(
                 if let Some(e) = effort {
                     agent.set_reasoning_effort(e);
                 }
+                model_info.reasoning = on;
+                if let Some(e) = effort {
+                    model_info.effort = Some(e.as_str().to_string());
+                }
                 // Echo the label the UI composed, not a rebuilt one: that
                 // string is the only place the persistence outcome is told.
                 let _ = tx.send(AgentEvent::Status(label));
+                let _ = tx.send(AgentEvent::ModelInfo(Box::new(model_info.clone())));
             }
             UserInput::Model(model) => {
                 // Switch to a profile name, a [[providers]] id, or the legacy
                 // `user-model` pseudo-id; the same ids the settings sheet lists.
                 match register_worker_provider(&cfg, &providers, Some(&model)) {
                     Ok((pid, display)) => {
-                        agent.set_provider(pid.clone());
+                        // v5.3.0: refresh every model/profile parameter on the
+                        // live agent (window + ladder, wire, reasoning, media,
+                        // sampling) while leaving the conversation history
+                        // untouched: the transcript belongs to the session.
+                        agent.apply_provider_config(&cfg, &pid);
+                        let (window, _thresholds) = window_for_switch(&cfg, &model);
+                        model_info = model_info_for(&cfg, &pid, &display);
+                        model_info.context_window = window;
+                        model_info.context_used = estimate_history_tokens(&history);
                         let _ = tx.send(AgentEvent::Status(format!(
-                            "Model switched to '{pid}' · model={display} · provider={pid}"
+                            "Model switched to '{pid}' · {}",
+                            model_info.status_fields()
                         )));
                     }
                     Err(e) => {
@@ -1018,6 +1058,7 @@ fn agent_worker(
             UserInput::Resume(resume) => {
                 let turns = resume.turns.len();
                 history = history_for(agent.system_prompt(), &resume);
+                model_info.context_used = estimate_history_tokens(&history);
                 let _ = tx.send(AgentEvent::Status(format!(
                     "Resumed · {turns} message(s) of context{}",
                     if resume.summaries.is_empty() {
@@ -1026,6 +1067,7 @@ fn agent_worker(
                         format!(", {} summary", resume.summaries.len())
                     }
                 )));
+                let _ = tx.send(AgentEvent::ModelInfo(Box::new(model_info.clone())));
             }
             UserInput::Steer(text) => {
                 let _ = agent.steer(text);
@@ -1125,14 +1167,30 @@ fn agent_worker(
                 }
 
                 match outcome {
-                    Ok(out) => {
-                        // Record the exchange so the next turn has context
-                        history.push(close_core::provider::ChatMessage::user(&user_msg));
-                        if !out.cancelled || !out.answer.trim().is_empty() {
-                            history.push(close_core::provider::ChatMessage::assistant(
-                                out.answer.clone(),
-                            ));
+                    Ok(mut out) => {
+                        // v5.3.0: the outcome carries the complete turn transcript
+                        // (assistant tool-call steps, tool results, final reply).
+                        // Storing it — instead of only user + final assistant text —
+                        // keeps tool history across turns and across model switches.
+                        if !out.transcript.is_empty() {
+                            history = std::mem::take(&mut out.transcript);
+                        } else {
+                            history.push(close_core::provider::ChatMessage::user(&user_msg));
+                            if !out.cancelled || !out.answer.trim().is_empty() {
+                                history.push(close_core::provider::ChatMessage::assistant(
+                                    out.answer.clone(),
+                                ));
+                            }
                         }
+                        // The status bar's context usage follows this turn's last
+                        // provider-reported prompt size, or an estimate when the
+                        // provider returned no usage.
+                        model_info.context_used = out
+                            .usage
+                            .map(|u| u.prompt_tokens)
+                            .filter(|n| *n > 0)
+                            .unwrap_or_else(|| estimate_history_tokens(&history));
+                        let _ = tx.send(AgentEvent::ModelInfo(Box::new(model_info.clone())));
                         if out.cancelled {
                             // v3.1.1 (F-G3-02): the screen stays open; the UI
                             // marks the row stopped and restores the composer.
@@ -1357,6 +1415,10 @@ mod tests {
         use close_core::config::Config;
         use close_core::sandbox::{self, SandboxMode};
 
+        // The sandbox tier is process-global: serialise against the other
+        // tests that set or read it (the settings persistence row, worker
+        // boot), or a parallel run sees the other test's tier.
+        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let prev = sandbox::mode();
         let mut cfg = Config::default();
         for (value, want) in [
@@ -1466,6 +1528,83 @@ pub(crate) fn reasoning_label_from(
 /// The terminal builds its agent once, so this function is the whole of the
 /// "same config, same behaviour" claim. It exists as a function rather than an
 /// inline literal so a test can hold it to that.
+/// v5.2.1: the context window (and pressure ladder) of the provider a live
+/// model switch selects. The terminal builds its agent once, so a switch must
+/// refresh both or every model shares the window of the model it started on.
+fn window_for_switch(
+    cfg: &close_core::config::Config,
+    wanted: &str,
+) -> (usize, close_core::context_budget::Thresholds) {
+    // The same selection view the live agent applies, so the status bar and the
+    // agent can never resolve different windows for the same model.
+    let view = cfg.for_provider(wanted);
+    let window = view.context_window();
+    let thresholds = view.context_thresholds();
+    (window as usize, thresholds)
+}
+
+/// Endpoint URL for the selected provider id (profile name, `user-model`, or
+/// a `[[providers]]` id).
+pub(crate) fn endpoint_for_provider(cfg: &close_core::config::Config, provider_id: &str) -> String {
+    if provider_id == "user-model" {
+        cfg.model
+            .as_ref()
+            .map(|m| m.base_url.clone())
+            .unwrap_or_default()
+    } else if let Some(p) = cfg.profiles.iter().find(|p| p.name == provider_id) {
+        p.base_url.clone()
+    } else if let Some(pc) = cfg.providers.iter().find(|p| p.id == provider_id) {
+        pc.base_url.clone()
+    } else {
+        String::new()
+    }
+}
+
+/// Build the full model/profile snapshot for the status bar from the same
+/// selection view the agent applies.
+pub(crate) fn model_info_for(
+    cfg: &close_core::config::Config,
+    provider_id: &str,
+    display: &str,
+) -> app::ModelInfo {
+    let view = cfg.for_provider(provider_id);
+    let caps = view.effective_media_capabilities();
+    let (reasoning, effort) = view.effective_reasoning();
+    let mut media: Vec<&str> = Vec::new();
+    if caps.vision {
+        media.push("vision");
+    }
+    if caps.video {
+        media.push("video");
+    }
+    if caps.audio {
+        media.push("audio");
+    }
+    let m = cfg.model.as_ref();
+    app::ModelInfo {
+        model: display.to_string(),
+        provider: provider_id.to_string(),
+        endpoint: endpoint_for_provider(cfg, provider_id),
+        context_window: view.context_window() as usize,
+        context_used: 0,
+        reasoning,
+        effort: effort.map(|e| e.as_str().to_string()),
+        wire_api: view.effective_wire_api(),
+        max_tokens: m.and_then(|m| m.request_max_tokens()),
+        temperature: m.map(|m| m.temperature),
+        media: media.join(","),
+    }
+}
+
+/// Estimate the current conversation size for the status bar when a provider
+/// reports no usage numbers.
+pub(crate) fn estimate_history_tokens(history: &[close_core::provider::ChatMessage]) -> u64 {
+    history
+        .iter()
+        .map(|m| close_core::context_budget::estimate_tokens(&m.content) as u64)
+        .sum()
+}
+
 fn build_agent_config(cfg: &close_core::config::Config, provider_id: &str) -> close_core::agent::AgentConfig {
     // v4.0.4: ONE shared Config→AgentConfig mapper (AgentConfig::apply_config)
     // for the GUI, TUI, headless, ask and automation. It covers max_tokens,
@@ -1836,6 +1975,44 @@ mod agent_config_tests {
             );
         }
     }
+
+    /// v5.2.1: a live model switch refreshes the window from the chosen
+    /// profile. Two profiles with different windows cannot share one, and an
+    /// unset profile window falls back to its model, never to another model.
+    #[test]
+    fn a_model_switch_uses_the_selected_profiles_own_context_window() {
+        let mut cfg = Config::default();
+        cfg.model = Some(ModelConfig {
+            active_profile: Some("alpha".into()),
+            context_window: Some(999_999),
+            ..Default::default()
+        });
+        cfg.profiles = vec![
+            ModelProfile { name: "alpha".into(), model: "alpha-model".into(), context_window: 999_999, ..Default::default() },
+            ModelProfile { name: "beta".into(), model: "beta-model".into(), context_window: 250_000, ..Default::default() },
+            ModelProfile { name: "auto".into(), model: "unknown-model-xyz".into(), context_window: 0, ..Default::default() },
+        ];
+        let (w_alpha, _) = window_for_switch(&cfg, "alpha");
+        let (w_beta, thresholds_beta) = window_for_switch(&cfg, "beta");
+        let (w_auto, _) = window_for_switch(&cfg, "auto");
+        assert_eq!(w_alpha, 999_999, "alpha keeps its own window");
+        assert_eq!(w_beta, 250_000, "beta keeps its own window, never alpha's 999_999");
+        assert_eq!(w_auto, 32_768, "an unset window resolves from the model, not another profile");
+        assert!(
+            thresholds_beta.warn >= 1
+                && thresholds_beta.warn < thresholds_beta.compact
+                && thresholds_beta.compact < thresholds_beta.reset
+                && thresholds_beta.reset <= 100,
+            "the pressure ladder follows beta's window, got {:?}",
+            thresholds_beta
+        );
+
+        let mut ac = build_agent_config(&cfg, "alpha");
+        assert_eq!(ac.context_window, 999_999, "the starting model uses its own window");
+        ac.context_window = w_beta;
+        ac.context_thresholds = thresholds_beta;
+        assert_eq!(ac.context_window, 250_000, "switching refreshes the window");
+    }
 }
 
 #[cfg(test)]
@@ -1878,6 +2055,7 @@ mod reasoning_label_tests {
             "the arm must not format a status of its own:\n{arm}"
         );
     }
+
 }
 
 #[cfg(test)]
@@ -2051,6 +2229,119 @@ mod v311_clip1_regressions {
         assert!(
             statuses.iter().any(|s| s.contains("Model switched to 'work'")),
             "profile switch must be acknowledged: {statuses:?}"
+        );
+    }
+
+    /// v5.3.0: a live switch between two profiles with different model name,
+    /// provider, endpoint, context window, reasoning depth, wire API, media
+    /// capabilities and sampling updates every status-bar field to the new
+    /// profile and leaves no field from the previous model behind.
+    #[test]
+    fn worker_model_switch_syncs_every_status_field_and_clears_the_old_model() {
+        let _lock = super::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut cfg = close_core::config::Config::default();
+        let mut m = close_core::config::ModelConfig::default();
+        m.temperature = 0.2;
+        m.max_tokens = 8192;
+        m.active_profile = Some("alpha".into());
+        cfg.model = Some(m);
+        cfg.providers = Vec::new();
+        let mut alpha = profile("alpha", "alpha-model");
+        alpha.base_url = "https://alpha.example.test/v1".into();
+        alpha.reasoning = close_core::config::ReasoningMode::On;
+        alpha.effort = close_core::config::ReasoningEffort::Low;
+        alpha.context_window = 111_111;
+        alpha.wire_api = "openai".into();
+        alpha.vision = true;
+        let mut beta = profile("beta", "beta-model");
+        beta.base_url = "https://beta.example.test/v1".into();
+        beta.reasoning = close_core::config::ReasoningMode::Off;
+        beta.effort = close_core::config::ReasoningEffort::Max;
+        beta.context_window = 222_222;
+        beta.wire_api = "anthropic".into();
+        beta.audio = true;
+        cfg.profiles = vec![alpha, beta];
+
+        let events = worker_events(
+            "model-status-sync",
+            &cfg,
+            vec![UserInput::Model("beta".into()), UserInput::Model("alpha".into())],
+        );
+        assert!(errors_of(&events).is_empty(), "switch errors: {:?}", errors_of(&events));
+        let statuses = status_of(&events);
+        assert_eq!(statuses.len(), 3, "one Ready + one Status per switch: {statuses:?}");
+
+        // Feed the real worker events through the real App state machine.
+        let (tx, _rx) = std::sync::mpsc::channel::<UserInput>();
+        let (_t, ev_rx) = std::sync::mpsc::channel::<AgentEvent>();
+        let mut a = App::new(tx, ev_rx, crate::style::Style::resolve(false));
+        a.apply_event(events[0].clone());
+        // Ready reports alpha's full snapshot.
+        let ready = a.model_info.clone().expect("Ready carries a model snapshot");
+        assert_eq!(ready.model, "alpha-model");
+        assert_eq!(ready.provider, "alpha");
+        assert_eq!(ready.endpoint, "https://alpha.example.test/v1");
+        assert_eq!(ready.context_window, 111_111);
+        assert!(ready.reasoning);
+        assert_eq!(ready.effort.as_deref(), Some("low"));
+        assert_eq!(ready.wire_api, "openai");
+        assert_eq!(ready.max_tokens, Some(8192));
+        assert_eq!(ready.temperature, Some(0.2));
+        assert_eq!(ready.media, "vision");
+
+        a.apply_event(events[1].clone());
+        let beta = a.model_info.clone().expect("switch carries a model snapshot");
+        assert_eq!(beta.model, "beta-model");
+        assert_eq!(beta.provider, "beta");
+        assert_eq!(beta.endpoint, "https://beta.example.test/v1");
+        assert_eq!(beta.context_window, 222_222);
+        assert!(beta.context_used > 0, "existing history is measured against the new window");
+        assert!(!beta.reasoning);
+        assert_eq!(beta.effort.as_deref(), Some("max"));
+        assert_eq!(beta.wire_api, "anthropic");
+        assert_eq!(beta.max_tokens, Some(8192));
+        assert_eq!(beta.temperature, Some(0.2));
+        assert_eq!(beta.media, "audio");
+        assert_eq!(a.model_name, "beta-model");
+        assert_eq!(a.provider_id, "beta");
+        let bar = crate::tui::render::status_meta(&a);
+        for needle in [
+            "beta-model",
+            "beta @ https://beta.example.test/v1",
+            "222,222",
+            "reasoning off:max",
+            "wire anthropic",
+            "temp 0.20",
+            "max 8,192",
+            "media audio",
+        ] {
+            assert!(bar.contains(needle), "status bar missing {needle:?}: {bar}");
+        }
+        for stale in [
+            "alpha-model",
+            "alpha.example.test",
+            "111,111",
+            "reasoning on:low",
+            "wire openai",
+            "media vision",
+        ] {
+            assert!(!bar.contains(stale), "status bar kept old model value {stale:?}: {bar}");
+        }
+
+        a.apply_event(events[2].clone());
+        let alpha_again = a.model_info.clone().expect("switch back carries a snapshot");
+        assert_eq!(alpha_again.model, "alpha-model");
+        assert_eq!(alpha_again.provider, "alpha");
+        assert_eq!(alpha_again.endpoint, "https://alpha.example.test/v1");
+        assert_eq!(alpha_again.context_window, 111_111);
+        assert!(alpha_again.reasoning);
+        assert_eq!(alpha_again.effort.as_deref(), Some("low"));
+        assert_eq!(alpha_again.wire_api, "openai");
+        assert_eq!(alpha_again.media, "vision");
+        let bar = crate::tui::render::status_meta(&a);
+        assert!(
+            !bar.contains("beta-model") && !bar.contains("222,222"),
+            "old beta values remain: {bar}"
         );
     }
 

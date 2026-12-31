@@ -53,7 +53,7 @@ impl Tool for SelfEvolveTool {
             // `wire_summary` keeps only that sentence, so the old wording put the
             // single most dangerous detail ("input is JSON, not text lines")
             // beyond reach of the model that reads the tool index.
-            description: "Write a brand-new tool; the framework calls it with a JSON string — NEVER treat input as raw text lines, parse it with parse_args(&input) and read fields with arg(&args, \"key\"). Provide name (snake_case), description, schema (JSON Schema of args), and body (a std-only Rust expression for `run_body(input: &str)`; the input is e.g. {\"path\":\"a.txt\",\"n\":3}). Inside the body: `let args = parse_args(&input)` gives Vec<(String,String)>; `arg(&args, \"key\")` reads a value. Example body: `let p = arg(&args, \"path\"); format!(\"path={}\", p)`. Set persist=true to save permanently to ~/.close-code/tools/ so it loads on next startup."
+            description: "Write a brand-new tool; the framework calls it with a JSON string; NEVER treat input as raw text lines, parse it with parse_args(&input) and read fields with arg(&args, \"key\"). Provide name (snake_case), description, schema (JSON Schema of args), and body (a std-only Rust expression for `run_body(input: &str)`; the input is e.g. {\"path\":\"a.txt\",\"n\":3}). Inside the body: `let args = parse_args(&input)` gives Vec<(String,String)>; `arg(&args, \"key\")` reads a value. Example body: `let p = arg(&args, \"path\"); format!(\"path={}\", p)`. Set persist=true to save permanently to ~/.close-code/tools/ so it loads on next startup."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["name", "description", "schema", "body"],
@@ -61,7 +61,7 @@ impl Tool for SelfEvolveTool {
                     "name": { "type": "string", "description": "Tool name, snake_case, unique" },
                     "description": { "type": "string", "description": "What the tool does" },
                     "schema": { "type": "object", "description": "JSON Schema for the tool's arguments" },
-                    "body": { "type": "string", "description": "Rust body: fn run_body(input: &str) -> String — input is the JSON-serialized args; use parse_args(&input) + arg(&args, key)" },
+                    "body": { "type": "string", "description": "Rust body: fn run_body(input: &str) -> String; input is the JSON-serialized args; use parse_args(&input) + arg(&args, key)" },
                     "persist": { "type": "boolean", "description": "Save permanently (default false)" }
                 }),
             ),
@@ -217,7 +217,7 @@ fn self_evolve(
                     crate::tool_docs::set_from_registry(&reg);
                 }
                 session_msg = format!(
-                    " Registered into the current session — you can call '{name}' directly in your next steps."
+                    " Registered into the current session; you can call '{name}' directly in your next steps."
                 );
                 tracing::info!(tool = %name, "self_evolve: tool registered into active session registry");
             }

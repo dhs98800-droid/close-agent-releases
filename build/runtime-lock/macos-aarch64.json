@@ -1,7 +1,7 @@
 {
   "_comment": "Resolved runtime dependencies for this target. Empty url/sha256 mean NOT PINNED: allowed in the source ZIP, refused by a production build (CLOSE_REQUIRE_PINNED=1). Fill it with scripts/generate-runtime-lock.py once the artifacts exist.",
   "schema": 1,
-  "release": "5.2.0",
+  "release": "5.3.0",
   "target": "macos-aarch64",
   "runtime_dir": "macos-aarch64",
   "resources": [
@@ -10,7 +10,7 @@
       "version": "3.12",
       "kind": "auto",
       "url": "",
-      "sha256": "",
+      "sha256": "0e261d16dc690890b864c7e4895dd353b2b90d53177822ad3c16c5949e1417c2",
       "size": 0,
       "arch": "",
       "dest": "python",
@@ -19,7 +19,7 @@
     },
     {
       "name": "close-cli",
-      "version": "5.2.0",
+      "version": "5.3.0",
       "kind": "auto",
       "url": "",
       "sha256": "",
@@ -31,7 +31,7 @@
     },
     {
       "name": "close-mcp",
-      "version": "5.2.0",
+      "version": "5.3.0",
       "kind": "auto",
       "url": "",
       "sha256": "",

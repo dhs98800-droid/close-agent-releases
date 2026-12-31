@@ -2,6 +2,16 @@
 
 Close Agent is developed and maintained by **NullVektor**.
 
+## Organization & ownership
+
+Close Agent is owned and maintained by **NullVektor** (the "N team"). The
+GitHub account [dhs98800-droid](https://github.com/dhs98800-droid) is the
+project lead's account: the BDFL of NullVektor, acting through NullVektor.
+This repository (`dhs98800-droid/close-agent-releases`) is operated by that
+account on behalf of the organization: release tags, GitHub Releases and the
+signed update manifest are published under the NullVektor name, and commits
+for this project are authored as NullVektor.
+
 ## Rename due to a name collision
 
 NullVektor was previously known under a different organization name. That earlier

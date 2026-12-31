@@ -798,12 +798,25 @@ pub fn persist_thinking(
     if !apply_thinking(&mut cfg, mode, effort) {
         return Ok(false);
     }
-    let path = Config::user_data_dir().join("config.toml");
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    cfg.save(&path)?;
+    save_config(&cfg)?;
     Ok(true)
+}
+
+/// Persist a sandbox tier into `[tools]` and apply it to this process.
+///
+/// The TUI settings sheet used to keep the tier in memory only, so quitting
+/// the terminal reset it to whatever config.toml held. Every front end now
+/// writes the same key the GUI and `close settings set sandbox` write, and
+/// the next start reads it back through `[tools] sandbox`.
+pub fn persist_sandbox(level: &str) -> Result<()> {
+    let normalized = close_core::sandbox::SandboxMode::parse(level)
+        .as_str()
+        .to_string();
+    let mut cfg = config_for_write()?;
+    cfg.tools.sandbox = normalized;
+    cfg.tools.apply_sandbox_runtime();
+    save_config(&cfg)?;
+    Ok(())
 }
 
 pub fn settings_pairs(cfg: &Config) -> Vec<(&'static str, String)> {

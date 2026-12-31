@@ -57,7 +57,7 @@ pub(super) fn spawn_child_worker(
                 match acquire_slot_blocking(cap, &child_task_id_for_thread, &cancel_for_thread) {
                     Some(guard) => Some(guard),
                     None => {
-                        let shown = cap.map(|c| c.to_string()).unwrap_or_else(|| "∞".into());
+                        let shown = cap.map(|c| c.to_string()).unwrap_or_else(|| "unlimited".into());
                         return Err(format!(
                             "cancelled while queued for a concurrency slot (cap {shown})"
                         ));

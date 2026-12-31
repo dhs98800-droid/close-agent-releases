@@ -285,6 +285,15 @@ impl ModelConfig {
             self.model_name = profile.model.clone();
         }
         self.wire_api = crate::providers::ApiWire::normalize(&profile.wire_api);
+        // v5.2.1: the active profile owns its context window, and [model] must
+        // follow it. Leaving the previous value in the legacy slot meant every
+        // profile that left the window unset fell through to the last edited
+        // model's number, so one model's context leaked into all of them.
+        self.context_window = if profile.context_window > 0 {
+            Some(profile.context_window)
+        } else {
+            None
+        };
         // Capability flags are deliberately NOT mirrored here: the runtime
         // treats profile.<flag> || [model].<flag>_enabled, and the settings
         // page reports which side asked for it. Copying them would erase the

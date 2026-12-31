@@ -4,7 +4,7 @@ This file is the single format authority for every release. If an implementation
 
 ## Repository and URL
 
-- Repository: `dhs98800-droid/close-agent-releases` (public releases only, no source code).
+- Repository: `dhs98800-droid/close-agent-releases`. The repository carries both halves of the project: the source tree on `main` (every release tag points at the source commit its delivery was built from, and `Close-Agent-<version>-Source-<version>.zip` is that tree) and the public release channel (GitHub Releases with the manual installers, the auto-update units, the source ZIP, `latest.json`, `SHA256SUMS.txt` and `FILE-SIZES.txt`).
 - Single manifest URL: `https://github.com/dhs98800-droid/close-agent-releases/releases/latest/download/latest.json`
 - The same repository is written in `docs/release-format.toml` (`[repo]`), `close-core/src/update/` defaults and `.github/workflows/release.yml` (`--repo`); `scripts/check-release-config.py` verifies all four agree.
 
@@ -76,6 +76,6 @@ Hard rules:
 ## Prohibited
 
 - Renaming an uploaded asset (clients match the fixed table).
-- Putting source code in the releases repository.
+- Publishing a release asset outside the agreed set (manual installers, auto-update units, the source ZIP, `latest.json`, `SHA256SUMS.txt`, `FILE-SIZES.txt`); `source-verify.json` and raw build/QA logs stay in the delivery directory, not in the release.
 - Hard-coding tokens in files.
 - Editing a published asset without updating `latest.json`.

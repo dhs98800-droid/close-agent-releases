@@ -564,15 +564,25 @@ pub(super) fn list_tools(all: bool) -> anyhow::Result<()> {
         let text = if all {
             spec.description.clone()
         } else {
-            let first = spec
-                .description
-                .split(". ")
-                .next()
-                .unwrap_or(&spec.description);
-            format!("{}.", first.trim_end_matches('.'))
+            // v5.3.0: the first *sentence*, not the text up to the first
+            // ". ". The old split cut "e.g. {\"path\":…}" in half and left a
+            // fragment that read like a damaged sentence (B-12).
+            crate::tui::theme::first_sentence(&spec.description)
         };
+        // v5.3.0: wrapped, not cut. A description that does not fit is
+        // continued on the next line, so the reader always gets a whole
+        // sentence instead of a row that stops in the middle of a word.
         let budget = st.width().saturating_sub(4);
-        print!("{}", st.elbow(&style::fit(&text, budget)));
+        for (i, line) in style::wrap_cols(&text, budget.max(8)).into_iter().enumerate() {
+            if i == 0 {
+                print!("{}", st.elbow(&line));
+            } else {
+                // Continuation rows keep the elbow's text column and drop the
+                // glyph: a stack of elbows reads as separate items, not as one
+                // sentence that wrapped.
+                println!("    {}", st.dim(&line));
+            }
+        }
     }
     println!();
     print!(

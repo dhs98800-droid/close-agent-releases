@@ -9,7 +9,7 @@ impl Tool for SpawnAgentTool {
  auditing, and any independent, well-scoped, self-contained sub-tasks \
  (explore a directory, research an API, audit a file, draft a design) \
  so you keep your own context focused. Launch SEVERAL in ONE message \
- to run in PARALLEL — they execute concurrently and return when all complete. \
+ to run in PARALLEL; they execute concurrently and return when all complete. \
  Returns a concise summary for each; sub-agents may also write report files. \
  A sub-agent may itself spawn one further level (max depth 2). \
  When ONE call dispatches two or more sub-tasks inside a git repository, \
@@ -281,7 +281,7 @@ impl Tool for SpawnAgentTool {
                     }
                 });
             }
-            let shown = cap.map(|c| c.to_string()).unwrap_or_else(|| "∞".into());
+            let shown = cap.map(|c| c.to_string()).unwrap_or_else(|| "unlimited".into());
             return Ok(format!(
                 "[subagent_async] started {started} background sub-agent(s) (concurrency <= {shown}). \
                  They run in parallel; progress appears in the sub-agents panel and full reports \

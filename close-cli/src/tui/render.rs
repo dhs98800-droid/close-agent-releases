@@ -24,7 +24,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::style::{self, Color, Style};
-use crate::tui::app::{App, MessageRole, Mode, TimelineItem, ToolLogEntry};
+use crate::tui::app::{App, MessageRole, Mode, ModelInfo, TimelineItem, ToolLogEntry};
 // v3.0 R6-C: the row text lives in the library, so the cross-front-end test can
 // call the very function this renderer draws.
 pub use close_cli::tool_row::{
@@ -46,23 +46,24 @@ const GUTTER: usize = 2;
 /// Render the whole app.
 pub fn render_app(f: &mut Frame, app: &mut App) {
     let footer = footer_height(app);
-    // The wordmark sits above the brand line, never instead of it: the one-line
-    // `>_ Close Agent (v…)` is still the thing you grep for.
-    let header = if fits_wordmark(f.area()) { 4 } else { 1 };
-    // The plan strip is one line of status (`Plan 3/7`) that expands to the
-    // steps. While it is expanded the task-list panel stands down, so the same
-    // plan is never drawn twice.
-    let plan = plan_height(app);
+    // v5.3.0: the header decides its own height. The wordmark sits above the
+    // brand line, never instead of it: the one-line `>_ Close Agent (v…)` is
+    // still the thing you grep for, and a tall frame also gets the rule that
+    // separates the chrome from the work.
+    let header = crate::tui::header::height(f.area());
     // The checklist sits above the composer, which is where the app floats its
     // todo panel: progress must be readable *while* the model works, not only
     // after the turn scrolls past.
-    let checklist = if app.plan_expanded { 0 } else { todo_height(app) };
+    //
+    // v5.3.0: two shapes, like the older terminal. Folded, the panel is a
+    // four-row window that follows the step the model is working on; expanded,
+    // it lists every step. No separate summary strip duplicates the count.
+    let checklist = todo_height(app);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(header),
             Constraint::Min(3),
-            Constraint::Length(plan),
             Constraint::Length(checklist),
             Constraint::Length(footer),
         ])
@@ -70,13 +71,10 @@ pub fn render_app(f: &mut Frame, app: &mut App) {
 
     render_brand(f, chunks[0], app);
     render_transcript(f, chunks[1], app);
-    if plan > 0 {
-        render_plan_strip(f, chunks[2], app);
-    }
     if checklist > 0 {
-        render_todos(f, chunks[3], app);
+        render_todos(f, chunks[2], app);
     }
-    render_footer(f, chunks[4], app);
+    render_footer(f, chunks[3], app);
 
     match app.mode {
         Mode::Help => render_help(f, app),
@@ -89,40 +87,44 @@ pub fn render_app(f: &mut Frame, app: &mut App) {
     }
 }
 
-/// Rows the checklist needs: one header plus up to `TODO_ROWS` steps. Zero when
-/// there is no list, so an ordinary conversation keeps every row it had.
-///
-/// The height is capped no matter how long the plan is — the rest is reached by
-/// scrolling (`scroll_todos`), not by growing the panel.
+/// Rows the checklist needs: one header plus the visible steps. Folded shows
+/// up to four steps (the window follows the live step); expanded shows the
+/// whole list. Zero when there is no list, so an ordinary conversation keeps
+/// every row it had.
 pub fn todo_height(app: &App) -> u16 {
     if app.todos.is_empty() {
         return 0;
     }
-    (1 + app.todos.len().min(TODO_ROWS)) as u16
+    let rows = if app.plan_expanded {
+        app.todos.len()
+    } else {
+        app.todos.len().min(TODO_ROWS_COLLAPSED)
+    };
+    (1 + rows) as u16
 }
 
-/// How many steps the panel shows at once.
-///
-/// the reference implementation previews a plan as five rows: five is a plan, twenty is a wall. The
-/// difference is that this panel scrolls instead of hiding the tail.
-const TODO_ROWS: usize = 5;
+/// Steps visible at once while the list is folded. Four is a recent window,
+/// not a wall; the tail is reached by following progress or scrolling.
+const TODO_ROWS_COLLAPSED: usize = 4;
 
-/// Steps visible at once — also what `scroll_todos` clamps against.
+/// Folded steps visible at once — also what `scroll_todos` clamps against.
 pub fn todo_rows_visible() -> usize {
-    TODO_ROWS
+    TODO_ROWS_COLLAPSED
 }
 
-/// The `todo_write` checklist, in the reference TUI's plan-cell shape:
+/// The `todo_write` checklist, in the reference TUI's task-list shape:
 ///
 /// ```text
-/// • Task list · 2/5 complete
+/// • Task list · 2/5 complete · 1-4/5 · Enter/e to expand
 ///   └ □ the step being worked on
 ///     □ a step still waiting
 ///     ✔ a finished step
 /// ```
 ///
-/// Order is in-progress → pending → completed, so the live row is always the
-/// first one you read.
+/// The list keeps the model's order. Folded, the panel is a four-row window
+/// whose offset follows the live step (the app recomputes `todo_scroll` on
+/// every update); expanded, it lists every step and the header offers the
+/// collapse key instead.
 fn render_todos(f: &mut Frame, area: Rect, app: &App) {
     let ui = &app.ui;
     let done = app
@@ -131,46 +133,56 @@ fn render_todos(f: &mut Frame, area: Rect, app: &App) {
         .filter(|t| t.status == "completed")
         .count();
     let total = app.todos.len();
-
-    let mut ordered: Vec<&crate::tui::app::TodoItem> = app.todos.iter().collect();
-    ordered.sort_by_key(|t| match t.status.as_str() {
-        "in_progress" => 0,
-        "pending" => 1,
-        "completed" => 2,
-        _ => 3,
-    });
-
-    // A window, not a prefix: the header says which rows these are, so a plan
-    // of fifteen never reads as if it had five.
-    let first = app.todo_scroll.min(total.saturating_sub(1));
-    let last = (first + TODO_ROWS).min(total);
+    let rows = if app.plan_expanded {
+        total
+    } else {
+        total.min(TODO_ROWS_COLLAPSED)
+    };
+    let max_first = total.saturating_sub(rows);
+    let first = app.todo_scroll.min(max_first);
+    let last = (first + rows).min(total);
 
     let mut head = vec![
         Span::styled("• ", dim(ui)),
         Span::styled("Task list", bold_ink(ui)),
         Span::styled(format!(" · {done}/{total} complete"), dim(ui)),
     ];
-    if total > TODO_ROWS {
+    if rows < total {
         head.push(Span::styled(
             format!(" · {}-{last}/{total}", first + 1),
             dim(ui),
         ));
     }
+    // v5.3.0: the meter answers "how far along is this" without counting
+    // ticks. The header's words are unchanged — only the meter is new.
+    if let Some(meter) = crate::tui::todo_card::meter_span(ui, done, total, area.width as usize) {
+        head.push(meter);
+    }
+    // Folded or expanded is part of the header: the list keeps the model's
+    // order, and the hint at the end of the row names the key that flips it.
+    head.push(Span::styled(
+        close_cli::i18n::t(
+            app.lang,
+            if app.plan_expanded {
+                "tui.plan.collapse"
+            } else {
+                "tui.plan.expand"
+            },
+        ),
+        dim(ui),
+    ));
     let mut lines = vec![Line::from(head)];
 
-    for (i, item) in ordered[first..last].iter().enumerate() {
-        let (marker, style) = match item.status.as_str() {
-            "completed" => ("✔ ", dim(ui)),
-            "in_progress" => ("□ ", accent(ui)),
-            "cancelled" => ("✗ ", dim(ui)),
-            _ => ("□ ", dim(ui)),
-        };
+    for (i, item) in app.todos[first..last].iter().enumerate() {
+        let (marker, marker_style) =
+            crate::tui::todo_card::step_marker(ui, item.status.as_str());
+        let text_style = crate::tui::todo_card::step_text(ui, item.status.as_str());
         let prefix = if i == 0 && first == 0 { "  └ " } else { "    " };
         let room = (area.width as usize).saturating_sub(6);
         lines.push(Line::from(vec![
             Span::styled(prefix, dim(ui)),
-            Span::styled(marker, style),
-            Span::styled(style::fit(&item.content, room), style),
+            Span::styled(format!("{marker} "), marker_style),
+            Span::styled(style::fit(&item.content, room), text_style),
         ]));
     }
     f.render_widget(Paragraph::new(lines), area);
@@ -178,63 +190,10 @@ fn render_todos(f: &mut Frame, area: Rect, app: &App) {
 
 // ------------------------------------------------------- plan · receipts · diff
 
-/// Step rows the expanded plan strip may show. Eight is a plan, eighty is a
-/// wall; the tail is still counted in the header.
-pub const PLAN_ROWS: usize = 8;
-
-/// Rows the plan strip needs: nothing without a list, one for the header,
-/// plus the steps once expanded.
+/// Compatibility alias for older callers: the plan panel and the task list are
+/// one surface now, so its height is `todo_height`.
 pub fn plan_height(app: &App) -> u16 {
-    if app.todos.is_empty() {
-        return 0;
-    }
-    if app.plan_expanded {
-        (1 + app.todos.len().min(PLAN_ROWS)) as u16
-    } else {
-        1
-    }
-}
-
-/// "• Plan 3/7 · Enter to expand" and, expanded, the steps underneath.
-fn render_plan_strip(f: &mut Frame, area: Rect, app: &App) {
-    let ui = &app.ui;
-    let done = app.todos.iter().filter(|t| t.status == "completed").count();
-    let total = app.todos.len();
-    let hint = close_cli::i18n::t(app.lang, if app.plan_expanded { "tui.plan.collapse" } else { "tui.plan.expand" });
-    let mut lines = vec![Line::from(vec![
-        Span::styled("• ", dim(ui)),
-        Span::styled(close_cli::i18n::t(app.lang, "tui.plan"), bold_ink(ui)),
-        Span::styled(format!(" {done}/{total}"), ink(ui)),
-        Span::styled(hint, dim(ui)),
-    ])];
-    if app.plan_expanded {
-        // Body rows are capped at PLAN_ROWS: when the list is longer the last
-        // row is the count of what did not fit, not another step.
-        let long = total > PLAN_ROWS;
-        let shown = if long { PLAN_ROWS - 1 } else { total };
-        let room = (area.width as usize).saturating_sub(6);
-        for item in app.todos.iter().take(shown) {
-            let (marker, style) = match item.status.as_str() {
-                "completed" => ("✔ ", dim(ui)),
-                "in_progress" => ("□ ", accent(ui)),
-                "cancelled" => ("✗ ", dim(ui)),
-                _ => ("□ ", dim(ui)),
-            };
-            lines.push(Line::from(vec![
-                Span::styled("  ", dim(ui)),
-                Span::styled(marker, style),
-                Span::styled(style::fit(&item.content, room), style),
-            ]));
-        }
-        if long {
-            lines.push(Line::from(Span::styled(
-                format!("    {}", close_cli::i18n::tf(app.lang, "tui.plan.more", &[("n", &(total - shown).to_string())])),
-                dim(ui),
-            )));
-        }
-    }
-    f.render_widget(Clear, area);
-    f.render_widget(Paragraph::new(lines), area);
+    todo_height(app)
 }
 
 /// How one transcript row is drawn after the / filter.
@@ -337,22 +296,54 @@ pub fn diff_rows_lang(lang: close_cli::i18n::Lang, text: &str, width: usize) -> 
     out
 }
 
+/// The model/profile part of the status bar: provider + endpoint, context
+/// window usage and percentage, reasoning depth, wire API, sampling and media
+/// capabilities. Rendered only after the worker reported a snapshot, so a bare
+/// App in older tests keeps the compact bar.
+fn model_info_segment(info: &ModelInfo) -> String {
+    format!(
+        "{} @ {} · ctx {}/{} ({}%) · reasoning {}:{} · wire {} · temp {} · max {} · media {}",
+        if info.provider.is_empty() { "-" } else { info.provider.as_str() },
+        if info.endpoint.is_empty() { "-" } else { info.endpoint.as_str() },
+        style::thousands(info.context_used),
+        style::thousands(info.context_window as u64),
+        info.percent(),
+        if info.reasoning { "on" } else { "off" },
+        info.effort.as_deref().unwrap_or("none"),
+        if info.wire_api.is_empty() { "-" } else { info.wire_api.as_str() },
+        info.temperature.map(|t| format!("{t:.2}")).unwrap_or_else(|| "-".into()),
+        info.max_tokens.map(|n| style::thousands(n as u64)).unwrap_or_else(|| "-".into()),
+        if info.media.is_empty() { "none" } else { info.media.as_str() },
+    )
+}
+
+/// The provider/profile segment for the status bar, when the worker has
+/// reported a snapshot (a provider or a context window), else empty. Shared by
+/// the plain text and the styled footer so the two show the same fields.
+fn model_info_tail(app: &App) -> String {
+    match app.model_info.as_ref() {
+        Some(info) if !info.provider.is_empty() || info.context_window > 0 => {
+            model_info_segment(info)
+        }
+        _ => String::new(),
+    }
+}
+
 /// The numbers on the status bar, without the model name.
 pub fn status_meta_tail(app: &App) -> String {
-    let mode_word = if app.plan_mode { "plan" } else { "build" };
-    let mut out = format!(
-        " · {mode_word} · {} tools · {} tok · {} running",
-        app.tool_count,
-        style::thousands(app.token_count),
-        app.running_tools()
-    );
-    // v3.0 R6-C: the turn's own receipt belongs on the bar, not in the run header.
+    // v5.3.0: one builder for the status line's words. The styled bar and the
+    // plain text the tests read are produced from the same numbers in the
+    // same order, so the two can never drift apart.
     let receipt = turn_receipt_text_lang(app.lang, app.turn_ms);
-    if !receipt.is_empty() {
-        out.push_str(" · ");
-        out.push_str(&receipt);
-    }
-    out
+    let extra = model_info_tail(app);
+    crate::tui::status_bar::tail_text(
+        crate::tui::status_bar::mode_word(app.plan_mode),
+        app.tool_count,
+        app.token_count,
+        app.running_tools(),
+        &extra,
+        &receipt,
+    )
 }
 
 /// The status bar as text, model first. A function so a test can assert the
@@ -444,30 +435,34 @@ mod v2_tests {
         assert_eq!(turn_receipt_text(475_000), "7m 55s total");
     }
 
-    /// Collapsed it is one row; expanded it is the header plus the steps, and
-    /// the task-list panel stands down so the plan is not drawn twice.
+    /// v5.3.0 (restored older two-shape task list): folded, the task list is a
+    /// four-row window that keeps its steps on screen; expanded, it lists every
+    /// step and offers the collapse key. There is no separate summary strip.
     #[test]
     fn the_plan_strip_is_one_line_until_expanded() {
         let mut a = app();
         a.todos = todos();
-        assert_eq!(plan_height(&a), 1);
+        assert_eq!(plan_height(&a), 1 + 3, "one header row plus the three steps");
         let f = frame_of(&mut a, 80, 24);
-        assert!(f.iter().any(|l| l.contains("Plan 1/3")), "{f:?}");
-        assert!(f.iter().any(|l| l.contains("Task list")), "the checklist is still the detail");
+        let all = f.join("\n");
+        assert!(all.contains("Task list · 1/3 complete"), "{all}");
+        assert!(all.contains("Enter/e to expand"), "{all}");
+        assert!(all.contains("live thing"), "a folded list still shows its steps: {all}");
+        assert!(all.contains("done thing"), "a folded list still shows its steps: {all}");
+        assert!(!all.contains("Plan 1/3"), "no separate summary strip: {all}");
 
         a.plan_expanded = true;
-        assert_eq!(plan_height(&a), 4);
+        assert_eq!(plan_height(&a), 1 + 3, "expanded is the header plus every step");
         let f = frame_of(&mut a, 80, 24);
-        assert!(f.iter().any(|l| l.contains("Plan 1/3")), "{f:?}");
-        assert!(f.iter().any(|l| l.contains("live thing")), "the steps expand: {f:?}");
-        assert!(
-            !f.iter().any(|l| l.contains("Task list")),
-            "the same plan must not be drawn twice: {f:?}"
-        );
+        let all = f.join("\n");
+        assert!(all.contains("Task list · 1/3 complete"), "{all}");
+        assert!(all.contains("Enter/e to collapse"), "{all}");
+        assert!(all.contains("live thing"), "the steps expand: {all}");
     }
 
-    /// Fifteen steps must not grow the strip past its cap, and the tail has to
-    /// be counted rather than silently dropped.
+    /// v5.3.0 (restored): a long list folded is a four-row window that shows
+    /// the first four steps and counts the range; expanded, the panel lists all
+    /// fifteen steps rather than hiding the tail.
     #[test]
     fn a_long_plan_caps_the_strip_body_at_eight_rows() {
         let mut a = app();
@@ -477,15 +472,54 @@ mod v2_tests {
                 status: if i == 1 { "in_progress".into() } else { "pending".into() },
             })
             .collect();
+        assert_eq!(plan_height(&a), 1 + todo_rows_visible() as u16);
+        let folded = frame_of(&mut a, 80, 30).join("\n");
+        assert!(folded.contains("Task list · 0/15 complete"), "{folded}");
+        assert!(folded.contains("1-4/15"), "folded header shows the window: {folded}");
+        assert!(folded.contains("step 4"), "{folded}");
+        assert!(!folded.contains("step 5"), "step 5 is below the fold: {folded}");
+
         a.plan_expanded = true;
-        assert_eq!(plan_height(&a), 1 + PLAN_ROWS as u16);
-        let f = frame_of(&mut a, 80, 30);
-        assert!(f.iter().any(|l| l.contains("… 8 more")), "{f:?}");
-        assert!(f.iter().any(|l| l.contains("step 7")), "{f:?}");
-        assert!(
-            !f.iter().any(|l| l.trim().ends_with("step 8")),
-            "step 8 is past the cap: {f:?}"
-        );
+        assert_eq!(plan_height(&a), 1 + 15, "expanded shows every step");
+        let f = frame_of(&mut a, 80, 40);
+        assert!(f.iter().any(|l| l.contains("Task list · 0/15 complete")), "{f:?}");
+        assert!(!f.iter().any(|l| l.contains("1-4/15")), "no window count when all steps show: {f:?}");
+        assert!(f.iter().any(|l| l.trim().ends_with("step 1")), "{f:?}");
+        assert!(f.iter().any(|l| l.trim().ends_with("step 15")), "expanded lists the tail: {f:?}");
+        assert!(f.iter().any(|l| l.contains("Enter/e to collapse")), "{f:?}");
+    }
+
+    /// v5.3.0 (restored): Space (fold all) folds the task list back to its
+    /// four-row window; Enter/e opens the full list again, and it stays open
+    /// until folded.
+    #[test]
+    fn the_plan_folds_with_everything_and_stays_open_after_expanding() {
+        let mut a = app();
+        a.todos = (1..=10)
+            .map(|i| TodoItem {
+                content: format!("step {i}"),
+                status: if i == 1 { "in_progress".into() } else { "pending".into() },
+            })
+            .collect();
+        let folded = frame_of(&mut a, 80, 24).join("\n");
+        assert!(folded.contains("1-4/10"), "{folded}");
+        assert!(folded.contains("step 1"), "{folded}");
+        assert!(!folded.contains("step 10"), "folded hides the tail: {folded}");
+
+        a.toggle_plan();
+        assert!(a.plan_expanded);
+        let open = frame_of(&mut a, 80, 24).join("\n");
+        assert!(open.contains("step 10"), "the full list is open: {open}");
+        let again = frame_of(&mut a, 80, 24).join("\n");
+        assert!(again.contains("step 10"), "expanded list stays visible: {again}");
+
+        a.toggle_receipts();
+        assert!(a.plan_expanded, "expanding receipts leaves the task list open");
+        a.toggle_receipts();
+        assert!(!a.plan_expanded, "folding everything folds the task list too");
+        let folded_again = frame_of(&mut a, 80, 24).join("\n");
+        assert!(!folded_again.contains("step 10"), "{folded_again}");
+        assert!(folded_again.contains("1-4/10"), "{folded_again}");
     }
 
     /// No plan, no strip, and no receipt for a transcript that has nothing.
@@ -555,6 +589,103 @@ mod v2_tests {
         );
     }
 
+    /// v5.3.0 (merge guard): the status bar ON SCREEN, not only the string
+    /// helper, carries every model/profile field — provider, endpoint,
+    /// context window usage, reasoning, wire API, sampling and media — and
+    /// drops the previous model's values after a switch. A frame-level test so
+    /// the styled footer cannot silently lose the model segment again.
+    #[test]
+    fn the_rendered_status_bar_shows_every_model_info_field() {
+        let mut a = app();
+        a.model_name = "beta-model".into();
+        a.tool_count = 40;
+        a.token_count = 1234;
+        a.model_info = Some(ModelInfo {
+            model: "beta-model".into(),
+            provider: "beta".into(),
+            endpoint: "https://beta.example.test/v1".into(),
+            context_window: 222_222,
+            context_used: 111_111,
+            reasoning: false,
+            effort: Some("max".into()),
+            wire_api: "anthropic".into(),
+            max_tokens: Some(8192),
+            temperature: Some(0.2),
+            media: "audio".into(),
+        });
+        let f = frame_of(&mut a, 240, 30);
+        let all = f.join("\n");
+        let bar = status_meta(&a);
+        for needle in [
+            "beta-model",
+            "beta @ https://beta.example.test/v1",
+            "ctx 111,111/222,222 (50%)",
+            "reasoning off:max",
+            "wire anthropic",
+            "temp 0.20",
+            "max 8,192",
+            "media audio",
+        ] {
+            assert!(bar.contains(needle), "status_meta missing {needle:?}: {bar}");
+            assert!(
+                all.contains(needle),
+                "the rendered frame missing {needle:?}:\n{all}"
+            );
+        }
+        assert!(
+            all.contains(&bar),
+            "the rendered status line must carry the whole contract text\nbar: {bar}\nframe:\n{all}"
+        );
+
+        // Switching to another model replaces the whole segment: no field of
+        // the previous model survives on the screen.
+        a.model_name = "alpha-model".into();
+        a.model_info = Some(ModelInfo {
+            model: "alpha-model".into(),
+            provider: "alpha".into(),
+            endpoint: "https://alpha.example.test/v1".into(),
+            context_window: 111_111,
+            context_used: 0,
+            reasoning: true,
+            effort: Some("low".into()),
+            wire_api: "openai".into(),
+            max_tokens: Some(4096),
+            temperature: Some(0.7),
+            media: "vision".into(),
+        });
+        let f = frame_of(&mut a, 240, 30);
+        let all = f.join("\n");
+        for needle in [
+            "alpha-model",
+            "alpha @ https://alpha.example.test/v1",
+            "ctx 0/111,111 (0%)",
+            "reasoning on:low",
+            "wire openai",
+            "temp 0.70",
+            "max 4,096",
+            "media vision",
+        ] {
+            assert!(
+                all.contains(needle),
+                "the rendered frame missing {needle:?}:\n{all}"
+            );
+        }
+        for stale in [
+            "beta-model",
+            "beta @ ",
+            "222,222",
+            "reasoning off:max",
+            "wire anthropic",
+            "max 8,192",
+            "media audio",
+        ] {
+            assert!(
+                !all.contains(stale),
+                "the frame kept old model value {stale:?}:\n{all}"
+            );
+        }
+    }
+
     /// A run of calls folds to one line; a single call is already one line.
     #[test]
     fn three_tool_calls_fold_into_one_receipt() {
@@ -580,6 +711,37 @@ mod v2_tests {
         let f = frame_of(&mut a, 160, 24);
         assert!(f.iter().any(|l| l.contains("Read file notes.txt")), "{f:?}");
         assert!(f.iter().any(|l| l.contains("Read file other.txt")), "{f:?}");
+    }
+
+    /// v5.2.1: the model's plan is folded into the activity summary as a
+    /// count and expands into its own Plan section. The raw JSON payload never
+    /// sits in the transcript, folded or expanded.
+    #[test]
+    fn a_todo_plan_folds_into_the_summary_and_expands_into_its_own_section() {
+        let mut a = app();
+        // Two calls put the turn into folded block mode (the default fold).
+        a.push_tool_for_test("read_file", r#"{"path":"notes.txt"}"#, true, 5);
+        a.push_tool_for_test(
+            "todo_write",
+            r#"{"items":[{"content":"first step","status":"in_progress"},{"content":"second step","status":"pending"}]}"#,
+            true,
+            10,
+        );
+        let f = frame_of(&mut a, 120, 24);
+        let all = f.join("\n");
+        assert!(all.contains("Planned 2 steps"), "folded summary counts the plan: {all}");
+        assert!(!all.contains("first step"), "folded plan hides its steps: {all}");
+        assert!(!all.contains("\"items\""), "raw plan JSON is never dumped: {all}");
+
+        a.receipt_expanded = true;
+        let f = frame_of(&mut a, 120, 24);
+        let all = f.join("\n");
+        assert!(all.contains("Plan · 2"), "expanded block groups the plan: {all}");
+        assert!(
+            all.contains("first step") && all.contains("second step"),
+            "expanded plan lists every step: {all}"
+        );
+        assert!(!all.contains("\"items\""), "expanded plan is steps, not JSON: {all}");
     }
 
     /// One call must not grow a fold: it already reads as one line.
@@ -625,7 +787,7 @@ mod v2_tests {
         assert_eq!(hits.len(), 1, "one row, one receipt: {f:?}");
     }
 
-    /// Chinese takes two columns; the plan strip must still fit an 80-column
+    /// Chinese takes two columns; the task list must still fit an 80-column
     /// frame, measured the way the terminal measures it.
     #[test]
     fn a_chinese_plan_stays_inside_the_frame_width() {
@@ -636,7 +798,7 @@ mod v2_tests {
         ];
         a.plan_expanded = true;
         let f = frame_of(&mut a, 80, 24);
-        assert!(f.iter().any(|l| l.contains("Plan 0/2")), "{f:?}");
+        assert!(f.iter().any(|l| l.contains("Task list · 0/2 complete")), "{f:?}");
         for (y, row) in f.iter().enumerate() {
             assert!(
                 crate::style::display_width(row) <= 80,
@@ -877,79 +1039,21 @@ fn bold_ink(ui: &Style) -> RStyle {
 
 // ---------------------------------------------------------------- brand
 
-/// The wordmark, one 4-column cell per letter, three rows tall.
+// v5.3.0: the wordmark, the brand line and the header's height now live in
+// `tui::header`. They were here before, split across the renderer and the
+// layout code, and the two could disagree about how many rows the header
+// took.
+
+/// The header: wordmark, brand line, the open conversation and the rule.
 ///
-/// Cells are padded inside the glyph table rather than joined with separators,
-/// so every row is exactly the same width by construction — a ragged right edge
-/// is the one thing that makes block art look broken.
-const GLYPHS: [[&str; 3]; 5] = [
-    ["█▀▀  ", "█    ", "▀▀▀  "], // c
-    ["█    ", "█    ", "▀▀▀  "], // l
-    ["█▀▀█ ", "█  █ ", "▀▀▀▀ "], // o
-    ["█▀▀  ", "▀▀█  ", "▀▀▀  "], // s
-    ["█▀▀  ", "█▀▀  ", "▀▀▀  "], // e
-];
-
-/// Width of the wordmark in columns: five cells of four ink columns plus one
-/// separator, so the letters never touch.
-const WORDMARK_W: usize = 5 * 5;
-
-/// Is there room for the wordmark in this frame?
-///
-/// It is the only decoration that costs vertical space, so it yields to the
-/// transcript: below 12 rows total, or 20 columns, the one-line `>_ Close Agent`
-/// is shown instead of a clipped logo. The test is on the WHOLE frame — asking
-/// the 4-row header it was just allocated always answers "no".
-fn fits_wordmark(frame: Rect) -> bool {
-    (frame.width as usize) >= WORDMARK_W && frame.height >= 12
-}
-
-/// The three rows of `close`.
-fn wordmark_rows() -> [String; 3] {
-    let mut rows: [String; 3] = Default::default();
-    for (line, row) in rows.iter_mut().enumerate().take(3) {
-        for glyph in GLYPHS.iter() {
-            row.push_str(glyph[line]);
-        }
-        *row = row.trim_end().to_string();
-    }
-    rows
-}
-
-/// `>_ Close Agent (v1.1.10)` — the one line that identifies the program.
+/// v5.3.0: the drawing lives in `tui::header`, which also decides how many
+/// rows the header takes. Keeping the decision and the drawing together is
+/// what stops the layout from allocating four rows and the header from
+/// drawing three.
 fn render_brand(f: &mut Frame, area: Rect, app: &App) {
     let ui = &app.ui;
-    let brand_area = if area.height >= 4 {
-        let rows = wordmark_rows();
-        let split = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(3), Constraint::Length(1)])
-            .split(area);
-        let art: Vec<Line> = rows
-            .iter()
-            .map(|r| Line::from(Span::styled(r.clone(), accent(ui).add_modifier(Modifier::BOLD))))
-            .collect();
-        f.render_widget(Paragraph::new(art), split[0]);
-        split[1]
-    } else {
-        area
-    };
-    let left: String = format!(">_ Close Agent (v{})", env!("CARGO_PKG_VERSION"));
-    let mut spans = vec![
-        Span::styled(">_ ", accent(ui).add_modifier(Modifier::BOLD)),
-        Span::styled("Close Agent", bold_ink(ui)),
-        Span::styled(format!(" (v{})", env!("CARGO_PKG_VERSION")), dim(ui)),
-    ];
-    // No mode tag here: it would repeat the footer's `· build ·`, and a second
-    // copy of the same state is exactly the noise this pass is removing.
-    let used = style::display_width(&left);
-    if (brand_area.width as usize) > used + 2 {
-        spans.push(Span::styled(
-            " ".repeat(brand_area.width as usize - used),
-            dim(ui),
-        ));
-    }
-    f.render_widget(Paragraph::new(Line::from(spans)), brand_area);
+    let lines = crate::tui::header::render(f.area(), area, ui, &app.session_title);
+    f.render_widget(Paragraph::new(lines), area);
 }
 
 // ------------------------------------------------------------ transcript
@@ -1015,17 +1119,26 @@ fn push_tool(
     };
     let mut head = vec![
         Span::styled(format!("{icon} "), dim(ui)),
-        Span::styled(verb, dim(ui)),
+        // v5.3.0: the verb is the bold half and the payload the quiet one.
+        // `docs/CLI-STYLE.md` has always said so; the renderer did the
+        // opposite, so every tool row read as one flat grey line.
+        Span::styled(verb, bold_ink(ui)),
     ];
     if !rest.is_empty() {
         head.push(Span::styled(
             format!(" {rest}"),
-            if t.ok { ink(ui) } else { err(ui) },
+            if t.ok { dim(ui) } else { err(ui) },
         ));
     }
     lines.push(Line::from(head));
-    let body = diff_body(&t.args)
-        .unwrap_or_else(|| tool_payload_width(&t.args, w.saturating_sub(4).max(8)));
+    // v5.2.1: a plan is rendered by the folded summary or the Plan section;
+    // dumping the raw JSON args here kept the plan spread out in the flow.
+    let body = if t.tool.eq_ignore_ascii_case("todo_write") {
+        String::new()
+    } else {
+        diff_body(&t.args)
+            .unwrap_or_else(|| tool_payload_width(&t.args, w.saturating_sub(4).max(8)))
+    };
     if !body.trim().is_empty() {
         for (i, (kind, seg)) in diff_rows_lang(app.lang, &body, w.saturating_sub(4).max(8))
             .into_iter()
@@ -1106,6 +1219,43 @@ fn emit_tool_batch(
     ui: &Style,
     w: usize,
 ) {
+    // v5.2.1: the model's plan is its own section (Plan · N plus the steps),
+    // not raw tool args in the conversation flow. The last todo_write in this
+    // run is the current plan; earlier updates are superseded by it.
+    let (plans, others): (Vec<&ToolLogEntry>, Vec<&ToolLogEntry>) = batch
+        .iter()
+        .copied()
+        .partition(|t| {
+            t.tool.eq_ignore_ascii_case("todo_write")
+                && crate::tui::activity::plan_items(&t.args).is_some()
+        });
+    if let Some(last) = plans.last() {
+        if let Some(items) = crate::tui::activity::plan_items(&last.args) {
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "  └ {} · {}",
+                    crate::tui::activity::act_text("act.section.plan", &[]),
+                    items.len()
+                ),
+                dim(ui),
+            )));
+            let room = w.saturating_sub(6).max(8);
+            for (status, content) in items {
+                let (marker, mstyle) = match status.as_str() {
+                    "completed" => ("✔ ", dim(ui)),
+                    "in_progress" => ("□ ", accent(ui)),
+                    "cancelled" => ("✗ ", dim(ui)),
+                    _ => ("□ ", dim(ui)),
+                };
+                lines.push(Line::from(vec![
+                    Span::styled("    ", dim(ui)),
+                    Span::styled(marker, mstyle),
+                    Span::styled(style::fit(&content, room), mstyle),
+                ]));
+            }
+        }
+    }
+    let batch: &[&ToolLogEntry] = &others;
     // One contiguous run of tool calls (no thinking/text between them) keeps
     // the compact fixed class order of the folded summary; only thinking
     // entries split batches, so thinking and tools stay in true arrival order.
@@ -1245,6 +1395,40 @@ fn render_transcript(f: &mut Frame, area: Rect, app: &mut App) {
     // ActivityBlock. v5.1.0: a block is drawn as one segment per contiguous
     // Tool/Reasoning run, at that run's true timeline position.
     let timeline = app.timeline();
+
+    // v5.3.0: an empty conversation used to open on an empty rectangle, which
+    // reads as a program that has not started. The welcome card names what
+    // this is, where it is, and the three keys that matter.
+    // ...but not behind an open panel: an overlay is a centred rectangle and
+    // the card would show around its edges, which reads as a rendering fault
+    // rather than as a dialog over a page.
+    if timeline.is_empty()
+        && app.streaming.is_empty()
+        && app.activity_blocks.is_empty()
+        && app.reasoning_log.is_empty()
+        && !matches!(
+            app.mode,
+            Mode::Help
+                | Mode::Sessions
+                | Mode::Settings
+                | Mode::Automation
+                | Mode::Ask
+                | Mode::Approval
+        )
+    {
+        let cwd = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let mut lines = crate::tui::welcome::card(ui, w, &app.model_name, &cwd, &app.session_title);
+        // Clip to the area ourselves. A Paragraph writes past the bottom of
+        // its area when the text is taller than the box, and the welcome card
+        // is taller than a short transcript: the tail of the card landed on
+        // the plan strip and the status row below it.
+        lines.truncate(area.height as usize);
+        f.render_widget(Paragraph::new(lines), area);
+        return;
+    }
+
     let rows = row_plan(app, &timeline);
     let item_block = |it: &TimelineItem<'_>| -> Option<usize> {
         match it {
@@ -1366,8 +1550,19 @@ fn render_transcript(f: &mut Frame, area: Rect, app: &mut App) {
                     push_block(&mut lines, &m.content, "• ", "  ", w, dim(ui), ink(ui))
                 }
                 MessageRole::System => {
-                    let text = m.content.strip_prefix("Error: ").unwrap_or(&m.content);
-                    push_block(&mut lines, text, "✗ ", "  ", w, err(ui), ink(ui));
+                    // v5.3.0: only a failure is drawn as a failure.
+                    //
+                    // Every system message used to get the red cross, so
+                    // /doctor, /usage, /config, /history and /workspace —
+                    // every command the user ran — printed as if the program
+                    // had errored. A note is a note: the elbow glyph in the
+                    // quiet half of the palette, which is what a command's
+                    // answer is.
+                    if let Some(text) = m.content.strip_prefix("Error: ") {
+                        push_block(&mut lines, text, "✗ ", "  ", w, err(ui), ink(ui));
+                    } else {
+                        push_block(&mut lines, &m.content, "└ ", "  ", w, dim(ui), ink(ui));
+                    }
                 }
             },
             TimelineItem::Reasoning(r) => push_reasoning(&mut lines, r, ui, w),
@@ -1752,11 +1947,16 @@ fn render_footer(f: &mut Frame, area: Rect, app: &App) {
     } else if let Some(notice) = app.notice.as_deref() {
         // A sticky failure (the session database could not be opened) outranks
         // the transient status line, which the next `Ready` event wipes.
+        // v5.3.0: it is marked, so a red line in the middle of the frame is
+        // recognisable as an error and not as another dim status word.
         f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                style::fit(&format!("  {}", notice.trim()), area.width as usize),
-                err(ui),
-            ))),
+            Paragraph::new(Line::from(vec![
+                Span::styled("  \u{26a0} ", err(ui)),
+                Span::styled(
+                    style::fit(notice.trim(), area.width.saturating_sub(4) as usize),
+                    err(ui),
+                ),
+            ])),
             rows[y],
         );
     } else if let Some(hint) = app.slash_suggestion() {
@@ -1783,27 +1983,33 @@ fn render_footer(f: &mut Frame, area: Rect, app: &App) {
     }
     y += 1;
 
-    // Status bar: model · mode · tools · tokens · running. `status_meta_tail`
-    // builds the numbers so a test can assert them without a terminal.
+    // Status bar: model · mode · tools · tokens · running. The words are a
+    // contract (`status_meta_tail` builds the same text for the tests); the
+    // v5.3.0 change is the hierarchy — the model is loud, the counters are
+    // quiet, and a running tool count comes alive.
     f.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled("  ", dim(ui)),
-            Span::styled(app.model_name.clone(), ink(ui)),
-            Span::styled(status_meta_tail(app), dim(ui)),
-        ])),
+        Paragraph::new(Line::from(crate::tui::status_bar::meta_line(
+            ui,
+            &app.model_name,
+            crate::tui::status_bar::mode_word(app.plan_mode),
+            app.tool_count,
+            app.token_count,
+            app.running_tools(),
+            &model_info_tail(app),
+            &close_cli::tool_row::turn_receipt_text_lang(app.lang, app.turn_ms),
+        ))),
         rows[y],
     );
     y += 1;
 
-    // Keys: only what actually works, `·`-separated.
-    let keys = if app.mode == Mode::Insert {
-        "  Enter send · Alt+Enter newline · Esc cancel".to_string()
-    } else {
-        "  i type · ? help · / filter · [ ] block · e fold · Space all · j k scroll · s sessions · , settings · q quit"
-            .to_string()
-    };
+    // Keys: only what actually works, `·`-separated. The key names are the
+    // accent half and the verbs the dim half, so the eye lands on `?`
+    // instead of on a wall of words.
     f.render_widget(
-        Paragraph::new(Line::from(vec![Span::styled(keys, dim(ui))])),
+        Paragraph::new(Line::from(crate::tui::status_bar::keys_line(
+            ui,
+            app.mode == Mode::Insert,
+        ))),
         rows[y],
     );
 }
@@ -1839,58 +2045,41 @@ pub fn composer_cursor(app: &App, area: Rect) -> (u16, u16) {
 
 fn render_help(f: &mut Frame, app: &App) {
     let ui = &app.ui;
-    let area = centered(f.area(), 66, 58);
+    // v5.3.0: the help owns the transcript band -- below the header, above
+    // the composer -- instead of a centred rect over the whole frame. A
+    // 72x88% rect overlapped the wordmark and the composer, and the chrome
+    // outside its edges showed through between the help rows (the QA frame
+    // had "Keys" cut into the logo). Clearing the whole band hides the
+    // transcript cleanly and leaves the header and the status bar legible.
+    let frame = f.area();
+    let top = crate::tui::header::height(frame).min(frame.height.saturating_sub(1));
+    let footer = footer_height(app);
+    let bottom = frame
+        .height
+        .saturating_sub(footer)
+        .max(top + 1)
+        .min(frame.height);
+    let area = Rect {
+        x: 0,
+        y: top,
+        width: frame.width,
+        height: bottom.saturating_sub(top),
+    };
     f.render_widget(Clear, area);
 
-    let rule = "─".repeat(area.width as usize);
-    let mut lines = vec![
-        Line::from(Span::styled(close_cli::i18n::t(app.lang, "tui.help.keys"), bold_ink(ui))),
-        Line::from(Span::styled(rule.clone(), dim(ui))),
-    ];
-    // Every row here must be true of the binary in this build: a key that does
-    // nothing is worse than no row at all.
-    for (k, v) in [
-        ("i", "type a message (start with / for a command)"),
-        ("/", "filter the transcript — Esc clears the query"),
-        ("Tab (/)", "complete a slash command"),
-        ("Space / Enter", "fold or expand every activity block; Enter expands the plan strip"),
-        ("[ ]", "focus the previous / next activity block"),
-        ("e", "fold or expand the focused block (Space / Enter toggle all)"),
-        ("j k", "move through the transcript (arrows, PgUp/PgDn)"),
-        ("Enter", "send"),
-        ("empty Enter", "cancel"),
-        ("Tab", "plan / build (plan is read-only)"),
-        ("s", "conversations — open · new · delete (alias: Ctrl+S)"),
-        (",", "settings — model · sandbox · mode (alias: Ctrl+G)"),
-        ("↑ ↓ PgUp PgDn", "scroll the transcript, Home / End"),
-        ("J K", "scroll a long task list (the header shows 3-7/15)"),
-        ("Ctrl+N", "new conversation"),
-        ("Esc", "close this panel"),
-        ("?", "close this panel"),
-        ("q", "quit"),
-        ("Ctrl+C", "cancel typing, or quit"),
-    ] {
-        if v.is_empty() {
-            continue;
-        }
-        lines.push(Line::from(vec![
-            Span::styled(format!("  {k:<13}"), accent(ui)),
-            Span::styled(v.to_string(), ink(ui)),
-        ]));
-    }
-    lines.push(Line::from(Span::styled(rule.clone(), dim(ui))));
-    lines.push(Line::from(Span::styled(close_cli::i18n::t(app.lang, "tui.help.commands"), bold_ink(ui))));
-    lines.push(Line::from(Span::styled(rule, dim(ui))));
-    let summary_w = (area.width as usize).saturating_sub(30).max(8);
-    for (usage, summary) in crate::tui::commands::help_rows() {
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!("  {:<24} ", style::fit(&usage, 24)),
-                accent(ui),
-            ),
-            Span::styled(style::fit(&summary, summary_w), ink(ui)),
-        ]));
-    }
+    // v5.3.0: the content lives in `tui::help`. The keys are grouped by
+    // what they do, and the overlay carries the two blocks the desktop help
+    // screen has and the terminal never did: what this build is, and how to
+    // diagnose it.
+    let about = crate::tui::help::About {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        workspace: std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+        data_dir: close_core::paths::data_root().display().to_string(),
+        model: app.model_name.clone(),
+    };
+    let lines = crate::tui::help::lines(ui, area.width as usize, &about);
 
     // Scrollable body + a fixed footer hint. Scrolling is clamped to the real
     // line count, so End lands on the last page instead of a blank panel.
@@ -1912,7 +2101,7 @@ fn render_help(f: &mut Frame, app: &App) {
     };
     f.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            "  ? close · j k scroll · PgUp PgDn page",
+            "  Esc / ? close · j k scroll · PgUp PgDn page · Home / End",
             dim(ui),
         ))),
         hint,
@@ -2084,10 +2273,14 @@ fn render_settings(f: &mut Frame, app: &App) {
     }
 
     lines.push(Line::from(Span::styled(rule, dim(ui))));
-    lines.push(Line::from(Span::styled(
+    // v5.3.0: the hint wraps instead of being clipped by the overlay edge
+    // ("... change in the" was all a 66-column sheet showed of "in the app").
+    for chunk in style::wrap_cols(
         close_cli::i18n::t(app.lang, "tui.settings.hint"),
-        dim(ui),
-    )));
+        area.width as usize,
+    ) {
+        lines.push(Line::from(Span::styled(chunk, dim(ui))));
+    }
     f.render_widget(Paragraph::new(lines), area);
 }
 
@@ -2491,8 +2684,9 @@ mod tests {
         assert!(all.contains("Enter submit answer"), "{all}");
     }
 
-    /// the reference TUI's plan-cell order: the live step first, finished steps last.
-    /// Without the sort a long list buries the row that is actually moving.
+    /// v5.3.0 (restored list order): the checklist keeps the model's order, so
+    /// the live row stays where the plan put it; finished rows are ticked and
+    /// the header counts them.
     #[test]
     fn the_todo_panel_puts_the_live_step_first_and_counts_completed() {
         let mut a = app();
@@ -2505,10 +2699,10 @@ mod tests {
         let all = f.join("\n");
         assert!(all.contains("Task list · 1/3 complete"), "{all}");
 
-        let live = f.iter().position(|l| l.contains("live thing")).expect("live row");
-        let waiting = f.iter().position(|l| l.contains("waiting thing")).expect("pending row");
         let done = f.iter().position(|l| l.contains("done thing")).expect("done row");
-        assert!(live < waiting && waiting < done, "order must be live → pending → done");
+        let waiting = f.iter().position(|l| l.contains("waiting thing")).expect("pending row");
+        let live = f.iter().position(|l| l.contains("live thing")).expect("live row");
+        assert!(done < waiting && waiting < live, "order must follow the plan");
         assert!(f[live].contains('□'), "in-progress uses a box, not a tick");
         assert!(f[done].contains('✔'), "a finished step is ticked");
     }
@@ -2530,38 +2724,51 @@ mod tests {
             .collect()
     }
 
-    /// A fifteen-step plan must not grow the panel, and the header must say the
-    /// list is longer than what is on screen.
+    /// A fifteen-step list folded keeps the four-row window and the header says
+    /// where the window is; expanded, the whole list is on screen.
     #[test]
     fn a_long_checklist_keeps_the_panel_height_and_says_where_you_are() {
         let mut a = app();
         a.todos = fifteen_steps();
-        assert_eq!(todo_height(&a), 1 + todo_rows_visible() as u16, "height is capped");
+        assert_eq!(todo_height(&a), 1 + todo_rows_visible() as u16, "folded height is capped");
 
         let f = frame_of(&mut a, 80, 24);
         let head = f.iter().find(|l| l.contains("Task list")).expect("header");
-        assert!(head.contains("1-5/15"), "header must show the window: {head}");
-        assert!(f.iter().any(|l| l.contains("step 5")), "last visible step");
-        assert!(!f.iter().any(|l| l.contains("step 6")), "step 6 is below the fold");
+        assert!(head.contains("1-4/15"), "header must show the window: {head}");
+        assert!(f.iter().any(|l| l.contains("step 4")), "last visible step");
+        assert!(!f.iter().any(|l| l.contains("step 5")), "step 5 is below the fold");
+
+        a.plan_expanded = true;
+        assert_eq!(todo_height(&a), 1 + 15, "expanded shows every step");
+        let f = frame_of(&mut a, 80, 40);
+        let head = f.iter().find(|l| l.contains("Task list")).expect("header");
+        assert!(!head.contains("1-4/15"), "no window count when every step shows: {head}");
+        assert!(f.iter().any(|l| l.trim().ends_with("step 1")), "first step");
+        assert!(f.iter().any(|l| l.trim().ends_with("step 15")), "last step");
     }
 
-    /// Scrolling reaches the tail that `+N more` used to hide.
+    /// Scrolling reaches the tail the folded window hides; the expanded list
+    /// draws every step, so it has nothing to scroll.
     #[test]
     fn scrolling_reaches_the_steps_the_window_hides() {
         let mut a = app();
         a.todos = fifteen_steps();
-        for _ in 0..10 {
+        for _ in 0..11 {
             a.scroll_todos(1);
         }
-        assert_eq!(a.todo_scroll, 10);
+        assert_eq!(a.todo_scroll, 11);
         let f = frame_of(&mut a, 80, 24);
         let head = f.iter().find(|l| l.contains("Task list")).expect("header");
-        assert!(head.contains("11-15/15"), "{head}");
+        assert!(head.contains("12-15/15"), "{head}");
         assert!(f.iter().any(|l| l.trim().ends_with("step 15")), "the tail is reachable");
         assert!(
             !f.iter().any(|l| l.trim().ends_with("step 1")),
             "step 1 scrolled off (matched exactly: `step 10..15` contain `step 1`)"
         );
+
+        a.plan_expanded = true;
+        a.scroll_todos(5);
+        assert_eq!(a.todo_scroll, 0, "expanded list has nothing to scroll");
     }
 
     /// Clamped at both ends: scrolling past the end must not leave an empty box.
@@ -2591,6 +2798,58 @@ mod tests {
         a.scroll_todos(5);
         assert_eq!(a.todo_scroll, 0, "three steps fit, nothing to scroll");
         assert_eq!(todo_height(&a), 1 + 3);
+    }
+
+    /// The folded four-row window follows the live step as progress arrives:
+    /// the newest progress stays on the bottom row instead of scrolling away.
+    #[test]
+    fn the_folded_task_list_follows_the_live_step_as_progress_arrives() {
+        let mut a = app();
+        let step = |i: usize, status: &str| crate::tui::app::TodoItem {
+            content: format!("step {i}"),
+            status: status.into(),
+        };
+        let mut items: Vec<_> = (1..=10)
+            .map(|i| step(i, if i == 1 { "in_progress" } else { "pending" }))
+            .collect();
+        a.apply_event(crate::tui::app::AgentEvent::TodoList(items.clone()));
+        assert_eq!(a.todo_scroll, 0, "the live step is inside the first window");
+        let head = frame_of(&mut a, 80, 24)
+            .into_iter()
+            .find(|l| l.contains("Task list"))
+            .expect("header");
+        assert!(head.contains("1-4/10"), "{head}");
+
+        // Steps 1-5 finish and step 6 becomes the live one.
+        items = (1..=10)
+            .map(|i| {
+                let status = if i <= 5 {
+                    "completed"
+                } else if i == 6 {
+                    "in_progress"
+                } else {
+                    "pending"
+                };
+                step(i, status)
+            })
+            .collect();
+        a.apply_event(crate::tui::app::AgentEvent::TodoList(items.clone()));
+        assert_eq!(a.todo_scroll, 2, "window ends on step 6");
+        let f = frame_of(&mut a, 80, 24);
+        let head = f.iter().find(|l| l.contains("Task list")).expect("header");
+        assert!(head.contains("3-6/10"), "{head}");
+        assert!(f.iter().any(|l| l.trim().ends_with("step 6")), "live step is visible");
+        assert!(!f.iter().any(|l| l.trim().ends_with("step 2")), "step 2 scrolled off");
+
+        // Everything finishes: the window lands on the tail.
+        items = (1..=10).map(|i| step(i, "completed")).collect();
+        a.apply_event(crate::tui::app::AgentEvent::TodoList(items));
+        assert_eq!(a.todo_scroll, 6, "window ends on the last step");
+        let f = frame_of(&mut a, 80, 24);
+        let head = f.iter().find(|l| l.contains("Task list")).expect("header");
+        assert!(head.contains("7-10/10"), "{head}");
+        assert!(head.contains("10/10 complete"), "{head}");
+        assert!(f.iter().any(|l| l.trim().ends_with("step 10")), "last step is visible");
     }
 
     #[test]
@@ -2757,9 +3016,9 @@ mod v320_locale_render_tests {
         for lang in Lang::ALL {
             let mut a = app_with(lang);
             let text = frame(&mut a);
-            assert!(text.contains("Plan"), "{:?}: plan label missing:\n{text}", lang);
+            assert!(text.contains("Task list"), "{:?}: task list label missing:\n{text}", lang);
             assert!(
-                text.contains("Enter to expand"),
+                text.contains("Enter/e to expand"),
                 "{:?}: expand hint missing:\n{text}",
                 lang
             );

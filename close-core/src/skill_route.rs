@@ -9,16 +9,17 @@
 //!     name, optional `triggers`/`tags` frontmatter and a small bilingual
 //!     (Chinese -> English) alias table, with ASCII word-boundary matching so
 //!     short triggers ("go") never fire inside unrelated words ("good");
-//!   * when a skill clears the threshold, inject ONE model-visible context
-//!     message at the start of the turn (mode = "hint", the default) naming the
-//!     skill and telling the model to call `use_skill` before acting;
-//!   * mode = "auto" additionally loads the body of the best matching skill
-//!     into that message, so even a model that ignores the catalog gets the
-//!     procedure;
+//!   * when a skill clears the threshold, plan_turn_with_index builds ONE
+//!     neutral context message (mode = "hint", the default) listing the
+//!     matched skill packs and pointing at `use_skill(name)` for their full
+//!     instructions; the loop itself keeps the catalog in the system prompt
+//!     and leaves the choice to the model;
+//!   * mode = "auto" also includes the body of the best matching skill in that
+//!     message, so the pack can be read without a second call;
 //!   * mode = "off" (or `enabled = false`) disables routing entirely;
-//!   * if the model starts acting without loading a matched skill, the loop
-//!     may add ONE light reminder (`missed_skill_reminder`, optional, never a
-//!     loop).
+//!   * `missed_skill_reminder` builds one optional note that a matched pack's
+//!     full instructions are available through `use_skill`; it is never a
+//!     loop and never an order.
 //!
 //! Everything here is platform-neutral, pure in-memory logic plus SkillIndex's
 //! local directory scan: no network, no cloud, no new dependency. Model-visible
@@ -491,13 +492,13 @@ pub fn plan_turn_with_index(
             context.push_str(", ");
         }
         if let Some(p) = idx.get(&h.name) {
-            context.push_str(&format!("{} — {}", h.name, one_line(&p.description, 160)));
+            context.push_str(&format!("{}: {}", h.name, one_line(&p.description, 160)));
         } else {
             context.push_str(&h.name);
         }
     }
     context.push_str(
-        ". Before planning or acting on the task, call use_skill with the matching name to load its full procedure and follow it as the task's instructions. The one-line summary above is not the procedure.",
+        ". Each one-line summary above is a catalog entry; use_skill(name) reads that pack's full instructions and supporting files.",
     );
     let mut auto_loaded = false;
     if mode == SkillRouteMode::Auto {
@@ -515,7 +516,7 @@ pub fn plan_turn_with_index(
                     body
                 };
                 context.push_str(&format!(
-                    " The best matching skill ({}) was auto-loaded below; follow its procedure for this task.</system-reminder>\n\n{}",
+                    " The full instructions of the best matching skill ({}) are included below.</system-reminder>\n\n{}",
                     best.name, shown
                 ));
             }
@@ -556,7 +557,7 @@ pub fn missed_skill_reminder(
     }
     let first = &matched[0];
     Some(format!(
-        "<system-reminder>A skill matches this task ({}), but you started acting without loading it. Call use_skill(\"{}\") now, then follow its procedure before continuing. If the skill truly does not apply to what the user asked, say so and continue.</system-reminder>",
+        "<system-reminder>A skill pack matches this task ({}). If its instructions apply, use_skill(\"{}\") reads the full text and supporting files; if not, ignore it and continue.</system-reminder>",
         matched.join(", "),
         first
     ))
@@ -709,7 +710,11 @@ mod tests {
         let ctx = plan.context.expect("hint context");
         assert!(ctx.contains("use_skill"));
         assert!(ctx.contains("code-review"));
-        assert!(ctx.contains("Before planning or acting"));
+        assert!(ctx.contains("full instructions"), "{ctx}");
+        let lower = ctx.to_lowercase();
+        assert!(!lower.contains("before planning or acting"), "hint must not order the model: {ctx}");
+        assert!(!lower.contains("follow its procedure"), "hint must not order the model: {ctx}");
+        assert!(!lower.contains("follow it as"), "hint must not order the model: {ctx}");
         assert!(!ctx.contains("Read the diff first"), "hint must not ship the body");
         assert!(!plan.auto_loaded);
 
@@ -729,6 +734,10 @@ mod tests {
         let msg = missed_skill_reminder(&names, false, false, &cfg).expect("reminder");
         assert!(msg.contains("use_skill"));
         assert!(msg.contains("code-review"));
+        let lower = msg.to_lowercase();
+        assert!(!lower.contains("without loading"), "note must not scold: {msg}");
+        assert!(!lower.contains("before continuing"), "note must not order the model: {msg}");
+        assert!(!lower.contains("follow its procedure"), "note must not order the model: {msg}");
         assert!(missed_skill_reminder(&names, true, false, &cfg).is_none());
         assert!(missed_skill_reminder(&names, false, true, &cfg).is_none());
         assert!(missed_skill_reminder(&[], false, false, &cfg).is_none());

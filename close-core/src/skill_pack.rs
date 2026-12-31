@@ -147,12 +147,13 @@ impl SkillIndex {
         }
         let mut out = String::from(
             "\n\n==================== AVAILABLE SKILLS (use_skill) ====================\n\
-             Skill packs are procedures, not tools. BEFORE planning or acting, check this list \
-             against the request and its trigger words; on a match, your FIRST action is \
-             use_skill(name) to load the full instructions.\n",
+             Skill packs are reference material. Each entry below lists a skill, the \
+             situations it covers, and its trigger words. When a pack's full \
+             instructions are needed, use_skill(name) reads them and lists its \
+             supporting files.\n",
         );
         for p in &self.packs {
-            out.push_str(&format!("- {} — {}", p.name, one_line(&p.description, 220)));
+            out.push_str(&format!("- {}: {}", p.name, one_line(&p.description, 220)));
             if !p.when_to_use.trim().is_empty() {
                 out.push_str(&format!(" (use when: {})", one_line(&p.when_to_use, 160)));
             }
@@ -203,7 +204,7 @@ fn one_line(s: &str, max: usize) -> String {
         flat
     } else {
         let cut: String = flat.chars().take(max).collect();
-        format!("{cut}…")
+        format!("{cut}...")
     }
 }
 
@@ -726,7 +727,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_index_carries_usage_instructions_and_ascii_triggers_only() {
+    fn prompt_index_is_a_neutral_catalog_with_ascii_triggers_only() {
         let root = tmpdir("idxinstr");
         let d = root.join("review");
         std::fs::create_dir_all(&d).unwrap();
@@ -738,10 +739,16 @@ mod tests {
         let idx = SkillIndex::from_roots(&[root.clone()]);
         let text = idx.index_for_prompt();
         assert!(text.contains("AVAILABLE SKILLS"));
-        assert!(text.contains("BEFORE planning or acting"));
-        assert!(text.contains("FIRST"));
         assert!(text.contains("use_skill(name)"));
         assert!(text.contains("triggers: review, diff"), "{text}");
+        // The catalog describes the resource; it does not order the model around.
+        // B-07 (5.3.0): "BEFORE planning or acting" / "your FIRST action" are gone.
+        let lower = text.to_lowercase();
+        assert!(!lower.contains("before planning or acting"), "{text}");
+        assert!(!lower.contains("first action"), "{text}");
+        assert!(!lower.contains("never guess"), "{text}");
+        assert!(!text.contains('\u{2026}'), "catalog must not use a Unicode ellipsis: {text}");
+        assert!(text.is_ascii(), "catalog entries must be pure ASCII: {text}");
         assert!(
             !text.chars().any(|c| (0x4E00..=0x9FFF).contains(&(c as u32))),
             "model-visible index must stay English even when the pack has Chinese triggers: {text}"
@@ -766,5 +773,15 @@ mod tests {
         assert_eq!(idx.len(), 1);
         assert_eq!(idx.rejected.len(), 1);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn one_line_truncates_with_ascii_ellipsis() {
+        let long = "word ".repeat(80);
+        let cut = one_line(&long, 220);
+        assert!(cut.ends_with("..."), "{cut}");
+        assert!(!cut.contains('\u{2026}'), "truncation marker must be ASCII: {cut}");
+        assert!(cut.is_ascii(), "{cut}");
+        assert_eq!(one_line("short text", 220), "short text");
     }
 }

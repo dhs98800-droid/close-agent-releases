@@ -140,6 +140,14 @@ pub const COMMANDS: &[SlashCommand] = &[
         usage: "/jobs [list|all|show <id>|stop <id>]",
         summary: "List background jobs, show a job's log tail, or stop one",
     },
+    // v5.3.0: the one-key stop. It cancels the turn in flight, kills the
+    // children it started and stops the Atelier mission behind it.
+    SlashCommand {
+        name: "stop",
+        aliases: &[],
+        usage: "/stop",
+        summary: "Stop the turn in flight and the Atelier mission behind it",
+    },
     SlashCommand {
         name: "undo",
         aliases: &[],
@@ -193,6 +201,27 @@ pub const COMMANDS: &[SlashCommand] = &[
         aliases: &["schedules"],
         usage: "/automation",
         summary: "Open the automation panel: schedules, goals, team tasks, workflows, webhooks",
+    },
+    // v5.3.0 (desktop parity): the three desktop panels the terminal lacked —
+    // the Atelier mission drawer, the nine-tab settings overview, and the map
+    // from a desktop panel to its terminal command.
+    SlashCommand {
+        name: "atelier",
+        aliases: &["missions"],
+        usage: "/atelier",
+        summary: "List Atelier missions: status, progress, and how to open one",
+    },
+    SlashCommand {
+        name: "config",
+        aliases: &["prefs"],
+        usage: "/config",
+        summary: "Every setting the desktop app shows, grouped and read-only",
+    },
+    SlashCommand {
+        name: "panels",
+        aliases: &[],
+        usage: "/panels",
+        summary: "Where each desktop panel lives in this terminal",
     },
     SlashCommand {
         name: "quit",

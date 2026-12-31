@@ -1,6 +1,6 @@
 [package]
 name = "close-abi"
-version = "5.2.0"
+version = "5.3.0"
 edition = "2021"
 description = "Close plugin WASM ABI v1: a hand-written import/export table (no schema language)"
 

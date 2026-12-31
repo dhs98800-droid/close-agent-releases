@@ -492,6 +492,18 @@ impl Agent {
         self.config.provider_id = id;
     }
 
+    /// v5.2.1: a live provider switch also switches the context window. The
+    /// agent is built once per session, so without this every model chosen
+    /// after the first kept the first model's window.
+    pub fn set_context_window(&mut self, window: usize) {
+        self.config.context_window = window;
+    }
+
+    /// v5.2.1: the pressure ladder follows the window of the model now active.
+    pub fn set_context_thresholds(&mut self, thresholds: crate::context_budget::Thresholds) {
+        self.config.context_thresholds = thresholds;
+    }
+
     /// Run the ReAct loop on a user task (synchronous; uses blocking HTTP).
     /// Starts a fresh conversation with the system prompt.
     pub fn run(&self, task: &str) -> anyhow::Result<AgentOutcome> {

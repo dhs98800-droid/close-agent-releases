@@ -278,6 +278,66 @@ impl Config {
         self.profiles.iter().find(|p| &p.name == name)
     }
 
+    /// A snapshot with the model selection pinned to `provider_id`, so every
+    /// effective helper (wire, window, thresholds, reasoning, media caps)
+    /// resolves that selection instead of `[model].active_profile`.
+    ///
+    /// `provider_id` accepts a `[[profiles]]` name, `user-model` (the legacy
+    /// `[model]` table) or a `[[providers]]` id. Unknown ids (the built-in mock
+    /// fallback) return a plain clone.
+    pub fn for_provider(&self, provider_id: &str) -> Config {
+        let mut view = self.clone();
+        if let Some(p) = self.profiles.iter().find(|p| p.name == provider_id) {
+            let mut m = view.model.clone().unwrap_or_default();
+            m.active_profile = Some(p.name.clone());
+            m.base_url = p.base_url.clone();
+            m.api_key = p.api_key.clone();
+            m.model_name = p.model.clone();
+            if p.context_window == 0 {
+                // An unset profile window must fall through to its own model's
+                // window, never to another profile's mirrored legacy value.
+                m.context_window = None;
+            }
+            view.model = Some(m);
+            return view;
+        }
+        if provider_id == "user-model" {
+            if let Some(m) = view.model.as_mut() {
+                m.active_profile = None;
+            }
+            return view;
+        }
+        if let Some(pc) = self.providers.iter().find(|p| p.id == provider_id) {
+            // `[[providers]]` entries carry only transport fields. Present one
+            // as a synthetic profile so the shared resolvers (wire, reasoning,
+            // media, known-model window) apply the same rules as a real profile.
+            let synth = ModelProfile {
+                name: pc.id.clone(),
+                vendor: "custom".to_string(),
+                base_url: pc.base_url.clone(),
+                api_key: pc.api_key.clone().unwrap_or_default(),
+                api_key_ref: pc.api_key_ref.clone(),
+                model: pc.model.clone(),
+                wire_api: pc.wire_api.clone(),
+                ..Default::default()
+            };
+            if let Some(slot) = view.profiles.iter_mut().find(|p| p.name == pc.id) {
+                *slot = synth;
+            } else {
+                view.profiles.push(synth);
+            }
+            let mut m = view.model.clone().unwrap_or_default();
+            m.active_profile = Some(pc.id.clone());
+            m.base_url = pc.base_url.clone();
+            m.api_key = pc.api_key.clone().unwrap_or_default();
+            m.model_name = pc.model.clone();
+            m.context_window = None;
+            view.model = Some(m);
+            return view;
+        }
+        view
+    }
+
     /// Effective vision/video/audio input flags: active profile OR [model].
     pub fn effective_media_capabilities(&self) -> MediaCapabilities {
         let mut caps = MediaCapabilities::default();

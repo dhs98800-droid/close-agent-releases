@@ -105,7 +105,7 @@ fn shared_tool_catalog_rows_all_carry_a_complete_purpose() {
     assert_english("shared system-prompt tool index", &index);
     for spec in reg.specs() {
         let first = close_core::tool_docs::first_sentence(&spec.description);
-        let row = format!("- `{}` — {}", spec.name, first);
+        let row = format!("- `{}`: {}", spec.name, first);
         assert!(
             index.contains(&row),
             "{}: system-prompt index row does not carry its first sentence: {row:?}",
@@ -114,7 +114,7 @@ fn shared_tool_catalog_rows_all_carry_a_complete_purpose() {
     }
     for line in index.lines().filter(|l| l.starts_with("- `")) {
         let (_, purpose) = line
-            .split_once(" — ")
+            .split_once("`: ")
             .unwrap_or_else(|| panic!("name-only index row: {line}"));
         assert!(complete_sentence(purpose), "incomplete purpose row: {line}");
     }
@@ -123,7 +123,7 @@ fn shared_tool_catalog_rows_all_carry_a_complete_purpose() {
     assert_english("shared tool_help index", &help);
     for spec in reg.specs() {
         let first = close_core::tool_docs::first_sentence(&spec.description);
-        let row = format!("- `{}` — {}", spec.name, first);
+        let row = format!("- `{}`: {}", spec.name, first);
         assert!(
             help.contains(&row),
             "{}: tool_help index row does not carry its first sentence: {row:?}",
@@ -132,7 +132,7 @@ fn shared_tool_catalog_rows_all_carry_a_complete_purpose() {
     }
     for line in help.lines().filter(|l| l.starts_with("- `")) {
         let (_, purpose) = line
-            .split_once(" — ")
+            .split_once("`: ")
             .unwrap_or_else(|| panic!("name-only tool_help row: {line}"));
         assert!(complete_sentence(purpose), "incomplete help row: {line}");
     }
@@ -150,7 +150,7 @@ fn shared_system_prompt_is_english_and_lists_every_tool_with_its_purpose() {
     assert_english("shared system prompt", &prompt);
     for spec in reg.specs() {
         let first = close_core::tool_docs::first_sentence(&spec.description);
-        let row = format!("- `{}` — {}", spec.name, first);
+        let row = format!("- `{}`: {}", spec.name, first);
         assert!(
             prompt.contains(&row),
             "{}: shared system prompt is missing its complete purpose row: {row:?}",

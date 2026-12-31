@@ -111,7 +111,7 @@ import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
 KEEP = {
     "README.md", "CONTRIBUTING.md", "AGENT_ATLAS.md", "BUILD.md",
-    "docs/README.md", "docs/RELEASE-FORMAT.md", "docs/CHANGELOG-5.1.0.md", "docs/CHANGELOG-5.1.1.md", "docs/CHANGELOG-5.2.0.md", "docs/ATELIER.md", "NOTICE.md",
+    "docs/README.md", "docs/RELEASE-FORMAT.md", "docs/CHANGELOG-5.1.0.md", "docs/CHANGELOG-5.1.1.md", "docs/CHANGELOG-5.2.0.md", "docs/CHANGELOG-5.2.1.md", "docs/CHANGELOG-5.2.2.md", "docs/CHANGELOG-5.3.0.md", "docs/ATELIER.md", "NOTICE.md",
 }
 CJK = re.compile(r"[\u3400-\u9fff]")
 BRAND = re.compile(r"Anthropic|Claude|OpenAI|Gemini|DeepSeek|Qwen|Kimi|GLM|Codex", re.I)

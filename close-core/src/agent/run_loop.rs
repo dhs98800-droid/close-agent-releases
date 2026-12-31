@@ -1,5 +1,22 @@
 use super::*;
 
+/// Return the turn's complete message list for the next turn's history.
+///
+/// The final assistant message is cleaned the same way the visible answer is:
+/// the completion control marker lives on the wire, not in the transcript a
+/// later turn (possibly on another model) replays.
+fn transcript_messages(mut messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
+    if let Some(last) = messages.last_mut() {
+        if last.role == crate::provider::Role::Assistant && last.tool_calls.is_empty() {
+            let cleaned = strip_reflect_lines(last.content.clone());
+            if !cleaned.trim().is_empty() {
+                last.content = cleaned;
+            }
+        }
+    }
+    messages
+}
+
 impl Agent {
     /// Run the ReAct loop from an existing message list.
     /// The caller is responsible for including the system prompt on the first turn.
@@ -3760,6 +3777,7 @@ impl Agent {
                 terminal: turn_verdict.terminal,
                 downgrade_reason: turn_verdict.downgrade_reason.clone(),
                 evidence: turn_verdict.evidence.clone(),
+                transcript: transcript_messages(messages),
             });
         }
 
@@ -3822,6 +3840,7 @@ impl Agent {
             terminal: turn_verdict.terminal,
             downgrade_reason: turn_verdict.downgrade_reason.clone(),
             evidence: turn_verdict.evidence.clone(),
+            transcript: transcript_messages(messages),
         })
     }
 }

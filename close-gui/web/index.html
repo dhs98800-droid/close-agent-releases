@@ -340,6 +340,7 @@
          generic "Close Agent" greeting stranded on the main screen. -->
     <section id="atelier-stage" class="atelier-stage hidden" aria-label="Atelier" aria-hidden="true">
       <div class="atelier-stage-hero">
+        <div id="atelier-stage-eyebrow" class="atelier-stage-eyebrow" data-i18n="atelier.stage.eyebrow">Atelier workspace</div>
         <div id="atelier-stage-welcome" class="welcome-mark atelier-stage-welcome"><span id="atelier-stage-greet" data-i18n="atelier.stage.greeting">Hi, I'm</span> <span class="welcome-accent">Atelier</span></div>
         <div id="atelier-stage-subtitle" class="helper-line atelier-stage-sub" data-i18n="atelier.stage.subtitle">Atelier workshop: goals split into contracts, executed, checked and recorded in a local ledger.</div>
         <div id="atelier-stage-actions" class="atelier-stage-actions">
@@ -349,11 +350,17 @@
         </div>
       </div>
       <div id="atelier-new-task-card" class="atelier-new-task-card">
-        <div class="atelier-new-task-head"><span class="atelier-pill" data-status="active">Atelier</span><strong id="atelier-stage-form-title" data-i18n="atelier.stage.formTitle">New Atelier mission</strong></div>
+        <div class="atelier-new-task-head"><span class="atelier-step-mark" aria-hidden="true">01</span><span class="atelier-pill" data-status="active">Atelier</span><strong id="atelier-stage-form-title" data-i18n="atelier.stage.formTitle">New Atelier mission</strong></div>
         <p id="atelier-stage-form-desc" class="atelier-stage-desc" data-i18n="atelier.stage.formDesc">State a goal and deliverable. Launch a contract mission with close super in a terminal, or review contracts and checks in the ledger below.</p>
         <div class="atelier-stage-cmd"><code>close super "your goal"</code><button id="atelier-stage-focus-btn" type="button" class="btn-ghost sm" data-i18n="atelier.stage.focusComposer">Write goal in composer</button></div>
       </div>
-      <div class="atelier-stage-list-head"><h3 id="atelier-stage-list-title" class="atelier-stage-list-title" data-i18n="atelier.title">Atelier missions</h3><span id="atelier-stage-count" class="atelier-meta-chip"></span></div>
+      <div class="atelier-stage-list-head">
+        <div class="atelier-stage-list-title-wrap">
+          <h3 id="atelier-stage-list-title" class="atelier-stage-list-title" data-i18n="atelier.title">Atelier missions</h3>
+          <p id="atelier-stage-list-sub" class="atelier-stage-list-sub" data-i18n="atelier.stage.listSub">Contracts, witnesses and budgets recorded in the local ledger.</p>
+        </div>
+        <span id="atelier-stage-count" class="atelier-meta-chip"></span>
+      </div>
       <div id="atelier-stage-missions" class="atelier-list atelier-stage-list"></div>
     </section>
 
@@ -1456,7 +1463,10 @@
        string is rendered with textContent by close-missions.js. -->
   <aside id="atelier-panel" class="hidden" aria-hidden="true" role="dialog" data-i18n-aria-label="atelier.aria" aria-label="Atelier missions">
     <header class="atelier-head">
-      <span class="atelier-title" data-i18n="atelier.title">Atelier missions</span>
+      <div class="atelier-head-text">
+        <span class="atelier-title" data-i18n="atelier.title">Atelier missions</span>
+        <span id="atelier-head-sub" class="atelier-head-sub" data-i18n="atelier.panel.sub">Local ledger</span>
+      </div>
       <span class="spacer"></span>
       <button id="atelier-panel-new" class="btn-ghost sm" type="button" data-i18n="atelier.stage.newShort" data-i18n-title="atelier.stage.newBtn" title="New Atelier mission">New</button>
       <button id="atelier-refresh" class="icon-btn sm" type="button" data-i18n-title="atelier.refresh" title="Refresh" aria-label="Refresh"><svg class="ic sm"><use href="#i-undo"/></svg></button>

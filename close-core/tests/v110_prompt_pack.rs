@@ -133,8 +133,16 @@ fn assembled_prompt_is_deterministic_for_a_wire() {
 /// All three wires now intentionally record the SAME new hash.
 #[test]
 fn assembled_prompt_hash_is_stable_per_wire() {
-    // New 5.2.0 Set A value (identical for all three wires by design): 0xfe50_8bff_ba67_abca.
-    const NEW_SNAPSHOT: u64 = 0xfe50_8bff_ba67_abca;
+    // 5.3.0 Set A value (identical for all three wires by design):
+    // 0xcc9c_b87c_68da_e0ba. Re-recorded in the same clean isolated environment
+    // (empty CLOSE_CODE_HOME/CLOSE_CODE_DATA_DIR, no third-party skill packs) as
+    // v5.2.1. Changed by v5.3.0: normal.md rewritten to principles (5,151 ->
+    // 4,156 chars), atelier core/cards and manual.md tightened, tool index rows
+    // and skill list rows switched to ASCII separators, and the use_skill
+    // description neutralized (B-07: no "BEFORE planning or acting" order).
+    // Intermediate 5.3.0 value before B-07: 0x0b0f_7e96_00ab_77a9.
+    // Previous 5.2.1 value: 0x5b3c_6dc0_e767_e430.
+    const NEW_SNAPSHOT: u64 = 0xcc9c_b87c_68da_e0ba;
     const SNAPSHOTS: &[(&str, u64)] = &[
         ("openai", NEW_SNAPSHOT),
         ("anthropic", NEW_SNAPSHOT),

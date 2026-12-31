@@ -85,6 +85,7 @@ pub fn act_text(key: &str, vars: &[(&str, &str)]) -> String {
         "act.sum.run" => "Ran {n} commands", "act.sum.run.one" => "Ran 1 command",
         "act.sum.search" => "Searched {n} times", "act.sum.search.one" => "Searched once",
         "act.sum.agent" => "Delegated {n} sub-tasks", "act.sum.agent.one" => "Delegated 1 sub-task",
+        "act.sum.plan" => "Planned {n} steps", "act.sum.plan.one" => "Planned 1 step",
         "act.sum.other" => "{n} other actions", "act.sum.other.one" => "1 other action",
         "act.sum.unknown" => "Called {n} external tools", "act.sum.unknown.one" => "Called 1 external tool",
         "act.badge.failed" => "{n} failed", "act.badge.failed.one" => "1 failed",
@@ -95,6 +96,7 @@ pub fn act_text(key: &str, vars: &[(&str, &str)]) -> String {
         "act.live.answer" => "Writing the reply", "act.live.approval" => "Waiting for your approval: {name}",
         "act.live.retry" => "Retrying the model request (#{n})", "act.live.stalled" => "Waiting for the model or tool",
         "act.section.edit" => "Edits", "act.section.read" => "Reads", "act.section.think" => "Thinking",
+        "act.section.plan" => "Plan",
         "act.section.run" => "Commands", "act.section.search" => "Searches", "act.section.agent" => "Sub-tasks",
         "act.section.other" => "Other", "act.section.unknown" => "External tools",
         "act.section.modules" => "{n} modules touched", "act.item.file" => "{name} {add} {del}",
@@ -130,6 +132,9 @@ pub struct FileStat { pub add: usize, pub del: usize, pub ok: bool }
 pub struct ActivityStats {
     pub edit: usize, pub read: usize, pub think: usize, pub run: usize, pub search: usize,
     pub agent: usize, pub other: usize, pub unknown: usize, pub failed: usize, pub partial: bool,
+    /// v5.2.1: steps of the latest todo_write (the model's plan). Folded turns
+    /// show this count in the summary; expanding lists the steps themselves.
+    pub plan_steps: usize,
     pub files_edited: BTreeMap<String, FileStat>,
     pub files_read: BTreeSet<String>,
     /// Module -> number of touched files.
@@ -219,6 +224,15 @@ impl ActivityBlock {
             self.stats.failed += 1;
             return;
         }
+        // v5.2.1: the plan is its own summary fragment and its own expanded
+        // section; it is no longer an anonymous "other action" whose payload
+        // stayed spread out in the transcript.
+        if tool.eq_ignore_ascii_case("todo_write") {
+            if let Some(items) = plan_items(args) {
+                self.stats.plan_steps = items.len();
+                return;
+            }
+        }
         match classify(tool) {
             Class::Think => self.stats.think += 1,
             Class::Edit => {
@@ -296,6 +310,7 @@ impl ActivityBlock {
         if self.fold.folded || self.fold.source == FoldSource::User || self.fold.reason.is_some()
             || self.fold.latched || self.tool_calls >= 2 || self.calls_started >= 2
             || self.stats.failed >= MAX_FAILURES || self.stats.think >= LONG_THOUGHTS
+            || self.stats.plan_steps > 0
         {
             return true;
         }
@@ -318,6 +333,10 @@ impl ActivityBlock {
             parts.push(act_text(key, &[("n", &self.stats.failed.to_string())]));
         }
         let mut sums: Vec<String> = Vec::new();
+        if self.stats.plan_steps > 0 {
+            let key = if self.stats.plan_steps == 1 { "act.sum.plan.one" } else { "act.sum.plan" };
+            sums.push(act_text(key, &[("n", &self.stats.plan_steps.to_string())]));
+        }
         for cls in Class::ORDER {
             let n = match cls {
                 Class::Edit => self.stats.edit, Class::Read => self.stats.read, Class::Think => self.stats.think,
@@ -346,3 +365,32 @@ impl ActivityBlock {
 }
 
 
+
+/// v5.2.1: parse a todo_write payload into (status, content) rows. Both the
+/// current items key and the legacy todos key are accepted; a payload that is
+/// not a list returns None so the raw tool row still renders as a fallback.
+pub fn plan_items(args: &str) -> Option<Vec<(String, String)>> {
+    let v: serde_json::Value = serde_json::from_str(args.trim()).ok()?;
+    let arr = v.get("items").or_else(|| v.get("todos"))?.as_array()?;
+    let mut out = Vec::new();
+    for it in arr {
+        let content = it
+            .get("content")
+            .or_else(|| it.get("title"))
+            .or_else(|| it.get("text"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let status = it
+            .get("status")
+            .and_then(|x| x.as_str())
+            .unwrap_or("pending")
+            .trim()
+            .to_string();
+        if !content.is_empty() {
+            out.push((status, content));
+        }
+    }
+    Some(out)
+}

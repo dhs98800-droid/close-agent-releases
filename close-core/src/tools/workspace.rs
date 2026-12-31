@@ -47,7 +47,7 @@ fn bounded_arg(v: Option<&serde_json::Value>, what: &str, max: usize) -> anyhow:
     let n = s.chars().count();
     if n > max {
         return Err(anyhow::anyhow!(
-            "workspace: the `{what}` argument is {n} characters, past the {max}-character limit. It is NOT silently truncated (the action would apply only part of what you sent) — shorten it and retry."
+            "workspace: the `{what}` argument is {n} characters, past the {max}-character limit. It is NOT silently truncated (the action would apply only part of what you sent); shorten it and retry."
         ));
     }
     Ok(Some(s.to_string()))
@@ -74,7 +74,7 @@ fn path_arg(v: Option<&serde_json::Value>, what: &str, max: usize) -> anyhow::Re
     }
     if s.chars().count() > max {
         return Err(anyhow::anyhow!(
-            "{}: the `{what}` argument is {} characters, past the {max}-character limit. It is an address, not text, so it is NOT truncated (a cut path points somewhere else) — pass a shorter, correct one.",
+            "{}: the `{what}` argument is {} characters, past the {max}-character limit. It is an address, not text, so it is NOT truncated (a cut path points somewhere else); pass a shorter, correct one.",
             "workspace",
             s.chars().count()
         ));
@@ -127,7 +127,7 @@ impl Tool for WorkspaceOpenTool {
                 Some(vv) => view = Some(vv.as_str()),
                 None => {
                     return Err(anyhow::anyhow!(
-                        "workspace_open: unknown view `{v}` — use browser | preview | files | terminal"
+                        "workspace_open: unknown view `{v}`: use browser | preview | files | terminal"
                     ))
                 }
             }
@@ -189,13 +189,13 @@ impl Tool for WorkspaceActTool {
             .to_ascii_lowercase();
         if action.is_empty() {
             return Err(anyhow::anyhow!(
-                "workspace_act: missing `action` — one of {}",
+                "workspace_act: missing `action`: one of {}",
                 crate::workspace::ACTIONS.join(" | ")
             ));
         }
         if !workspace::is_action(&action) {
             return Err(anyhow::anyhow!(
-                "workspace_act: unknown action `{action}` — use one of {}",
+                "workspace_act: unknown action `{action}`: use one of {}",
                 crate::workspace::ACTIONS.join(" | ")
             ));
         }
@@ -268,7 +268,7 @@ impl Tool for WorkspaceReadTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "workspace_read".into(),
-            description: "Read the embedded page state. Returns visible text, interactive elements (with the refs workspace_act needs) and page script errors. This is your verification channel for the built-in browser — call it after an action instead of assuming it worked. `what=text` returns more visible text, `what=elements` returns only the element list."
+            description: "Read the embedded page state. Returns visible text, interactive elements (with the refs workspace_act needs) and page script errors. Inspect it after an action instead of assuming the page changed. `what=text` returns more visible text, `what=elements` returns only the element list."
                 .into(),
             parameters: object_schema(
                 vec![],
@@ -290,7 +290,7 @@ impl Tool for WorkspaceReadTool {
             .to_ascii_lowercase();
         if !matches!(what.as_str(), "state" | "elements" | "text") {
             return Err(anyhow::anyhow!(
-                "workspace_read: unknown `what` = `{what}` — use state | elements | text"
+                "workspace_read: unknown `what` = `{what}`: use state | elements | text"
             ));
         }
         let max_chars = args

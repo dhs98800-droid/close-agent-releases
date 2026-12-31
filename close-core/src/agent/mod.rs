@@ -265,6 +265,12 @@ pub struct AgentOutcome {
     pub downgrade_reason: Option<String>,
     /// The evidence the terminal was decided on (never cleared by a downgrade).
     pub evidence: Evidence,
+    /// Complete conversation state after this turn: system prompt, prior
+    /// history, the new user turn, every assistant tool-call step, every tool
+    /// result and the final assistant reply. Front ends that keep one session
+    /// across model switches store this as the next turn's history, so a live
+    /// switch never drops earlier turns, tool calls or tool results.
+    pub transcript: Vec<ChatMessage>,
 }
 
 /// How many pictures one request may carry.
@@ -1107,6 +1113,8 @@ mod checkpoint_loss_tests;
 mod checkpoint_protocol_tests;
 #[cfg(test)]
 mod compaction_levers_tests;
+#[cfg(test)]
+mod cross_model_tests;
 #[cfg(test)]
 mod error_taxonomy_tests;
 #[cfg(test)]

@@ -384,11 +384,6 @@ body.session-multi-mode .session-pin { display: none; }
 .profile-manage-list { display: flex; flex-direction: column; gap: var(--s8); margin-bottom: var(--s8); }
 .profile-manage-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s8); font-size: 13px; color: var(--secondary); }
 .profile-manage-row .profile-edit-btn { flex: 0 0 auto; }
-.form-flash { animation: form-flash 1.3s ease; border-radius: var(--r6); }
-@keyframes form-flash {
-  0% { background: var(--accent-tint, rgba(79, 70, 229, 0.16)); }
-  100% { background: transparent; }
-}
 .profile-vendor-header, .popover-vendor-header { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: var(--s8) var(--s4) var(--s4); border-top: 1px solid var(--edge); }
 .profile-vendor-header:first-child, .popover-vendor-header:first-child { border-top: none; padding-top: var(--s4); }
 .profile-manage-empty { font-size: 12px; color: var(--muted); font-style: italic; padding: var(--s8); }
@@ -6969,158 +6964,455 @@ html[data-theme="dark"] .tb-left .status-text[data-status="cancelled"],
 .ref-think-tail { white-space: pre-wrap; }
 .ref-think-body > :first-child { margin-top: 0; }
 
-/* ===== v5.1.0 Atelier mission view (close-missions.js) ===== */
+/* ===== v5.3.0 Atelier design system (mission view + main-stage workspace) =====
+   Formulas (every layout value resolves from these tokens, no one-off pixels):
+     Base unit U = 8px. Spacing S(n) = n * U: S1 8, S2 16, S3 24, S4 32, S5 40, S6 48.
+     Type scale T(k) = round(12 * 1.25^k * 2) / 2:
+       k=0 12px, k=1 15px, k=2 18.5px, k=3 23.5px, k=4 29.5px.
+     Radius R(k) = 4k: controls 8px (k=2), cards 12px (k=3), sheets 16px (k=4), pill.
+     Grid: 12 fluid columns, gutter S2 = 16px, row rhythm S3 = 24px. Every
+       direct stage child spans all 12 columns; inner rows step on S1 / S2.
+       Stage padding snaps to S4 (>=1360: 32px), S3 (1181-1359: 24px), S2 (<=1180: 16px).
+     Ledger dock width L(v) = 496 (>=1360) / 432 (1181-1359) / 384 (<=1180), all
+       multiples of U. The workbench reserves exactly L(v) via margin-right, so the
+       stage, composer and ledger never share a pixel.
+     Hairlines (progress fill, separators) are U / 2 = 4px.
+*/
+:root {
+  --at-s1: 8px; --at-s2: 16px; --at-s3: 24px; --at-s4: 32px; --at-s5: 40px; --at-s6: 48px;
+  --at-fs-0: 12px; --at-fs-1: 15px; --at-fs-2: 18.5px; --at-fs-3: 23.5px; --at-fs-4: 29.5px;
+  --at-r-ctl: 8px; --at-r-card: 12px; --at-r-sheet: 16px;
+  --at-gutter: 16px;
+  --at-ledger-w: 432px;
+  --at-stage-pad-x: 24px;
+  --at-stage-pad-y: 32px;
+}
+@media (min-width: 1360px) {
+  :root { --at-ledger-w: 496px; --at-stage-pad-x: 32px; }
+}
+@media (max-width: 1180px) {
+  :root { --at-ledger-w: 384px; --at-stage-pad-x: 16px; --at-stage-pad-y: 24px; }
+}
+
+/* ---- docked ledger: a real column, never an overlay ---- */
+body.atelier-open #workbench {
+  margin-right: var(--at-ledger-w);
+  transition: margin-right 220ms var(--e-decelerate);
+}
 #atelier-panel {
-  position: fixed; top: 48px; right: 0; bottom: 0; width: 560px; max-width: 96vw;
+  position: fixed; top: var(--topbar-h); right: 0; bottom: 0;
+  width: var(--at-ledger-w); max-width: 100vw;
   display: flex; flex-direction: column; z-index: 66;
   background: var(--paper); border-left: 1px solid var(--edge);
 }
 #atelier-panel.hidden { display: none; }
 .atelier-head {
-  display: flex; align-items: center; gap: var(--s8);
-  padding: var(--s12) var(--s14); border-bottom: 1px solid var(--edge);
+  display: flex; align-items: center; gap: var(--at-s1); flex: none;
+  padding: var(--at-s2) var(--at-s3); border-bottom: 1px solid var(--edge);
 }
-.atelier-title { font-size: 13px; font-weight: 600; }
+.atelier-head-text { display: flex; flex-direction: column; min-width: 0; }
+.atelier-title {
+  font-size: var(--at-fs-1); line-height: 16px; font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.atelier-head-sub {
+  font-size: var(--at-fs-0); line-height: 16px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .atelier-head .spacer { flex: 1; }
-.atelier-body { flex: 1; overflow-y: auto; padding: var(--s12); scrollbar-gutter: stable; }
-.atelier-loading, .atelier-empty, .atelier-muted { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.atelier-head #atelier-panel-new {
+  flex: none; height: 32px; padding: 0 var(--at-s2);
+  border: 1px solid var(--edge); border-radius: var(--at-r-ctl);
+  background: var(--paper); color: var(--ink); font-size: var(--at-fs-0); font-weight: 500;
+  display: inline-flex; align-items: center;
+}
+.atelier-head #atelier-panel-new:hover {
+  border-color: var(--accent); color: var(--accent-ink); background: var(--accent-tint); transform: none;
+}
+.atelier-body {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: var(--at-s3); scrollbar-gutter: stable;
+}
+.atelier-loading, .atelier-empty {
+  padding: var(--at-s3); border: 1px dashed var(--line); border-radius: var(--at-r-card);
+  color: var(--muted); font-size: var(--at-fs-0); line-height: 1.5; text-align: center;
+}
+.atelier-muted { color: var(--muted); font-size: var(--at-fs-0); line-height: 1.5; }
 .atelier-error {
-  border: 1px solid var(--err); border-radius: var(--r-ctl);
-  padding: var(--s8); margin-bottom: var(--s12);
+  border: 1px solid var(--err); border-radius: var(--at-r-card);
+  padding: var(--at-s2); margin-bottom: var(--at-s2);
 }
-.atelier-error-title { color: var(--err); font-size: 12px; font-weight: 600; }
-.atelier-error-detail { color: var(--muted); font-size: 11px; margin-top: 4px; word-break: break-word; }
+.atelier-error-title { color: var(--err); font-size: var(--at-fs-0); font-weight: 600; }
+.atelier-error-detail { color: var(--muted); font-size: var(--at-fs-0); margin-top: var(--at-s1); overflow-wrap: anywhere; }
+
+/* ---- status pill ---- */
 .atelier-pill {
-  display: inline-flex; flex: none; padding: 1px 6px; border-radius: var(--r-pill);
-  border: 1px solid var(--edge); font-size: 10px; color: var(--muted);
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  height: 24px; padding: 0 var(--at-s1); border-radius: var(--r-pill);
+  border: 1px solid var(--line); background: transparent;
+  font-size: var(--at-fs-0); font-weight: 600; line-height: 1; color: var(--muted);
+  white-space: nowrap;
 }
-.atelier-pill[data-status="active"], .atelier-pill[data-status="leased"] { border-color: var(--accent); color: var(--accent); }
-.atelier-pill[data-status="landed"] { color: var(--ink); }
+.atelier-pill::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none;
+}
+.atelier-pill[data-status="active"], .atelier-pill[data-status="leased"] {
+  border-color: var(--accent); color: var(--accent-ink); background: var(--accent-tint);
+}
+.atelier-pill[data-status="landed"] { border-color: var(--ok); color: var(--ok); }
 .atelier-pill[data-status="blocked"] { border-color: var(--err); color: var(--err); }
-.atelier-pill[data-status="repaired"] { border-style: dashed; }
-.atelier-list { display: flex; flex-direction: column; gap: var(--s8); }
+.atelier-pill[data-status="ready"], .atelier-pill[data-status="repaired"] { border-style: dashed; }
+
+/* ---- mission list ---- */
+.atelier-list { display: flex; flex-direction: column; gap: var(--at-s2); }
 .atelier-mission-row {
-  display: block; width: 100%; text-align: left; cursor: pointer;
-  padding: var(--s8); border: 1px solid var(--edge); border-radius: var(--r-ctl);
-  background: transparent; color: var(--ink);
+  display: flex; flex-direction: column; gap: var(--at-s1);
+  width: 100%; min-width: 0; text-align: left; cursor: pointer;
+  padding: var(--at-s2); border: 1px solid var(--edge);
+  border-radius: var(--at-r-card); background: var(--paper); color: var(--ink);
+  transition: background var(--t-fast) var(--e-standard), border-color var(--t-fast) var(--e-standard), box-shadow var(--t-fast) var(--e-standard);
 }
-.atelier-mission-row:hover { background: var(--tint); }
+.atelier-mission-row:hover { background: var(--tint); border-color: var(--line); }
 .atelier-mission-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.atelier-mission-row.is-selected { border-color: var(--accent); }
-.atelier-mission-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.atelier-mission-goal { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.4; }
+.atelier-mission-row.is-selected {
+  border-color: var(--accent); background: var(--accent-tint);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.atelier-mission-top {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--at-s1);
+}
+.atelier-mission-goal {
+  flex: 1; min-width: 0; font-size: var(--at-fs-1); font-weight: 600;
+  line-height: 1.4; overflow-wrap: anywhere;
+}
 .atelier-mission-meta, .atelier-contract-meta, .atelier-acceptance-row, .atelier-witness-chips {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--at-s1);
 }
 .atelier-meta-chip, .atelier-chip {
-  display: inline-flex; padding: 1px 6px; border-radius: var(--r-pill);
-  border: 1px solid var(--line); font-size: 10px; color: var(--muted);
+  display: inline-flex; align-items: center; max-width: 100%;
+  padding: 3px var(--at-s1); border-radius: var(--at-r-ctl);
+  border: 1px solid transparent; background: var(--tint);
+  font-size: var(--at-fs-0); line-height: 1.4; color: var(--muted);
+  overflow-wrap: anywhere;
 }
-.atelier-detail-top { margin-bottom: var(--s8); }
+.atelier-mission-progress {
+  height: 4px; margin-top: 4px; border-radius: var(--r-pill);
+  background: var(--tint); overflow: hidden;
+}
+.atelier-mission-progress-fill {
+  display: block; height: 100%; border-radius: inherit; background: var(--accent);
+}
+.atelier-mission-row[data-status="landed"] .atelier-mission-progress-fill { background: var(--ok); }
+.atelier-mission-row[data-status="blocked"] .atelier-mission-progress-fill { background: var(--err); }
+.atelier-mission-row[data-status="paused"] .atelier-mission-progress-fill,
+.atelier-mission-row[data-status="stopped"] .atelier-mission-progress-fill { background: var(--ghost); }
+
+/* ---- mission detail ---- */
+.atelier-detail-top { display: flex; align-items: center; margin-bottom: var(--at-s2); }
 .atelier-back {
-  border: 1px solid var(--edge); background: transparent; color: var(--muted);
-  font-size: 11px; padding: 2px 8px; border-radius: var(--r-ctl); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 32px; padding: 0 var(--at-s2);
+  border: 1px solid var(--edge); border-radius: var(--at-r-ctl);
+  background: var(--paper); color: var(--secondary); font-size: var(--at-fs-0); cursor: pointer;
+  transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
 }
-.atelier-back:hover { color: var(--ink); }
+.atelier-back:hover { color: var(--ink); border-color: var(--line); background: var(--tint); }
+.atelier-detail { display: flex; flex-direction: column; gap: var(--at-s3); min-width: 0; }
 .atelier-detail-head {
-  border: 1px solid var(--edge); border-radius: var(--r-ctl);
-  padding: var(--s12); margin-bottom: var(--s12);
+  min-width: 0; padding: var(--at-s3);
+  border: 1px solid var(--edge); border-radius: var(--at-r-sheet); background: var(--tint);
 }
-.atelier-detail-title-row { display: flex; align-items: flex-start; gap: 8px; margin-bottom: var(--s8); }
+.atelier-detail-title-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--at-s2);
+  margin-bottom: var(--at-s2);
+}
 .atelier-detail-goal {
-  flex: 1; min-width: 0; margin: 0; font-size: 14px; font-weight: 600;
-  line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+  flex: 1; min-width: 0; margin: 0;
+  font-family: var(--serif); font-size: var(--at-fs-2); font-weight: 600;
+  line-height: 1.25; letter-spacing: -0.01em; white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.atelier-detail-meta { margin-bottom: var(--s8); }
-.atelier-field { display: flex; gap: 6px; font-size: 11px; line-height: 1.5; margin-bottom: 2px; }
-.atelier-field-label { flex: none; color: var(--muted); font-weight: 600; }
-.atelier-field-value { min-width: 0; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
-.atelier-budget { display: flex; flex-direction: column; gap: 4px; }
-.atelier-subhead { font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
-.atelier-bar-row { display: flex; align-items: center; gap: 8px; font-size: 11px; }
-.atelier-bar-label { flex: 0 0 46%; min-width: 0; color: var(--ink); }
+.atelier-detail-meta {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--at-s1) var(--at-s2); margin-bottom: var(--at-s2);
+  padding-bottom: var(--at-s2); border-bottom: 1px solid var(--line);
+}
+.atelier-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--at-fs-0); line-height: 1.45; }
+.atelier-field-label { flex: none; color: var(--muted); font-size: var(--at-fs-0); font-weight: 600; }
+.atelier-field-value { min-width: 0; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.atelier-budget { display: flex; flex-direction: column; gap: var(--at-s1); min-width: 0; }
+.atelier-subhead {
+  font-size: var(--at-fs-0); font-weight: 600; line-height: 1.4; color: var(--muted);
+  margin-bottom: 4px; overflow-wrap: anywhere;
+}
+.atelier-bar-row {
+  display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(64px, 1fr) 40px;
+  align-items: center; gap: var(--at-s1); font-size: var(--at-fs-0); line-height: 1.4;
+}
+.atelier-bar-label { min-width: 0; color: var(--secondary); overflow-wrap: anywhere; }
 .atelier-bar {
-  flex: 1; height: 6px; border-radius: var(--r-pill);
-  background: var(--tint); border: 1px solid var(--line); overflow: hidden;
+  height: 8px; border-radius: var(--r-pill);
+  background: var(--paper); border: 1px solid var(--line); overflow: hidden;
 }
-.atelier-bar-fill { height: 100%; background: var(--accent); }
+.atelier-bar-fill { height: 100%; background: var(--accent); border-radius: inherit; }
 .atelier-bar.is-over .atelier-bar-fill { background: var(--err); }
-.atelier-bar-pct { flex: none; width: 36px; text-align: right; font-family: var(--mono); font-size: 10px; color: var(--muted); }
-.atelier-bar-plain { font-size: 11px; color: var(--muted); }
-.atelier-section { margin-bottom: var(--s14); }
-.atelier-section-title { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
-.atelier-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--s8); }
-.atelier-contract {
-  border: 1px solid var(--edge); border-radius: var(--r-ctl);
-  padding: var(--s8); min-width: 0;
+.atelier-bar-pct {
+  text-align: right; font-family: var(--mono); font-size: var(--at-fs-0); color: var(--muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.atelier-contract[data-status="blocked"] { border-color: var(--err); }
-.atelier-contract[data-status="landed"] { border-color: var(--accent); }
-.atelier-contract-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
-.atelier-contract-id { font-family: var(--mono); font-size: 11px; color: var(--muted); flex: none; }
-.atelier-contract-title { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; word-break: break-word; }
-.atelier-contract-deps, .atelier-contract-deliverable { font-size: 11px; color: var(--muted); margin-bottom: 3px; word-break: break-word; }
+.atelier-bar-plain { font-size: var(--at-fs-0); line-height: 1.5; color: var(--muted); }
+.atelier-section { min-width: 0; }
+.atelier-section-title {
+  display: flex; align-items: center; gap: var(--at-s1);
+  margin: 0 0 var(--at-s2); padding: 0;
+  font-size: var(--at-fs-0); font-weight: 600; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--muted); line-height: 1.4;
+}
+.atelier-section-title::before { content: ""; width: 16px; height: 1px; background: var(--accent); flex: none; }
+.atelier-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--at-s2); }
+.atelier-contract {
+  display: flex; flex-direction: column; gap: var(--at-s1); min-width: 0;
+  padding: var(--at-s2); border: 1px solid var(--edge);
+  border-left: 3px solid var(--line); border-radius: var(--at-r-card); background: var(--paper);
+}
+.atelier-contract[data-status="landed"] { border-left-color: var(--ok); }
+.atelier-contract[data-status="blocked"] { border-left-color: var(--err); }
+.atelier-contract[data-status="active"], .atelier-contract[data-status="leased"] { border-left-color: var(--accent); }
+.atelier-contract[data-status="repaired"] { border-left-style: dashed; }
+.atelier-contract-head {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start; gap: var(--at-s1);
+}
+.atelier-contract-id {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 6px;
+  border-radius: var(--at-r-ctl); background: var(--tint);
+  font-family: var(--mono); font-size: var(--at-fs-0); color: var(--muted); white-space: nowrap;
+}
+.atelier-contract-title {
+  min-width: 0; font-size: var(--at-fs-1); font-weight: 600;
+  line-height: 1.4; overflow-wrap: anywhere;
+}
+.atelier-contract-deps, .atelier-contract-deliverable {
+  font-size: var(--at-fs-0); line-height: 1.5; color: var(--muted); overflow-wrap: anywhere;
+}
+.atelier-contract-deliverable { color: var(--secondary); }
 .atelier-acceptance, .atelier-contract-witnesses, .atelier-attempt, .atelier-inspector, .atelier-receipt, .atelier-block-reason {
-  margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line);
+  margin-top: var(--at-s1); padding-top: var(--at-s1); border-top: 1px solid var(--line); min-width: 0;
 }
 .atelier-acceptance-rubric, .atelier-inspector-reason, .atelier-attempt-answer, .atelier-block-reason {
-  font-size: 11px; line-height: 1.5; color: var(--ink); word-break: break-word; white-space: pre-wrap;
+  font-size: var(--at-fs-0); line-height: 1.5; color: var(--ink);
+  white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .atelier-block-reason { color: var(--err); }
 .atelier-witness-chip {
-  display: inline-flex; padding: 1px 6px; border-radius: var(--r-pill);
-  border: 1px solid var(--err); color: var(--err); font-size: 10px;
+  display: inline-flex; align-items: center; padding: 3px var(--at-s1);
+  border-radius: var(--at-r-ctl); border: 1px solid var(--err);
+  color: var(--err); font-size: var(--at-fs-0); line-height: 1.4; overflow-wrap: anywhere;
 }
-.atelier-receipt-label { font-size: 11px; font-weight: 600; color: var(--muted); margin: 4px 0 2px; }
-.atelier-file-list { margin: 0 0 4px; padding-left: 16px; font-family: var(--mono); font-size: 10px; color: var(--ink); }
-.atelier-file { word-break: break-all; }
-.atelier-check { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 11px; margin-bottom: 2px; }
+.atelier-receipt-label {
+  font-size: var(--at-fs-0); font-weight: 600; color: var(--secondary);
+  margin: var(--at-s1) 0 4px; line-height: 1.4;
+}
+.atelier-receipt-label:first-child { margin-top: 0; }
+.atelier-file-list {
+  margin: 0 0 var(--at-s1); padding-left: var(--at-s2);
+  font-family: var(--mono); font-size: var(--at-fs-0); line-height: 1.5; color: var(--ink);
+}
+.atelier-file { overflow-wrap: anywhere; }
+.atelier-check {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--at-s1);
+  font-size: var(--at-fs-0); line-height: 1.5; margin-bottom: 4px;
+}
 .atelier-check-state { flex: none; font-weight: 600; }
-.atelier-check.is-pass .atelier-check-state { color: var(--accent); }
+.atelier-check.is-pass .atelier-check-state { color: var(--ok); }
 .atelier-check.is-fail .atelier-check-state { color: var(--err); }
-.atelier-check-cmd { font-family: var(--mono); font-size: 10px; min-width: 0; word-break: break-all; }
-.atelier-check-exit { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+.atelier-check-cmd {
+  flex: 1 1 160px; min-width: 0; padding: 2px 6px; border-radius: 4px;
+  background: var(--tint); font-family: var(--mono); font-size: var(--at-fs-0); overflow-wrap: anywhere;
+}
+.atelier-check-exit { font-family: var(--mono); font-size: var(--at-fs-0); color: var(--muted); white-space: nowrap; }
 .atelier-witness, .atelier-memory {
-  border: 1px solid var(--edge); border-radius: var(--r-ctl);
-  padding: var(--s8); margin-bottom: 6px;
+  display: flex; flex-direction: column; gap: var(--at-s1);
+  min-width: 0; padding: var(--at-s2); margin-bottom: var(--at-s2);
+  border: 1px solid var(--edge); border-left: 3px solid var(--warn);
+  border-radius: var(--at-r-card); background: var(--paper);
 }
-.atelier-witness-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-.atelier-witness-contract { font-size: 11px; font-weight: 600; color: var(--err); }
-.atelier-witness-sig { font-family: var(--mono); font-size: 10px; color: var(--muted); }
-.atelier-memory-text { font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
-.atelier-memory-meta { display: flex; gap: 8px; margin-top: 4px; font-size: 10px; color: var(--muted); }
-@media (max-width: 720px) {
-  #atelier-panel { width: 100%; }
+.atelier-memory { border-left-color: var(--accent); }
+.atelier-witness:last-child, .atelier-memory:last-child { margin-bottom: 0; }
+.atelier-witness-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 4px var(--at-s1); margin-bottom: 0; min-width: 0;
 }
+.atelier-witness-contract { font-size: var(--at-fs-0); font-weight: 600; color: var(--err); overflow-wrap: anywhere; }
+.atelier-witness-sig {
+  min-width: 0; font-family: var(--mono); font-size: var(--at-fs-0); color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.atelier-memory-text { font-size: var(--at-fs-1); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.atelier-memory-meta { display: flex; flex-wrap: wrap; gap: var(--at-s1); font-size: var(--at-fs-0); color: var(--muted); }
 
-
-/* v5.2.0: Atelier workspace on the main stage (scoped to atelier-stage-mode). */
+/* ---- main-stage Atelier workspace ---- */
 #atelier-stage.hidden { display: none; }
 #atelier-stage {
-  flex: 1 1 auto; width: 100%; max-width: 860px; margin: 0 auto;
-  padding: var(--s20) var(--s24); box-sizing: border-box;
-  overflow-y: auto; min-height: 0;
-  display: flex; flex-direction: column; gap: var(--s14);
+  flex: 1 1 auto; width: 100%; min-height: 0; overflow-y: auto; box-sizing: border-box;
+  padding: var(--at-stage-pad-y) var(--at-stage-pad-x) var(--at-s5);
+  display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--at-gutter); row-gap: var(--at-s3); align-content: start;
 }
+#atelier-stage > * { grid-column: 1 / -1; min-width: 0; }
 body.atelier-stage-mode #stage { justify-content: flex-start; }
-.atelier-stage-hero { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s8); }
-.atelier-stage-welcome { margin-top: 0; }
-.atelier-stage-sub { margin: 0; text-align: left; line-height: 1.5; }
-.atelier-stage-actions { display: flex; flex-wrap: wrap; gap: var(--s8); align-items: center; margin-top: var(--s6); }
+.atelier-stage-hero {
+  display: flex; flex-direction: column; align-items: flex-start;
+  gap: var(--at-s1); min-width: 0;
+}
+.atelier-stage-eyebrow {
+  display: inline-flex; align-items: center; gap: var(--at-s1);
+  font-family: var(--mono); font-size: var(--at-fs-0); font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-ink); line-height: 1.4;
+}
+.atelier-stage-eyebrow::before { content: ""; width: 16px; height: 2px; background: var(--accent); flex: none; }
+.atelier-stage-welcome {
+  margin: 0; font-family: var(--serif); font-size: var(--at-fs-4); font-weight: 600;
+  line-height: 1.15; letter-spacing: -0.015em; color: var(--ink); overflow-wrap: anywhere;
+}
+.atelier-stage-sub {
+  margin: 0; max-width: 560px; font-family: var(--sans); font-size: var(--at-fs-1);
+  font-style: normal; line-height: 1.5; color: var(--secondary); text-align: left;
+  overflow-wrap: anywhere;
+}
+.atelier-stage-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--at-s1); margin-top: var(--at-s1);
+}
+#atelier-stage .btn-primary, #atelier-stage .btn-secondary {
+  height: 40px; padding: 0 var(--at-s2); border-radius: var(--at-r-ctl);
+  font-size: var(--at-fs-0); font-weight: 600; gap: 6px; transform: none;
+}
+#atelier-stage .btn-ghost.sm {
+  height: 40px; padding: 0 var(--at-s1); border-radius: var(--at-r-ctl); font-size: var(--at-fs-0);
+}
+#atelier-stage .btn-ghost.sm:hover { transform: none; }
 .atelier-new-task-card {
-  border: 1px solid var(--edge); border-radius: var(--r-card, 12px);
-  padding: var(--s12) var(--s14); background: var(--tint);
-  display: flex; flex-direction: column; gap: var(--s8);
+  display: flex; flex-direction: column; gap: var(--at-s2); min-width: 0;
+  padding: var(--at-s3); border: 1px solid var(--edge); border-radius: var(--at-r-sheet);
+  background: var(--paper); box-shadow: var(--shadow-sm);
 }
-.atelier-new-task-head { display: flex; align-items: center; gap: var(--s8); font-size: 14px; }
-.atelier-stage-desc { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.55; }
-.atelier-stage-cmd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s8); }
+.atelier-new-task-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--at-s1);
+  min-width: 0; font-size: var(--at-fs-1); line-height: 1.4;
+}
+.atelier-new-task-head strong { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.atelier-step-mark {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 24px; height: 24px; border-radius: var(--at-r-ctl);
+  background: var(--accent-tint); color: var(--accent-ink);
+  font-family: var(--mono); font-size: var(--at-fs-0); font-weight: 600;
+}
+.atelier-stage-desc { margin: 0; font-size: var(--at-fs-0); line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.atelier-stage-cmd {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--at-s1); min-width: 0; padding-top: var(--at-s2); border-top: 1px solid var(--line);
+}
 .atelier-stage-cmd code {
-  font-family: var(--mono); font-size: 12px; background: var(--paper);
-  border: 1px solid var(--edge); border-radius: var(--r4); padding: 4px 8px;
+  min-width: 0; max-width: 100%; padding: var(--at-s1) 12px;
+  border: 1px solid var(--edge); border-radius: var(--at-r-ctl);
+  background: var(--tint); color: var(--ink);
+  font-family: var(--mono); font-size: var(--at-fs-0); line-height: 1.4;
+  overflow-x: auto; white-space: nowrap;
 }
-.atelier-stage-list-head { display: flex; align-items: center; gap: var(--s8); margin-top: var(--s6); }
-.atelier-stage-list-title { margin: 0; font-size: 14px; }
-@media (min-width: 1100px) {
-  body.atelier-open.atelier-stage-mode #stage { margin-right: 560px; }
+#atelier-stage-focus-btn {
+  flex: none; height: 32px; padding: 0 12px; border: 1px solid var(--edge);
+  border-radius: var(--at-r-ctl); background: var(--paper); color: var(--secondary);
+  font-size: var(--at-fs-0); display: inline-flex; align-items: center;
 }
+#atelier-stage-focus-btn:hover {
+  border-color: var(--accent); color: var(--accent-ink); background: var(--accent-tint); transform: none;
+}
+.atelier-stage-list-head {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: var(--at-s2);
+  min-width: 0; padding-bottom: var(--at-s1); border-bottom: 1px solid var(--edge);
+}
+.atelier-stage-list-title-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.atelier-stage-list-title {
+  margin: 0; font-size: var(--at-fs-2); font-weight: 600; line-height: 1.25;
+  letter-spacing: -0.01em; color: var(--ink);
+}
+.atelier-stage-list-sub { margin: 0; font-size: var(--at-fs-0); line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+#atelier-stage-count {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  min-width: 24px; height: 24px; padding: 0 var(--at-s1);
+  border-radius: var(--r-pill); background: var(--accent-tint); color: var(--accent-ink);
+  font-family: var(--mono); font-size: var(--at-fs-0); font-weight: 600;
+}
+#atelier-stage-count:empty { display: none; }
+.atelier-stage-list { gap: var(--at-s2); }
+
+/* ---- v5.3.0 mission controls: stop / pause / resume ---- */
+.atelier-mission-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--at-s1);
+  margin-top: var(--at-s1); min-width: 0;
+}
+.atelier-detail-actions {
+  display: flex; justify-content: flex-end; margin-bottom: var(--at-s2);
+}
+.atelier-detail-actions .atelier-mission-actions { margin-top: 0; }
+.atelier-act {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  flex: none; height: 32px; padding: 0 12px;
+  border: 1px solid var(--edge); border-radius: var(--at-r-ctl);
+  background: var(--paper); color: var(--secondary);
+  font-family: var(--sans); font-size: var(--at-fs-0); font-weight: 600; line-height: 1;
+  cursor: pointer; white-space: nowrap;
+  transition: border-color var(--t-fast) var(--e-standard), color var(--t-fast) var(--e-standard), background var(--t-fast) var(--e-standard);
+}
+.atelier-act:hover { border-color: var(--line); color: var(--ink); background: var(--tint); }
+.atelier-act:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.atelier-act-stop {
+  border-color: var(--err); color: var(--err);
+  background: color-mix(in srgb, var(--err) 10%, var(--paper));
+}
+.atelier-act-stop::before {
+  content: ""; width: 8px; height: 8px; border-radius: 2px;
+  background: currentColor; flex: none;
+}
+.atelier-act-stop:hover {
+  border-color: var(--err); color: var(--err);
+  background: color-mix(in srgb, var(--err) 20%, var(--paper));
+}
+.atelier-act-pause, .atelier-act-resume { border-color: var(--line); color: var(--secondary); }
+.atelier-act[disabled], .atelier-act.is-disabled {
+  opacity: 0.55; cursor: default; pointer-events: none;
+}
+.atelier-act-stop[disabled], .atelier-act-stop.is-disabled {
+  border-color: var(--err); color: var(--err);
+  background: color-mix(in srgb, var(--err) 6%, var(--paper));
+}
+
+/* Narrow screens: the ledger fills the viewport instead of squeezing the stage. */
+@media (max-width: 760px) {
+  body.atelier-open #workbench { margin-right: 0; }
+  #atelier-panel { width: 100vw; }
+  :root { --at-stage-pad-x: 16px; --at-stage-pad-y: 24px; }
+}
+
+/* v5.2.1: the selection highlight must stay put while the pointer is over a
+   selected row. Hover rules declared after the active rules won by source
+   order (or dark-theme specificity) and repainted the selected row transparent,
+   so clicking a row made its highlight flicker until the pointer left. Hover
+   now yields to .active; no size, spacing or layout value is changed. */
+.profile-manage-row:hover:not(.active) { background: rgba(17, 17, 17, 0.04); }
+.profile-manage-row.active,
+.profile-manage-row.active:hover { background: var(--accent-tint); }
+.row-item:hover:not(.active) { background: rgba(17, 17, 17, 0.035); }
+.row-item.active,
+.row-item.active:hover { background: var(--accent-tint); box-shadow: inset 2px 0 0 var(--accent); }
+.model-chip-pick:hover:not(.selected) { border-color: rgba(79,70,229,.35); color: var(--ink); }
+.model-chip-pick.selected,
+.model-chip-pick.selected:hover { background: var(--accent); border-color: var(--accent); color: var(--paper); }
+.popover-row:hover:not(.active) { transform: translateX(2px); }
+.popover-row.active,
+.popover-row.active:hover { transform: none; }
+html[data-theme="dark"] .profile-manage-row:hover:not(.active) { background: var(--tint); }
+html[data-theme="dark"] .profile-manage-row.active,
+html[data-theme="dark"] .profile-manage-row.active:hover { background: var(--accent-tint); }
+html[data-theme="dark"] .row-item:hover:not(.active) { background: rgba(255, 255, 255, 0.06); }
+html[data-theme="dark"] .row-item.active,
+html[data-theme="dark"] .row-item.active:hover { background: var(--accent-tint); }

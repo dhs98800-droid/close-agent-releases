@@ -90,6 +90,7 @@
     "  border-radius: var(--r-hair); color: var(--muted); font-size: 12px; }",
     ".tp-collapse-btn:hover { background: var(--tint); color: var(--ink); }",
     ".tp-list-wrap { overflow-y: auto; padding: var(--s6) var(--s8); }",
+    ".tp-empty { padding: var(--s12) var(--s8); font-size: 12px; color: var(--muted); line-height: 1.5; text-align: center; }",
     ".tp-row { display: flex; align-items: center; gap: var(--s8); padding: 5px 6px;",
     "  border-radius: var(--r-ctl); transition: background .15s; }",
     ".tp-row:hover { background: var(--tint); }",
@@ -101,7 +102,7 @@
     ".tp-fill-white { background: conic-gradient(from 0deg, var(--paper) 0%, var(--paper) var(--tp-fill), transparent var(--tp-fill)); }",
     ".tp-check { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;",
     "  color: var(--paper); font-size: 10px; font-weight: 700; }",
-    ".tp-text { font-size: 12px; color: var(--ink); line-height: 1.35; word-break: break-word; }",
+    ".tp-text { min-width: 0; font-size: 12px; color: var(--ink); line-height: 1.35; word-break: break-word; overflow-wrap: anywhere; }",
     /* --- row states --- */
     "#todo-panel .tp-row[data-state=\"running\"] .tp-fill { display: block; }",
     "#todo-panel .tp-row[data-state=\"running\"] .tp-fill-black { animation: tp-sweep 1.4s linear infinite; }",
@@ -127,7 +128,17 @@
 
   var panel = null;
   var listEl = null;
+  var listWrapEl = null;
   var countEl = null;
+  var titleEl = null;
+  var collapseBtnEl = null;
+  var fabEl = null;
+  var emptyEl = null;
+  // v5.3.0: rows are patched in place (never wiped) and the list auto-follows
+  // the current item, so a todo_write update no longer resets the scroll to
+  // the top and the user can watch progress without chasing the list.
+  var rowNodes = [];
+  var lastFollowKey = null;
 
   function injectCss() {
     if (document.getElementById("todo-panel-css")) return;
@@ -261,7 +272,8 @@
     // FAB button
     var fab = document.createElement("button");
     fab.className = "tp-fab";
-    fab.title = t("todo.fab.title");
+    fabEl = fab;
+    fab.title = safeLabel("todo.fab.title") || "Task list";
     fab.textContent = "\uD83D\uDCCB";
     var badge = document.createElement("span");
     badge.className = "tp-fab-badge";
@@ -288,6 +300,9 @@
         panel.style.transform = "none";
       } else {
         panel.classList.toggle("tp-open");
+        // Opening the popup is the moment the wrap gets a real height; follow
+        // the active row now because renders while closed cannot measure it.
+        if (panel.classList.contains("tp-open")) followActive(visibleItems());
       }
     });
 
@@ -301,14 +316,16 @@
     head.className = "tp-head";
     var title = document.createElement("span");
     title.className = "tp-title";
-    title.textContent = t("todo.title");
+    titleEl = title;
+    title.textContent = safeLabel("todo.title") || "Task list";
     countEl = document.createElement("span");
     countEl.className = "tp-count";
 
     // Collapse button
     var collapseBtn = document.createElement("button");
     collapseBtn.className = "tp-collapse-btn";
-    collapseBtn.title = t("todo.collapse");
+    collapseBtnEl = collapseBtn;
+    collapseBtn.title = safeLabel("todo.collapse") || "Collapse";
     collapseBtn.textContent = "\u2039"; // ‹
     collapseBtn.addEventListener("click", function (e) {
       e.stopPropagation();
@@ -321,6 +338,7 @@
 
     var wrap = document.createElement("div");
     wrap.className = "tp-list-wrap";
+    listWrapEl = wrap;
     listEl = document.createElement("div");
     listEl.className = "tp-list";
     wrap.appendChild(listEl);
@@ -450,58 +468,147 @@
   // auto-updating"; visibility belongs to having items at all. The badge keeps the
   // outstanding count, so after a turn you can still read "3 left" at a glance.
 
+  function safeLabel(key, vars) {
+    try {
+      if (typeof t === "function") {
+        var s = t(key, vars);
+        if (s != null && s !== "" && s !== key) return String(s);
+      }
+    } catch (e) { /* fall through to the English fallback */ }
+    return "";
+  }
+
+  function applyStaticLabels() {
+    if (fabEl) fabEl.title = safeLabel("todo.fab.title") || "Task list";
+    if (titleEl) titleEl.textContent = safeLabel("todo.title") || "Task list";
+    if (collapseBtnEl) collapseBtnEl.title = safeLabel("todo.collapse") || "Collapse";
+  }
+
+  function makeRowNode() {
+    var row = document.createElement("div");
+    row.className = "tp-row";
+    var ring = document.createElement("span");
+    ring.className = "tp-ring";
+    var f1 = document.createElement("span");
+    f1.className = "tp-fill tp-fill-black";
+    var f2 = document.createElement("span");
+    f2.className = "tp-fill tp-fill-white";
+    var ck = document.createElement("span");
+    ck.className = "tp-check";
+    ck.textContent = "\u2713";
+    ring.appendChild(f1);
+    ring.appendChild(f2);
+    ring.appendChild(ck);
+    var txt = document.createElement("span");
+    txt.className = "tp-text";
+    row.appendChild(ring);
+    row.appendChild(txt);
+    row._tpText = txt;
+    return row;
+  }
+
+  // Which row the list should keep on screen: the running item, otherwise
+  // the first open item, otherwise the final row. This mirrors how a plan
+  // advances: completed rows scroll away above, the live row stays visible.
+  function activeIndex(items) {
+    var run = -1, open = -1;
+    for (var i = 0; i < items.length; i++) {
+      var st = stateOf(items[i].status);
+      if (st === "running" && run < 0) run = i;
+      if (st === "pending" && open < 0) open = i;
+    }
+    if (run >= 0) return run;
+    if (open >= 0) return open;
+    return items.length ? items.length - 1 : -1;
+  }
+
+  // Keep the active row inside the scroll window. No jump when the row is
+  // already visible; otherwise centre it and clamp to the scroll range. The
+  // manual maths avoids relying on scrollIntoView in embedded WebViews.
+  function followActive(items) {
+    if (!listWrapEl) return;
+    items = items || visibleItems();
+    var idx = activeIndex(items);
+    if (idx < 0 || !rowNodes[idx]) return;
+    var wrap = listWrapEl;
+    var row = rowNodes[idx];
+    var visibleH = wrap.clientHeight || 0;
+    if (!visibleH) return; // popup is closed (display:none) — follow again on open
+    var scrollTop = wrap.scrollTop || 0;
+    var wrapRect = typeof wrap.getBoundingClientRect === "function" ? wrap.getBoundingClientRect() : null;
+    var rowRect = typeof row.getBoundingClientRect === "function" ? row.getBoundingClientRect() : null;
+    var rowH = rowRect && rowRect.height ? rowRect.height : 32;
+    var rowTop = (wrapRect && rowRect) ? (rowRect.top - wrapRect.top + scrollTop) : idx * rowH;
+    var totalH = wrap.scrollHeight || (items.length * rowH);
+    if (rowTop >= scrollTop && rowTop + rowH <= scrollTop + visibleH) return;
+    var maxScroll = Math.max(0, totalH - visibleH);
+    var target = Math.round(rowTop - (visibleH - rowH) / 2);
+    target = Math.max(0, Math.min(maxScroll, target));
+    wrap.scrollTop = target;
+  }
+
   function render() {
     if (!listEl) return;
     var items = visibleItems();
-    listEl.innerHTML = "";
-    var fab = panel ? panel.querySelector(".tp-fab") : null;
     var badge = panel ? panel.querySelector(".tp-fab-badge") : null;
     var sidebarBadge = panel ? panel.querySelector(".tp-sidebar-badge") : null;
-    if (!items.length) {
-      countEl.textContent = "0/0";
-      if (badge) { badge.textContent = "0"; badge.style.display = "none"; }
-      if (sidebarBadge) sidebarBadge.textContent = "0";
-      return;
-    }
+    if (panel && panel.classList) panel.classList.toggle("tp-has-items", items.length > 0);
+
     var done = 0;
     var cancelled = 0;
-    items.forEach(function (item, i) {
+    items.forEach(function (item) {
       var st = stateOf(item.status);
       if (st === "done") done++;
       else if (st === "cancelled") cancelled++;
-      var row = document.createElement("div");
-      row.className = "tp-row";
-      row.setAttribute("data-state", st);
-      row.setAttribute("data-session", currentSession);
-
-      var ring = document.createElement("span");
-      ring.className = "tp-ring";
-      var f1 = document.createElement("span");
-      f1.className = "tp-fill tp-fill-black";
-      var f2 = document.createElement("span");
-      f2.className = "tp-fill tp-fill-white";
-      var ck = document.createElement("span");
-      ck.className = "tp-check";
-      ck.textContent = "\u2713";
-      ring.appendChild(f1);
-      ring.appendChild(f2);
-      ring.appendChild(ck);
-
-      var txt = document.createElement("span");
-      txt.className = "tp-text";
-      txt.textContent = (i + 1) + ". " + item.content;
-
-      row.appendChild(ring);
-      row.appendChild(txt);
-      listEl.appendChild(row);
     });
-    countEl.textContent = done + "/" + items.length + " done";
+
+    if (!items.length) {
+      rowNodes.forEach(function (r) { if (r.parentElement) r.parentElement.removeChild(r); });
+      rowNodes = [];
+      if (!emptyEl) {
+        emptyEl = document.createElement("div");
+        emptyEl.className = "tp-empty";
+      }
+      emptyEl.textContent = safeLabel("todo.empty") || "No task list in this conversation yet.";
+      if (emptyEl.parentElement !== listEl) listEl.appendChild(emptyEl);
+    } else {
+      if (emptyEl && emptyEl.parentElement) emptyEl.parentElement.removeChild(emptyEl);
+      while (rowNodes.length > items.length) {
+        var extra = rowNodes.pop();
+        if (extra && extra.parentElement) extra.parentElement.removeChild(extra);
+      }
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i];
+        var st = stateOf(item.status);
+        var row = rowNodes[i];
+        if (!row) {
+          row = makeRowNode();
+          rowNodes[i] = row;
+          listEl.appendChild(row);
+        }
+        row.setAttribute("data-state", st);
+        row.setAttribute("data-session", currentSession);
+        row._tpText.textContent = (i + 1) + ". " + item.content;
+      }
+    }
+
+    if (countEl) {
+      countEl.textContent = items.length
+        ? (safeLabel("todo.count", { done: done, total: items.length }) || (done + "/" + items.length + " done"))
+        : (safeLabel("todo.count", { done: 0, total: 0 }) || "0/0 done");
+    }
     var pending = Math.max(0, items.length - done - cancelled);
     if (badge) {
       badge.textContent = pending;
       badge.style.display = pending > 0 ? "flex" : "none";
     }
     if (sidebarBadge) sidebarBadge.textContent = pending;
+
+    var key = items.map(function (it) { return stateOf(it.status) + ":" + it.content; }).join("\n");
+    if (key !== lastFollowKey) {
+      lastFollowKey = key;
+      followActive(items);
+    }
   }
 
   function show() {
@@ -509,7 +616,6 @@
     // A freshly built panel has an empty list node; paint it before revealing.
     render();
     panel.classList.remove("tp-hidden");
-    if (visibleItems().length > 0) panel.classList.add("tp-has-items");
   }
 
   function hide() {
@@ -725,7 +831,14 @@
     loadEnabled();
     injectCss();
     if (!panel) build();
+    applyStaticLabels();
     syncPanel();
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("close:langchange", function () {
+        applyStaticLabels();
+        render();
+      });
+    }
   }
 
   if (typeof document !== "undefined" && document.readyState === "loading") {

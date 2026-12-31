@@ -4,7 +4,7 @@
 //! agent ReAct loop, compiler supervisor, and skill store.
 
 /// Core version
-pub const CORE_VERSION: &str = "5.2.0";
+pub const CORE_VERSION: &str = "5.3.0";
 
 /// Test-only helpers.
 #[cfg(test)]

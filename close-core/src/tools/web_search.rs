@@ -114,7 +114,7 @@ impl Tool for WebSearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "web_search".into(),
-            description: "Search the web or fetch a page. Returns ranked results with title/url/snippet. Set 'source' to pick a source (hint: Chinese→baidu/sogou, English→bing/google/duckduckgo, encyclopedia→wikipedia). Set 'download':true to save a page to a temp file. Set 'url' to fetch a specific page directly."
+            description: "Search the web or fetch a page. Returns ranked results with title/url/snippet. Set 'source' to pick a source (hint: Chinese: baidu/sogou, English: bing/google/duckduckgo, encyclopedia: wikipedia). Set 'download':true to save a page to a temp file. Set 'url' to fetch a specific page directly."
                 .into(),
             parameters: crate::tool::object_schema(
                 vec!["query"],
@@ -183,7 +183,7 @@ fn web_search(
             // answer, not a silent fall-through to the rotation pool.
             if results.is_empty() {
                 return Ok(format!(
-                    "no results for '{query}' — the configured provider `{}` answered with an empty result set. This is not a network failure.",
+                    "no results for '{query}': the configured provider `{}` answered with an empty result set. This is not a network failure.",
                     cfg.tools.search_provider
                 ));
             }
@@ -232,7 +232,7 @@ fn web_search(
                 let first_title = results.first().map(|r| r.title.clone()).unwrap_or_default();
                 let mut out = render_results(&client, results, download)?;
                 out = format!(
-                    "[source: {} · endpoint: {} · {}ms · top: {}]\n{}",
+                    "[source: {} | endpoint: {} | {}ms | top: {}]\n{}",
                     engine.name(), url, latency.as_millis(), first_title, out
                 );
                 return Ok(out);
@@ -255,7 +255,7 @@ fn web_search(
             String::new()
         };
         return Ok(format!(
-            "no results for '{query}'{latency_note} — the endpoint answered and the page parsed to zero hits. This is not a network failure; try different words, or set 'source' to another engine.\n{}",
+            "no results for '{query}'{latency_note}: the endpoint answered and the page parsed to zero hits. This is not a network failure; try different words, or set 'source' to another engine.\n{}",
             answered_empty
                 .iter()
                 .map(|e| format!("  - {e}\n"))
@@ -272,7 +272,7 @@ fn web_search(
         table.push_str(&format!("  - {f}\n"));
     }
     Err(anyhow::anyhow!(
-        "{table}All {} endpoints were tried and failed; retry later. Hint: check network reachability / proxy (HTTP_PROXY·HTTPS_PROXY) / whether login is required.",
+        "{table}All {} endpoints were tried and failed; retry later. Hint: check network reachability / proxy (HTTP_PROXY, HTTPS_PROXY) / whether login is required.",
         candidates.len()
     ))
 }

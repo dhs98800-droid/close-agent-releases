@@ -931,4 +931,6 @@ mod tests;
 #[cfg(test)]
 mod v130_window_tests;
 #[cfg(test)]
+mod v521_profile_window_tests;
+#[cfg(test)]
 mod v312_p2_expand_env_tests;

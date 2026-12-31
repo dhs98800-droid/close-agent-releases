@@ -46,6 +46,72 @@ impl AgentConfig {
         }
         self
     }
+
+    /// v5.3.0: like `apply_config`, but resolves model parameters for an
+    /// explicit provider selection (profile name, `[[providers]]` id, or
+    /// `user-model`) instead of only `[model].active_profile`.
+    ///
+    /// A front end that switches models inside a live session calls this so
+    /// every model-visible parameter (context window and pressure ladder,
+    /// reasoning flag and effort, wire API, media capabilities, sampling and
+    /// output caps) follows the newly selected model, while the conversation
+    /// transcript stays untouched.
+    pub fn apply_config_for_provider(
+        &mut self,
+        cfg: &crate::config::Config,
+        provider_id: &str,
+    ) -> &mut Self {
+        let view = cfg.for_provider(provider_id);
+        // [tools] — always present with documented defaults.
+        self.intercept = crate::intercept::InterceptMode::resolve(&view.tools.intercept);
+        self.judge_enabled = view.tools.judge_enabled;
+        self.approval_timeout_secs = view.tools.approval_timeout_secs;
+        self.judge_timeout_ms = view.tools.judge_timeout_ms;
+        self.context_thresholds = view.context_thresholds();
+        self.max_turn_secs = view.tools.max_turn_secs;
+        self.max_parallel_tool_calls = view.tools.max_parallel_tool_calls;
+        self.skill_route = view.skills.clone();
+        // Wire + window resolve through the selected provider/profile.
+        self.wire_api = view.effective_wire_api();
+        self.context_window = view.context_window() as usize;
+        // [model] — global request/approval posture (applied only when the
+        // user actually saved a [model] table; a profile-only config keeps
+        // the documented AgentConfig defaults, exactly like apply_config).
+        if let Some(m) = cfg.model.as_ref() {
+            self.max_steps = m.max_steps.map(|s| s as usize).unwrap_or(usize::MAX);
+            self.temperature = Some(m.temperature);
+            self.max_tokens = m.request_max_tokens();
+            self.autonomy_level = m.autonomy_level;
+            self.trust_mode = m.trust_mode;
+            self.paranoid_mode = m.paranoid_mode;
+            self.confirm_timeout_secs = m.confirm_timeout_secs;
+            self.retry_policy = m.retry_policy();
+        }
+        // Media + reasoning are per-profile (OR [model] for the legacy slot), so
+        // they refresh for every selection, including a profile-only config.
+        let caps = view.effective_media_capabilities();
+        self.vision_enabled = caps.vision;
+        self.video_enabled = caps.video;
+        self.audio_enabled = caps.audio;
+        let (reasoning, effort) = view.effective_reasoning();
+        self.reasoning = reasoning;
+        self.reasoning_effort = effort;
+        self
+    }
+}
+
+impl Agent {
+    /// v5.3.0: switch the live session to `provider_id` and refresh every
+    /// model/profile parameter from `cfg`.
+    ///
+    /// Conversation history belongs to the session, not to the model: this
+    /// never touches the messages the caller passes to the next run, the
+    /// system prompt, the tool registry, the working directory or the
+    /// task/session identity.
+    pub fn apply_provider_config(&mut self, cfg: &crate::config::Config, provider_id: &str) {
+        self.config.provider_id = provider_id.to_string();
+        self.config.apply_config_for_provider(cfg, provider_id);
+    }
 }
 
 impl Default for AgentConfig {

@@ -73,11 +73,83 @@ pub struct ToolLogEntry {
     pub result: Option<String>,
 }
 
+/// The complete model/profile snapshot the terminal status bar shows.
+///
+/// One struct covers every visible setting so a model switch replaces the
+/// whole snapshot: no field can keep a previous model's endpoint, window,
+/// reasoning depth or wire. The worker derives it from the same
+/// `Config::for_provider` view the live agent applies.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelInfo {
+    pub model: String,
+    pub provider: String,
+    pub endpoint: String,
+    pub context_window: usize,
+    pub context_used: u64,
+    pub reasoning: bool,
+    pub effort: Option<String>,
+    pub wire_api: String,
+    pub max_tokens: Option<u32>,
+    pub temperature: Option<f64>,
+    /// Comma-joined media flags (e.g. `vision,video`); empty means none.
+    pub media: String,
+}
+
+impl ModelInfo {
+    /// Context occupancy as a whole percentage (0 when the window is unknown).
+    pub fn percent(&self) -> u64 {
+        if self.context_window == 0 {
+            return 0;
+        }
+        ((self.context_used as u128 * 100) / self.context_window as u128) as u64
+    }
+
+    /// Every field encoded as `key=value` fragments for a worker Status line.
+    /// The App parses these back into a fresh snapshot on Ready / switch.
+    pub fn status_fields(&self) -> String {
+        format!(
+            "model={} · provider={} · endpoint={} · window={} · used={} · reasoning={} · effort={} · wire={} · max_tokens={} · temp={} · media={}",
+            self.model,
+            self.provider,
+            self.endpoint,
+            self.context_window,
+            self.context_used,
+            if self.reasoning { "on" } else { "off" },
+            self.effort.as_deref().unwrap_or("none"),
+            self.wire_api,
+            self.max_tokens.map(|n| n.to_string()).unwrap_or_else(|| "none".into()),
+            self.temperature.map(|t| format!("{t}")).unwrap_or_else(|| "none".into()),
+            if self.media.is_empty() { "none" } else { &self.media },
+        )
+    }
+}
+
+/// Value of one `key=value` fragment in a worker Status line, bounded by
+/// ` · ` so `window=` never matches a suffix of another key.
+fn status_value(s: &str, key: &str) -> Option<String> {
+    let needle = format!("{key}=");
+    let mut from = 0;
+    while let Some(rel) = s[from..].find(&needle) {
+        let idx = from + rel;
+        if idx == 0 || s[..idx].ends_with(" · ") {
+            let rest = &s[idx + needle.len()..];
+            let end = rest.find(" · ").unwrap_or(rest.len());
+            return Some(rest[..end].trim().to_string());
+        }
+        from = idx + needle.len();
+    }
+    None
+}
+
 /// Events emitted by the agent worker thread
 #[derive(Debug, Clone)]
 pub enum AgentEvent {
     Thinking,
     Status(String),
+    /// v5.3.0: a fresh model/profile snapshot (after a turn, or after a live
+    /// reasoning change). Keeps the status bar in step without printing a
+    /// transient status sentence.
+    ModelInfo(Box<ModelInfo>),
     /// v5.0.0: a tool call STARTED (sent from `with_tool_start` before the
     /// session guard) so the block head can show live "Reading foo.rs".
     ToolCallStarted { tool: String, args: String },
@@ -367,6 +439,10 @@ pub struct App {
     /// a `[[providers]]` id, or `mock`). Kept in step with the worker's Ready /
     /// switch status so the settings row's value matches its choice list.
     pub provider_id: String,
+    /// v5.3.0: full model/profile snapshot for the status bar. None until the
+    /// worker reports one (tests that construct App directly keep the compact
+    /// model/mode/tools bar).
+    pub model_info: Option<ModelInfo>,
     pub tool_count: usize,
     pub token_count: u64,
     /// v3.0 R6-C: wall clock of the last finished turn, so the footer can show
@@ -486,6 +562,7 @@ impl App {
             notice: None,
             model_name: "loading".to_string(),
             provider_id: String::new(),
+            model_info: None,
             tool_count: 0,
             token_count: 0,
             turn_ms: 0,
@@ -570,6 +647,20 @@ impl App {
     /// Record a resize reported by crossterm (columns in character cells on
     /// every platform, including Windows consoles). The next draw reflows the
     /// transcript against the new frame width.
+    /// The width a command's transcript output should wrap to.
+    ///
+    /// `term_size` is (0, 0) until the first resize event reaches the app —
+    /// which is the case in tests and during the first frame — so an
+    /// uninitialised width falls back to the same 80 columns a pipe gets.
+    pub fn output_width(&self) -> usize {
+        let w = self.term_size.0 as usize;
+        if w >= 40 {
+            w.min(120)
+        } else {
+            80
+        }
+    }
+
     pub fn on_resize(&mut self, width: u16, height: u16) {
         self.term_size = (width, height);
     }
@@ -631,6 +722,16 @@ impl App {
     /// kept for Space/Enter and existing tests).
     pub fn toggle_receipts(&mut self) {
         self.receipt_expanded = !self.receipt_expanded;
+        // v5.3.0: the global fold drives the task list too. Expanded, the
+        // checklist shows every step; folded, it returns to the four-row
+        // window that follows the live step. Enter/e still flips the task list
+        // on its own.
+        if !self.todos.is_empty() {
+            self.plan_expanded = self.receipt_expanded;
+            if !self.plan_expanded {
+                self.follow_todo_progress();
+            }
+        }
     }
 
     /// Session id used for fold-override keys (empty for an unsaved turn).
@@ -784,11 +885,52 @@ impl App {
         }
     }
 
-    /// Expand the plan strip. No list, nothing to expand.
+    /// Fold or expand the task list (Enter / e). No list, nothing to toggle.
+    ///
+    /// Expanded shows every step and stays expanded across updates until the
+    /// user (or the global fold) collapses it; folding recomputes the four-row
+    /// window so it lands on the live step.
     pub fn toggle_plan(&mut self) {
         if !self.todos.is_empty() {
             self.plan_expanded = !self.plan_expanded;
+            if !self.plan_expanded {
+                self.follow_todo_progress();
+            }
         }
+    }
+
+    /// Put the folded four-row window on the step the model is working on.
+    ///
+    /// The focus row is the first `in_progress` item, else the first unfinished
+    /// one, else the last row. The window ends at the focus (so the newest
+    /// progress is on the bottom row) and is clamped to the list bounds. Called
+    /// on every `todo_write` update, so the list scrolls itself as the model
+    /// advances.
+    pub fn follow_todo_progress(&mut self) {
+        let total = self.todos.len();
+        if total == 0 {
+            self.todo_scroll = 0;
+            return;
+        }
+        let rows = crate::tui::render::todo_rows_visible();
+        if total <= rows || self.plan_expanded {
+            if !self.plan_expanded {
+                self.todo_scroll = 0;
+            }
+            return;
+        }
+        let focus = self
+            .todos
+            .iter()
+            .position(|t| t.status == "in_progress")
+            .or_else(|| {
+                self.todos
+                    .iter()
+                    .position(|t| t.status != "completed" && t.status != "cancelled")
+            })
+            .unwrap_or_else(|| total.saturating_sub(1));
+        let first = (focus + 1).saturating_sub(rows).min(total - rows);
+        self.todo_scroll = first;
     }
 
     /// `esc`: put both folds back and drop user expand overrides so blocks
@@ -800,6 +942,9 @@ impl App {
             || self.fold_overrides.values().any(|v| *v == Some(true));
         self.receipt_expanded = false;
         self.plan_expanded = false;
+        if !self.todos.is_empty() {
+            self.follow_todo_progress();
+        }
         self.focused_block = None;
         self.fold_overrides.clear();
         for i in 0..self.activity_blocks.len() {
@@ -836,36 +981,61 @@ impl App {
                 }
                 AgentEvent::Status(s) => {
                     // Parse "tools=N" from ready status to update the counter
-                    if let Some(idx) = s.find("tools=") {
-                        let num: String = s[idx + 6..]
-                            .chars()
-                            .take_while(|c| c.is_ascii_digit())
-                            .collect();
-                        if let Ok(n) = num.parse::<usize>() {
-                            self.tool_count = n;
-                        }
+                    if let Some(n) = crate::tui::status_fields::number(&s, "tools") {
+                        self.tool_count = n as usize;
                     }
                     // The ready line also carries `model=…`. It used to be
                     // dropped here, so the header read `model: loading` for the
                     // whole session — the most obviously unfinished string in
                     // the frame.
-                    if let Some(idx) = s.find("model=") {
-                        let name: String = s[idx + 6..]
-                            .chars()
-                            .take_while(|c| *c != ' ' && *c != '·')
-                            .collect();
-                        if !name.is_empty() {
-                            self.model_name = name;
-                        }
+                    //
+                    // v5.3.0: the value is a *field*, not a word. The old
+                    // reader stopped at the first space, so a model whose
+                    // display name contains one — "llama 3 8b" — was shown
+                    // on the status bar as "llama".
+                    if let Some(name) = crate::tui::status_fields::field(&s, "model") {
+                        self.model_name = name.to_string();
                     }
-                    if let Some(idx) = s.find("provider=") {
-                        let id: String = s[idx + 9..]
-                            .chars()
-                            .take_while(|c| *c != ' ' && *c != '·')
-                            .collect();
-                        if !id.is_empty() {
-                            self.provider_id = id;
+                    if let Some(id) = crate::tui::status_fields::field(&s, "provider") {
+                        self.provider_id = id.to_string();
+                    }
+                    // v5.3.0: Ready / switch lines carry the complete profile
+                    // snapshot. Rebuild the whole ModelInfo from this line so no
+                    // field can keep the previous model's value.
+                    if status_value(&s, "window").is_some() {
+                        let mut info = self.model_info.clone().unwrap_or_default();
+                        info.model = self.model_name.clone();
+                        info.provider = self.provider_id.clone();
+                        if let Some(v) = status_value(&s, "endpoint") {
+                            info.endpoint = v;
                         }
+                        if let Some(v) = status_value(&s, "window") {
+                            if let Ok(n) = v.parse::<usize>() {
+                                info.context_window = n;
+                            }
+                        }
+                        if let Some(v) = status_value(&s, "used") {
+                            if let Ok(n) = v.parse::<u64>() {
+                                info.context_used = n;
+                            }
+                        }
+                        if let Some(v) = status_value(&s, "reasoning") {
+                            info.reasoning = v == "on";
+                        }
+                        info.effort = status_value(&s, "effort").and_then(|v| {
+                            if v == "none" || v.is_empty() { None } else { Some(v) }
+                        });
+                        info.wire_api = status_value(&s, "wire").unwrap_or_default();
+                        info.max_tokens = status_value(&s, "max_tokens").and_then(|v| {
+                            if v == "none" { None } else { v.parse::<u32>().ok() }
+                        });
+                        info.temperature = status_value(&s, "temp").and_then(|v| {
+                            if v == "none" { None } else { v.parse::<f64>().ok() }
+                        });
+                        info.media = status_value(&s, "media")
+                            .map(|v| if v == "none" { String::new() } else { v })
+                            .unwrap_or_default();
+                        self.model_info = Some(info);
                     }
                     // The ready line is a one-shot report, and every field in
                     // it is already on the meta row (`model · build · N tools`).
@@ -876,6 +1046,15 @@ impl App {
                     } else {
                         s
                     };
+                }
+                AgentEvent::ModelInfo(info) => {
+                    if !info.model.is_empty() {
+                        self.model_name = info.model.clone();
+                    }
+                    if !info.provider.is_empty() {
+                        self.provider_id = info.provider.clone();
+                    }
+                    self.model_info = Some(*info);
                 }
                 AgentEvent::LoopState { turn, step, phase, queued_turn, queued_step } => {
                     // v3.2: surface the durable loop phase + inbox queue depth
@@ -1032,9 +1211,14 @@ impl App {
                     if tool == "todo_write" {
                         if let Some(items) = parse_todos(&args) {
                             self.todos = items;
-                            // A new list is a new plan: the row worth reading is
-                            // the in-progress one, and the sort puts it first.
-                            self.todo_scroll = 0;
+                            // An explicit empty list is the model saying the
+                            // plan is gone: the panel hides and the fold state
+                            // goes with it. Any other list is a new plan, and
+                            // the four-row window jumps to the live step.
+                            if self.todos.is_empty() {
+                                self.plan_expanded = false;
+                            }
+                            self.follow_todo_progress();
                         }
                     }
                     let seq = self.next_seq();
@@ -1104,11 +1288,12 @@ impl App {
                     self.turn_started = None;
                     self.cancel_requested = false;
                     self.cancel_flag.store(false, Ordering::SeqCst);
-                    // The checklist is the progress of THIS turn, and the turn
-                    // is over. It used to survive the answer, so a finished
-                    // task still showed `1/3 complete` above a completed
-                    // transcript — it read as "still running".
-                    self.todos.clear();
+                    // v5.3.0 (B-01): the checklist outlives the turn. It is the
+                    // task's record of what it did, so the user can still read
+                    // it once the answer lands (folded: four rows following
+                    // the last live step; Enter/e: the whole list). Only an
+                    // explicit empty todo_write list or a new session clears
+                    // it — the turn ending is not a reason to erase progress.
                     // The answer is what makes the stored conversation worth
                     // reopening; without it the sidebar shows questions only.
                     if let Some(text) = newly_committed {
@@ -1159,7 +1344,8 @@ impl App {
                     });
                     self.reasoning_active = false;
                     self.turn_started = None;
-                    self.todos.clear();
+                    // v5.3.0 (B-01): a failed turn keeps its checklist too, so
+                    // the steps that ran before the failure stay readable.
                     self.cancel_requested = false;
                     self.cancel_flag.store(false, Ordering::SeqCst);
                     if let Some(idx) = self.activity_blocks.len().checked_sub(1) {
@@ -1193,9 +1379,13 @@ impl App {
                 }
                 AgentEvent::TodoList(items) => {
                     // The accepted list from the tool result replaces the
-                    // arguments' claim written by ToolCall.
+                    // arguments' claim written by ToolCall. Keep the folded
+                    // four-row window on the live step as progress arrives.
                     self.todos = items;
-                    self.todo_scroll = 0;
+                    if self.todos.is_empty() {
+                        self.plan_expanded = false;
+                    }
+                    self.follow_todo_progress();
                 }
                 AgentEvent::Note(text) => {
                     let lower = text.to_ascii_lowercase();
@@ -1272,7 +1462,9 @@ impl App {
                     self.persist("assistant", &content);
                     self.reasoning_active = false;
                     self.turn_started = None;
-                    self.todos.clear();
+                    // v5.3.0 (B-01): a stopped turn keeps its checklist too —
+                    // knowing which steps finished and which did not is the
+                    // reason the user stopped it.
                     self.cancel_requested = false;
                     self.cancel_flag.store(false, Ordering::SeqCst);
                     if let Some(idx) = self.activity_blocks.len().checked_sub(1) {
@@ -1320,6 +1512,13 @@ impl App {
 
     /// Send an explicit message string
     pub fn submit_with(&mut self, msg: &str) {
+        // v5.3.0: a plain "stop" in the composer is a stop gesture, not a
+        // message. Sending it to the model would open a NEW turn and spend
+        // more tokens on the way to stopping.
+        if crate::tui::stop::is_stop_intent(msg) {
+            self.stop_from_composer(msg);
+            return;
+        }
         // Snapshot the working tree BEFORE the agent acts, so /undo can revert.
         self.undo_stack.push(crate::tui::undo::snapshot("."));
         if self.undo_stack.len() > 20 {
@@ -1344,6 +1543,10 @@ impl App {
         // turn's Stop cannot cancel this one.
         self.cancel_flag.store(false, Ordering::SeqCst);
         self.cancel_requested = false;
+        // The process-wide Stop flag is sticky (the registry keeps it set
+        // until something clears it), and a stop gesture sets it. Without
+        // this reset the NEXT turn's long-running tools would abort at once.
+        close_core::process_registry::reset_cancel();
         self.turn_started = Some(std::time::Instant::now());
         // Stored before the answer arrives: if the app is killed mid-turn the
         // question is still in the sidebar, which is what the GUI does.
@@ -1361,6 +1564,38 @@ impl App {
         let _ = self.to_agent.send(UserInput::Say(msg.to_string()));
         self.follow_tail = true;
         self.chat_scroll = 0;
+    }
+
+    /// v5.3.0: one stop gesture.
+    ///
+    /// Cancels the turn in flight, kills the children it started and stops
+    /// the Atelier mission behind it. The status bar keeps its word for a
+    /// stopped task; the detail goes into the transcript, where a line of
+    /// prose fits.
+    pub fn stop_current_task(&mut self) {
+        let session = self.session_id.clone().unwrap_or_default();
+        let report = crate::tui::stop::stop_all(
+            &session,
+            Some(&self.cancel_flag),
+            "stopped from the terminal",
+        );
+        self.cancel_requested = true;
+        self.status = close_cli::i18n::t(self.lang, "tui.status.stopped").to_string();
+        if !report.note.is_empty() {
+            self.push_system(report.note);
+        }
+    }
+
+    /// Show what the user typed and stop, without opening a new turn.
+    fn stop_from_composer(&mut self, msg: &str) {
+        let seq = self.next_seq();
+        self.messages.push(ChatMessage {
+            role: MessageRole::User,
+            content: msg.to_string(),
+            seq,
+        });
+        self.stop_current_task();
+        self.follow_tail = true;
     }
 
     /// Append a block as if the agent had just produced it. Test-only: the real
@@ -1593,6 +1828,8 @@ impl App {
         // The checklist belongs to the task that produced it; a fresh
         // conversation must not inherit the previous one's progress.
         self.todos.clear();
+        self.plan_expanded = false;
+        self.todo_scroll = 0;
         self.session_id = None;
         self.session_title.clear();
         let _ = self.to_agent.send(UserInput::Session(String::new()));
@@ -1634,13 +1871,17 @@ impl App {
 
     // ---- settings ----
 
-    /// Move the checklist viewport by `delta` rows.
+    /// Move the folded checklist window by `delta` rows.
     ///
-    /// The panel never grows: a fifteen-step plan keeps the same six rows and
-    /// this index decides which of them you see. Clamped so it cannot scroll
-    /// past the end and leave an empty box.
+    /// The folded panel never grows beyond four rows; this index decides which
+    /// window you see and is clamped so it cannot scroll past the end. The
+    /// expanded panel shows the whole list, so there is nothing to scroll.
     pub fn scroll_todos(&mut self, delta: isize) {
-        let rows = crate::tui::render::todo_rows_visible();
+        let rows = if self.plan_expanded {
+            self.todos.len()
+        } else {
+            crate::tui::render::todo_rows_visible()
+        };
         if self.todos.len() <= rows {
             self.todo_scroll = 0;
             return;
@@ -1758,8 +1999,9 @@ impl App {
                 self.status = format!("mode: {v}");
             }
             SettingKind::Sandbox => {
-                // Process-wide, and the same cell the tools consult, so the
-                // change takes effect on the next tool call.
+                // v5.3.0: process-wide AND persisted to the same [tools] sandbox
+                // key the GUI and `close settings set` write, so quitting the
+                // terminal no longer resets the tier on the next start.
                 let next = match current.as_str() {
                     "danger" => close_core::sandbox::SandboxMode::Workspace,
                     "workspace" => close_core::sandbox::SandboxMode::ReadOnly,
@@ -1768,7 +2010,10 @@ impl App {
                 close_core::sandbox::set_mode(next.as_str());
                 let v = close_core::sandbox::mode().as_str().to_string();
                 self.settings.set_value("sandbox", v.clone());
-                self.status = format!("sandbox: {v} (this process; edit config.toml to persist)");
+                self.status = match crate::parity::persist_sandbox(&v) {
+                    Ok(()) => format!("sandbox: {v} · saved to config.toml"),
+                    Err(e) => format!("sandbox: {v} · this session only - could not save: {e:#}"),
+                };
             }
             SettingKind::Reasoning => {
                 let cfg = close_core::config::Config::load_user_config()
@@ -1872,8 +2117,40 @@ impl App {
         };
         match spec.name {
             "quit" => return false,
+            // v5.3.0: the explicit stop command. It does what the first
+            // Ctrl+C does, and says what it stopped.
+            "stop" => {
+                self.stop_current_task();
+            }
             "automation" => {
                 self.open_automation();
+            }
+            // v5.3.0 (desktop parity): the three desktop panels the terminal
+            // could not show at all. Each renders as transcript text so it
+            // scrolls, can be copied, and stays in the conversation.
+            "atelier" => {
+                let lines = crate::tui::gui_panels::atelier_lines(self.output_width());
+                self.push_system(crate::tui::gui_panels::block(&lines));
+                self.status = format!(
+                    "Atelier missions: {} · close mission show <id> for one",
+                    close_core::atelier::mission_cards().len()
+                );
+            }
+            "config" => {
+                let cfg = close_core::config::Config::load_user_config()
+                    .unwrap_or_else(|_| close_core::config::Config::default());
+                let pairs = crate::parity::settings_pairs(&cfg);
+                let lines = crate::tui::gui_panels::config_lines(&pairs, self.output_width());
+                self.push_system(crate::tui::gui_panels::block(&lines));
+                self.status = format!(
+                    "Settings: {} keys · close settings set <key> <value> writes config.toml",
+                    pairs.len()
+                );
+            }
+            "panels" => {
+                let lines = crate::tui::gui_panels::panels_lines();
+                self.push_system(crate::tui::gui_panels::block(&lines));
+                self.status = "Panels: where each desktop panel lives here".to_string();
             }
             "clear" => {
                 self.messages.clear();
@@ -3281,8 +3558,15 @@ impl App {
             }
             // `esc` was only wired for the overlays. With folds on screen the
             // one gesture everyone tries first must put them back.
+            //
+            // v5.3.0: while a turn runs, Esc is the stop gesture (the same
+            // one as the first Ctrl+C). Idle, it keeps folding the panels.
             KeyCode::Esc => {
-                self.collapse_panels();
+                if self.turn_started.is_some() && !self.cancel_requested {
+                    self.stop_current_task();
+                } else {
+                    self.collapse_panels();
+                }
             }
             // A receipt folds with `space`; the plan strip takes `enter`
             // because it has its own list. `enter` falls back to the receipts
@@ -3291,7 +3575,15 @@ impl App {
             // v5.0.0: per-block focus and fold ( \`[\`/\`]\` select, \`e\` flips ).
             KeyCode::Char('[') => self.focus_prev_block(),
             KeyCode::Char(']') => self.focus_next_block(),
-            KeyCode::Char('e') => self.toggle_focused_block(),
+            KeyCode::Char('e') => {
+                // v5.3.0: with a task list on screen, `e` toggles the full list;
+                // otherwise it keeps the per-block fold it had before.
+                if self.todos.is_empty() {
+                    self.toggle_focused_block();
+                } else {
+                    self.toggle_plan();
+                }
+            },
             KeyCode::Enter => {
                 if self.todos.is_empty() {
                     self.toggle_receipts();
@@ -3323,9 +3615,11 @@ impl App {
                 // v3.2: localized through close_cli::i18n like the rest of the
                 // TUI chrome.
                 if self.turn_started.is_some() && !self.cancel_requested {
-                    self.cancel_requested = true;
-                    self.cancel_flag.store(true, Ordering::SeqCst);
-                    self.status = close_cli::i18n::t(self.lang, "tui.status.stopped").to_string();
+                    // v5.3.0: the first press is a full stop, not only a
+                    // cooperative cancel: the turn in flight is cancelled,
+                    // the children it started are killed, and the Atelier
+                    // mission behind it is stopped in the ledger.
+                    self.stop_current_task();
                 } else {
                     self.status = close_cli::i18n::t(self.lang, "tui.status.stopped").to_string();
                     self.mode = Mode::Quit;
@@ -3853,6 +4147,7 @@ fn read_cooked_line() -> Option<String> {
 mod tests {
     use super::*;
     use crossterm::event::KeyEvent;
+    use std::sync::mpsc::channel;
 
     fn app() -> App {
         let (to_agent, _rx) = std::sync::mpsc::channel::<UserInput>();
@@ -4157,43 +4452,101 @@ mod tests {
         assert!(a.todos.is_empty(), "the checklist belongs to the task, not the app");
     }
 
-    /// The checklist is progress of one turn. It used to survive the answer,
-    /// so a finished task still showed `1/3 complete` — the screen said the
-    /// work was still running while it was done.
+    /// v5.3.0 (B-01): the checklist outlives the turn.
+    ///
+    /// This test is rewritten in place from
+    /// `the_checklist_disappears_when_the_turn_ends`, which pinned the
+    /// reported bug: the panel vanished on Done / Error / Cancelled right when
+    /// the user wanted to read what the task had done. The list is now the
+    /// task's record, so every way a turn can end keeps it, in both display
+    /// forms (folded: four rows following the last live step; expanded: the
+    /// whole list). Only an explicit empty `todo_write` list or a new session
+    /// clears it.
     #[test]
-    fn the_checklist_disappears_when_the_turn_ends() {
-        let done = |a: &mut App| {
-            a.apply_event(AgentEvent::Done {
-                answer: "ok".into(),
-                steps: 1,
-                tool_calls: 1,
-                duration_ms: 1,
-            })
+    fn the_checklist_stays_when_the_turn_ends() {
+        let ten = |a: &mut App, live: usize| {
+            let rows: Vec<String> = (1..=10)
+                .map(|i| {
+                    let status = if i < live {
+                        "completed"
+                    } else if i == live {
+                        "in_progress"
+                    } else {
+                        "pending"
+                    };
+                    format!("{{\"content\":\"step {i}\",\"status\":\"{status}\"}}")
+                })
+                .collect();
+            a.apply_event(AgentEvent::ToolCall(
+                "todo_write".into(),
+                format!("{{\"items\":[{}]}}", rows.join(",")),
+                true,
+                3,
+                None,
+            ));
         };
-        let mut a = app();
-        a.apply_event(AgentEvent::ToolCall(
-            "todo_write".into(),
-            r#"{"items":[{"content":"a","status":"completed"}]}"#.into(),
-            true,
-            3,
-            None,
-        ));
-        assert_eq!(a.todos.len(), 1, "the panel fills while the turn runs");
-        done(&mut a);
-        assert!(a.todos.is_empty(), "a finished turn has no progress left");
 
-        // A dead turn has none either.
+        // Done: the list stays; folded it is still the four-row window that
+        // follows the live step (step 6 -> rows 3-6 of 10).
+        let mut a = app();
+        ten(&mut a, 6);
+        assert_eq!(a.todos.len(), 10, "the panel fills while the turn runs");
+        a.apply_event(AgentEvent::Done {
+            answer: "ok".into(),
+            steps: 1,
+            tool_calls: 1,
+            duration_ms: 1,
+        });
+        assert_eq!(a.todos.len(), 10, "a finished turn keeps its checklist");
+        assert_eq!(
+            crate::tui::render::todo_height(&a),
+            1 + 4,
+            "folded: the header plus the four-row window"
+        );
+        assert_eq!(a.todo_scroll, 2, "the folded window stays on the live step (3-6/10)");
+
+        // Expanded: the same list shows every step after the turn ends.
+        a.plan_expanded = true;
+        assert_eq!(
+            crate::tui::render::todo_height(&a),
+            1 + 10,
+            "expanded: the header plus every step"
+        );
+        a.toggle_plan();
+        assert!(!a.plan_expanded, "and the user can still fold it back");
+        assert_eq!(a.todo_scroll, 2, "folding returns to the live-step window");
+
+        // Error: the list stays too.
         let mut b = app();
-        b.apply_event(AgentEvent::ToolCall(
+        ten(&mut b, 1);
+        assert_eq!(b.todos.len(), 10);
+        b.apply_event(AgentEvent::Error("boom".into()));
+        assert_eq!(b.todos.len(), 10, "a failed turn keeps its checklist");
+
+        // Cancelled: the list stays as well.
+        let mut c = app();
+        ten(&mut c, 4);
+        assert_eq!(c.todos.len(), 10);
+        c.apply_event(AgentEvent::Cancelled { answer: "partial".into() });
+        assert_eq!(c.todos.len(), 10, "a stopped turn keeps its checklist");
+        assert_eq!(c.todo_scroll, 0, "rows 1-4 of 10 while step 4 is live");
+
+        // Only an explicit empty list or a new session clears it.
+        c.plan_expanded = true;
+        c.apply_event(AgentEvent::ToolCall(
             "todo_write".into(),
-            r#"{"items":[{"content":"a","status":"in_progress"}]}"#.into(),
+            r#"{"items":[]}"#.into(),
             true,
             3,
             None,
         ));
-        assert_eq!(b.todos.len(), 1);
-        b.apply_event(AgentEvent::Error("boom".into()));
-        assert!(b.todos.is_empty(), "a failed turn has no progress left");
+        assert!(c.todos.is_empty(), "an empty todo_write list clears the panel");
+        assert!(!c.plan_expanded, "and the fold state with it");
+        ten(&mut c, 2);
+        assert_eq!(c.todos.len(), 10, "a later list fills it again");
+        assert!(!c.plan_expanded, "as a folded list");
+        c.new_session();
+        assert!(c.todos.is_empty(), "a new session starts with no checklist");
     }
 
     /// The composer is where a user spends most of a turn, and it was the one
@@ -4293,6 +4646,97 @@ mod tests {
         assert_eq!(attach_slash("/help", true), "/help");
         assert_eq!(attach_slash("help", false), "help");
         assert_eq!(attach_slash("", true), "/");
+    }
+
+    // -----------------------------------------------------------------
+    // v5.3.0: one-key stop
+    // -----------------------------------------------------------------
+
+    /// A plain "stop" in the composer is a stop gesture, not a message.
+    ///
+    /// Sending it to the model would open a NEW turn and spend more tokens
+    /// on the way to stopping.
+    #[test]
+    fn v530_typing_stop_stops_the_turn_instead_of_sending_a_message() {
+        let (to_agent, rx) = channel::<UserInput>();
+        let (_tx, from_agent) = channel::<AgentEvent>();
+        let mut a = App::new(to_agent, from_agent, Style::detect());
+        a.turn_started = Some(std::time::Instant::now());
+        a.submit_with("stop");
+        assert!(a.cancel_requested, "the stop gesture cancels the turn");
+        assert!(a.cancel_flag.load(Ordering::SeqCst), "the cancel token is set");
+        assert_eq!(a.status, "Stopped", "status: {}", a.status);
+        assert!(
+            a.messages
+                .iter()
+                .any(|m| m.content.contains("Stopped:")),
+            "the transcript says what was stopped: {:?}",
+            a.messages
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "a stop must not open a new turn"
+        );
+        close_core::process_registry::reset_cancel();
+    }
+
+    /// A message that merely mentions "stop" is still a message.
+    #[test]
+    fn v530_a_sentence_that_mentions_stop_is_still_sent() {
+        let (to_agent, rx) = channel::<UserInput>();
+        let (_tx, from_agent) = channel::<AgentEvent>();
+        let mut a = App::new(to_agent, from_agent, Style::detect());
+        a.submit_with("do not stop the build");
+        assert!(!a.cancel_requested, "an ordinary message is not a stop");
+        match rx.try_recv().expect("the turn was sent") {
+            UserInput::Say(text) => assert_eq!(text, "do not stop the build"),
+            other => panic!("unexpected input: {other:?}"),
+        }
+    }
+
+    /// Ctrl+C stops the turn first and quits on the second press.
+    #[test]
+    fn v530_ctrl_c_stops_the_turn_and_quits_on_the_second_press() {
+        let mut a = app();
+        a.turn_started = Some(std::time::Instant::now());
+        a.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(a.cancel_requested, "the first press stops the turn");
+        assert!(a.cancel_flag.load(Ordering::SeqCst));
+        assert_eq!(a.mode, Mode::Normal, "the first press must not quit");
+        a.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert_eq!(a.mode, Mode::Quit, "the second press quits");
+        close_core::process_registry::reset_cancel();
+    }
+
+    /// Esc stops a running turn; idle it still folds the panels.
+    #[test]
+    fn v530_esc_stops_a_running_turn_and_folds_the_panels_when_idle() {
+        let mut idle = app();
+        idle.receipt_expanded = true;
+        idle.plan_expanded = true;
+        idle.handle_key(key(KeyCode::Esc));
+        assert!(
+            !idle.receipt_expanded && !idle.plan_expanded,
+            "idle esc folds the panels"
+        );
+
+        let mut running = app();
+        running.turn_started = Some(std::time::Instant::now());
+        running.handle_key(key(KeyCode::Esc));
+        assert!(running.cancel_requested, "esc stops a running turn");
+        assert!(running.cancel_flag.load(Ordering::SeqCst));
+        close_core::process_registry::reset_cancel();
+    }
+
+    /// /stop is the explicit form of the same gesture.
+    #[test]
+    fn v530_the_stop_command_stops_the_turn() {
+        let mut a = app();
+        a.turn_started = Some(std::time::Instant::now());
+        assert!(a.handle_command("/stop"), "the command is handled");
+        assert!(a.cancel_requested);
+        assert_eq!(a.status, "Stopped", "status: {}", a.status);
+        close_core::process_registry::reset_cancel();
     }
 }
 
@@ -4500,6 +4944,59 @@ mod v311_clip1_regressions {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// v5.3.0: the settings sheet's sandbox row must write the same `[tools]
+    /// sandbox` key the GUI and CLI write, so quitting and restarting the
+    /// terminal reads the chosen tier back instead of resetting to workspace.
+    #[test]
+    fn settings_sandbox_row_persists_and_survives_a_restart() {
+        let _lock = crate::tui::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = temp_home("sandbox-persist");
+        let _guard = HomeGuard::set(&home);
+        let prev_mode = close_core::sandbox::mode();
+        let mut cfg = close_core::config::Config::default();
+        cfg.tools.sandbox = "workspace".to_string();
+        save_config(&home, &cfg);
+        close_core::sandbox::set_mode("workspace");
+
+        let (to_agent, _rx) = channel::<UserInput>();
+        let (_tx, from_agent) = channel::<AgentEvent>();
+        let mut a = App::new(to_agent, from_agent, Style::detect());
+        a.open_settings();
+        a.settings.sel = a
+            .settings
+            .rows
+            .iter()
+            .position(|r| r.key == "sandbox")
+            .expect("sandbox row exists");
+        // workspace -> read-only -> danger (the reported tier).
+        a.cycle_setting();
+        a.cycle_setting();
+        assert_eq!(a.settings.rows[a.settings.sel].value, "danger");
+        assert!(
+            a.status.contains("saved to config.toml"),
+            "the row must say the choice was persisted: {:?}",
+            a.status
+        );
+        assert_eq!(close_core::sandbox::mode(), close_core::sandbox::SandboxMode::Danger);
+
+        // Restart: re-read config.toml from disk and apply the boot path.
+        close_core::config::Config::invalidate_cache();
+        close_core::sandbox::set_mode("workspace");
+        let reloaded = close_core::config::Config::load_user_config().expect("reload config");
+        assert_eq!(reloaded.tools.sandbox, "danger", "config.toml keeps the chosen tier");
+        reloaded.tools.apply_sandbox_runtime();
+        assert_eq!(
+            close_core::sandbox::mode(),
+            close_core::sandbox::SandboxMode::Danger,
+            "the next process starts in the persisted tier"
+        );
+
+        let raw = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
+        assert!(raw.contains("danger"), "the tier is on disk: {raw}");
+        close_core::sandbox::set_mode(prev_mode.as_str());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// A11: a config made only of [[profiles]] must appear in the settings
     /// model choices and be selectable there (the worker side is tested in
     /// mod.rs).
@@ -4584,6 +5081,18 @@ mod tui_v2_keys {
         a.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(a.plan_expanded, "with a plan, Enter expands the strip");
         assert!(!a.receipt_expanded, "and does not touch the receipts");
+
+        // e toggles the task list too and leaves the receipts alone.
+        a.handle_key(key('e'));
+        assert!(!a.plan_expanded, "e folds the task list");
+        a.handle_key(key('e'));
+        assert!(a.plan_expanded, "e opens the task list again");
+
+        // Space is the global fold: both the receipts and the task list follow it.
+        a.handle_key(key(' '));
+        assert!(a.receipt_expanded && a.plan_expanded, "Space expands everything");
+        a.handle_key(key(' '));
+        assert!(!a.receipt_expanded && !a.plan_expanded, "Space folds everything");
     }
 
     /// Esc puts both folds back, and says whether it had anything to do.

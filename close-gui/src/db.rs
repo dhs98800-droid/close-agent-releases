@@ -1652,6 +1652,17 @@ impl Db {
         Ok(n)
     }
 
+    /// v5.2.1: a renamed profile keeps its sessions. Without this, a binding
+    /// stored under the old display name dangled after the rename.
+    pub fn rename_profile_bindings(&self, old: &str, new: &str) -> anyhow::Result<usize> {
+        let conn = self.conn();
+        let n = conn.execute(
+            "UPDATE sessions SET profile = ?1 WHERE profile = ?2",
+            rusqlite::params![new, old],
+        )?;
+        Ok(n)
+    }
+
     /// v3.0.5 (B-16): drop EVERY session binding.
     ///
     /// The model is global now, so a binding left over from an earlier

@@ -15,7 +15,7 @@ impl Tool for SmartPatchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "smart_patch".into(),
-            description: "Analyze an error and locate the right code, and — when `new_content` or `replacements` is provided — emit a REAL unified diff (apply it with your normal edit tooling). Without a proposed result it returns analysis only, never a fabricated diff.".into(),
+            description: "Analyze an error and locate the right code, and when `new_content` or `replacements` is provided, emit a REAL unified diff (apply it with your normal edit tooling). Without a proposed result it returns analysis only, never a fabricated diff.".into(),
             parameters: json!({
                 "type": "object",
                 "required": ["error", "files"],

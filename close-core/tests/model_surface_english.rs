@@ -145,14 +145,14 @@ fn rendered_tool_catalog_never_truncates_a_purpose() {
             "{}: table row is not the complete first sentence (row wanted {row:?})",
             spec.name
         );
-        let idx_row = format!("- `{}` — {}", spec.name, first);
+        let idx_row = format!("- `{}`: {}", spec.name, first);
         assert!(
             docs.index.contains(&idx_row),
             "{}: index row must carry the full first sentence: {idx_row:?}",
             spec.name
         );
         assert!(
-            docs.index.contains(&format!("- `{}` — ", spec.name)),
+            docs.index.contains(&format!("- `{}`: ", spec.name)),
             "{}: missing purpose in index",
             spec.name
         );
@@ -160,7 +160,7 @@ fn rendered_tool_catalog_never_truncates_a_purpose() {
     // No row anywhere is a bare name with no purpose.
     for line in docs.index.lines().filter(|l| l.starts_with("- `")) {
         let (_, purpose) = line
-            .split_once(" — ")
+            .split_once("`: ")
             .unwrap_or_else(|| panic!("name-only index row: {line}"));
         assert!(
             complete_sentence(purpose),
@@ -180,12 +180,12 @@ fn tool_help_index_keeps_a_complete_purpose_on_every_row() {
     for name in close_core::tools::MODEL_EXPOSED_TOOLS {
         let spec = reg.spec(name).unwrap();
         let first = first_sentence(&spec.description);
-        let row = format!("- `{name}` — {first}");
+        let row = format!("- `{name}`: {first}");
         assert!(out.contains(&row), "{name}: help index row is not complete: wanted {row:?}\n{out}");
     }
     for line in out.lines().filter(|l| l.starts_with("- `")) {
         let (_, purpose) = line
-            .split_once(" — ")
+            .split_once("`: ")
             .unwrap_or_else(|| panic!("name-only help index row: {line}"));
         assert!(
             complete_sentence(purpose),
@@ -224,7 +224,7 @@ fn system_prompts_are_english_and_list_every_tool_with_its_purpose() {
         for name in close_core::tools::MODEL_EXPOSED_TOOLS {
             let spec = reg.spec(name).unwrap();
             let first = first_sentence(&spec.description);
-            let row = format!("- `{name}` — {first}");
+            let row = format!("- `{name}`: {first}");
             assert!(
                 prompt.contains(&row),
                 "wire {wire:?}: {name} is missing its complete purpose row: {row:?}"

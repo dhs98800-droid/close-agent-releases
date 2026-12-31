@@ -662,6 +662,9 @@ fn ctrl_c_cancels_the_running_turn_and_a_second_press_quits() {
 /// row plus a system row carrying the reason.
 #[test]
 fn a_write_outside_the_workspace_is_refused_with_a_readable_reason() {
+    // The sandbox tier is process-global; hold the shared test lock so the
+    // embedded tui unit tests that set the same mode cannot interleave.
+    let _lock = tui::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut h = harness();
     let previous = close_core::sandbox::mode().as_str().to_string();
     close_core::sandbox::set_mode("workspace");

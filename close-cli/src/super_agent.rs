@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -89,8 +89,132 @@ fn reload(ledger: &Ledger, mission_id: &str) -> Result<MissionState, String> {
     atelier::project(mission_id, &records)
 }
 
+/// v5.3.0: the driver's stop token.
+///
+/// One process-wide flag. The interrupt handler sets it, the ledger watcher
+/// sets it when another process stops the mission, and every headless turn
+/// receives it — so a turn in flight is cancelled instead of running on.
+fn stop_token() -> Arc<AtomicBool> {
+    static TOKEN: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
+    TOKEN.get_or_init(|| Arc::new(AtomicBool::new(false))).clone()
+}
+
+/// v5.3.0: Ctrl-C during `close super`.
+///
+/// Before this the driver only looked at `--stop` / `--pause` at startup,
+/// so a run that was already forging could not be stopped from the keyboard.
+/// The handler only stores an atomic (async-signal-safe); a watcher thread
+/// moves the flag into the stop token.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+/// How many times Ctrl-C landed since the handler was installed.
+static INTERRUPT_PRESSES: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(unix)]
+extern "C" fn on_super_sigint(_: libc::c_int) {
+    INTERRUPT_PRESSES.fetch_add(1, Ordering::SeqCst);
+    INTERRUPTED.store(true, Ordering::SeqCst);
+}
+
+/// The Windows half of the same contract: `SetConsoleCtrlHandler` lives in
+/// kernel32, which every Windows process links already, so the handler costs
+/// four lines and keeps a platform crate out of the dependency graph.
+#[cfg(windows)]
+mod super_console_ctrl {
+    pub type Bool = i32;
+    pub type Handler = Option<unsafe extern "system" fn(u32) -> Bool>;
+    pub const CTRL_C_EVENT: u32 = 0;
+    extern "system" {
+        pub fn SetConsoleCtrlHandler(handler: Handler, add: Bool) -> Bool;
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn on_super_console_ctrl(event: u32) -> super_console_ctrl::Bool {
+    if event == super_console_ctrl::CTRL_C_EVENT {
+        INTERRUPT_PRESSES.fetch_add(1, Ordering::SeqCst);
+        INTERRUPTED.store(true, Ordering::SeqCst);
+        return 1;
+    }
+    0
+}
+
+/// Install the interrupt handler. Called once, before the driver loop.
+fn install_stop_handler() {
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGINT, on_super_sigint as *const () as libc::sighandler_t);
+    }
+    #[cfg(windows)]
+    unsafe {
+        super_console_ctrl::SetConsoleCtrlHandler(Some(on_super_console_ctrl), 1);
+    }
+}
+
+/// Turn the interrupt flag into the stop token.
+///
+/// The first Ctrl-C stops the mission; a second one ends the process, because
+/// a terminal must always be recoverable.
+fn spawn_interrupt_watcher(token: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        while !token.load(Ordering::SeqCst) {
+            if INTERRUPTED.swap(false, Ordering::SeqCst) {
+                if INTERRUPT_PRESSES.load(Ordering::SeqCst) > 1 {
+                    std::process::exit(130);
+                }
+                token.store(true, Ordering::SeqCst);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    })
+}
+
+/// v5.3.0: watch the ledger while a turn is in flight.
+///
+/// Another process (the terminal's Stop, `close mission stop <id>`) writes the
+/// stop into the ledger; this thread notices it and cancels the turn that is
+/// running, instead of letting it burn tokens until it ends on its own.
+///
+/// Only an explicit stop or pause cancels the turn: a mission that landed or
+/// blocked simply has nothing left to do.
+fn watch_mission(mission_id: String, token: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if token.load(Ordering::SeqCst) {
+                return;
+            }
+            match close_core::atelier::open_mission(&mission_id) {
+                Ok((_ledger, _records, state)) => {
+                    if state.status == "stopped" || state.status == "paused" {
+                        token.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                }
+                Err(_) => return,
+            }
+        }
+    })
+}
+
+/// v5.3.0: stop the mission in the ledger, so every other process sees it.
+fn stop_mission_now(ledger: &Ledger, mission_id: &str, reason: &str) {
+    match reload(ledger, mission_id) {
+        Ok(state) => {
+            if let Err(e) = atelier::stop_mission(ledger, &state, reason) {
+                eprintln!("[atelier] could not stop the mission: {e}");
+            }
+        }
+        Err(e) => eprintln!("[atelier] could not read the mission ledger: {e}"),
+    }
+}
+
 /// Run one headless turn against the user's configured provider, isolated to
 /// `cwd`, persisting the transcript under `session_id`.
+///
+/// `cancel` is the driver's stop token: when it is set, the turn ends at the
+/// next checkpoint instead of running to completion.
 fn run_turn_sync(
     cwd: &Path,
     session_id: &str,
@@ -100,6 +224,7 @@ fn run_turn_sync(
     steps: usize,
     provider: &str,
     role: AtelierRole,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<TurnResult, String> {
     let task = atelier_prompts::bound_role_task(role, &task);
     let opts = TurnOptions {
@@ -113,8 +238,7 @@ fn run_turn_sync(
         ..Default::default()
     };
     let emit: Arc<dyn Fn(headless::RunEvent) + Send + Sync> = Arc::new(|_| {});
-    let cancel = Arc::new(AtomicBool::new(false));
-    headless::run_turn(&opts, emit, cancel).map_err(|e| format!("{e:#}"))
+    headless::run_turn(&opts, emit, cancel.clone()).map_err(|e| format!("{e:#}"))
 }
 
 /// Accept either the structured payload the headless engine validated or a
@@ -396,7 +520,7 @@ fn frame_mission(
     let mut commissioned: Option<(String, Ledger, MissionState, Vec<ContractSpec>)> = None;
     for _round in 0..2 {
         let task = planner_prompt(goal, cwd, &feedback);
-        let res = match run_turn_sync(cwd, &lead_session, "Atelier planner", task, Some(planner_schema()), PLANNER_STEPS, provider, AtelierRole::Planner) {
+        let res = match run_turn_sync(cwd, &lead_session, "Atelier planner", task, Some(planner_schema()), PLANNER_STEPS, provider, AtelierRole::Planner, &stop_token()) {
             Ok(r) => r,
             Err(e) => {
                 last_err = format!("planner turn failed: {e}");
@@ -501,7 +625,7 @@ fn run_inspector(
 ) -> Result<InspectorVerdict, String> {
     let session = uuid::Uuid::new_v4().to_string();
     let prompt = inspector_prompt(state, contract, attempt, gate, answer, cwd);
-    let res = run_turn_sync(cwd, &session, "Atelier inspector", prompt, Some(inspector_schema()), INSPECTOR_STEPS, provider, AtelierRole::Inspector)?;
+    let res = run_turn_sync(cwd, &session, "Atelier inspector", prompt, Some(inspector_schema()), INSPECTOR_STEPS, provider, AtelierRole::Inspector, &stop_token())?;
     let v = json_from_result(&res)?;
     let verdict = v
         .get("verdict")
@@ -1205,6 +1329,14 @@ pub fn cmd_super_with(goal: &str, opts: SuperOptions) -> anyhow::Result<()> {
         mode = "paused";
     }
     let max_parallel = opts.max_parallel.max(1);
+    // v5.3.0: the driver can be stopped WHILE it runs. Ctrl-C sets the stop
+    // token, and the ledger watcher sets it when another process stops the
+    // mission. Either way the turn in flight is cancelled and the mission is
+    // stopped in the ledger, so every other process sees the stop too.
+    let stop = stop_token();
+    install_stop_handler();
+    let _interrupt_watcher = spawn_interrupt_watcher(stop.clone());
+    let _mission_watcher = watch_mission(mission_id.clone(), stop.clone());
     if mode == "run" {
         if opts.slice_tokens > 0 && state.budget.contract_max_tokens == 0 {
             eprintln!("[atelier] note: mission was commissioned without a contract token slice; pass --slice-tokens on the first run to freeze it");
@@ -1216,6 +1348,12 @@ pub fn cmd_super_with(goal: &str, opts: SuperOptions) -> anyhow::Result<()> {
         }
         let mut guard_rounds = 0usize;
         loop {
+            // v5.3.0: a stop while the driver runs ends it here.
+            if stop.load(Ordering::SeqCst) {
+                stop_mission_now(&ledger, &mission_id, "stopped by the user (Ctrl-C)");
+                eprintln!("[atelier] stopped by the user");
+                break;
+            }
             state = reload(&ledger, &mission_id).map_err(|e| anyhow::anyhow!("{e}"))?;
             if state.status != "active" {
                 break;
@@ -1276,7 +1414,14 @@ pub fn cmd_super_with(goal: &str, opts: SuperOptions) -> anyhow::Result<()> {
                 eprintln!("[atelier] forge {} — {} (attempt {})", contract.id, contract.title, attempt);
                 let before = atelier::snapshot_full(&cwd);
                 let prompt = artisan_prompt(&state, &contract, &cwd, "");
-                let turn = run_turn_sync(&cwd, &session_id, &contract.title, prompt, None, ARTISAN_STEPS, &artisan_provider, AtelierRole::Artisan);
+                let turn = run_turn_sync(&cwd, &session_id, &contract.title, prompt, None, ARTISAN_STEPS, &artisan_provider, AtelierRole::Artisan, &stop);
+                // v5.3.0: the turn was cut short by a stop - do not score the
+                // contract as if the model had answered it.
+                if stop.load(Ordering::SeqCst) {
+                    stop_mission_now(&ledger, &mission_id, "stopped by the user (Ctrl-C)");
+                    eprintln!("[atelier] stopped by the user");
+                    break;
+                }
                 let after = atelier::snapshot_full(&cwd);
                 if let Ok(fresh) = reload(&ledger, &mission_id) {
                     let _ = atelier::heartbeat_lease(&ledger, &fresh, &contract.id, &lease_id, LEASE_SECS);
@@ -1373,8 +1518,9 @@ pub fn cmd_super_with(goal: &str, opts: SuperOptions) -> anyhow::Result<()> {
                         let title = job.contract.title.clone();
                         let sid = job.session_id.clone();
                         let prompt = job.prompt.clone();
+                        let stop_ref = stop.clone();
                         scope.spawn(move || {
-                            let turn = run_turn_sync(cwd_ref, &sid, &title, prompt, None, ARTISAN_STEPS, &provider, AtelierRole::Artisan);
+                            let turn = run_turn_sync(cwd_ref, &sid, &title, prompt, None, ARTISAN_STEPS, &provider, AtelierRole::Artisan, &stop_ref);
                             let after = atelier::snapshot_full(cwd_ref);
                             (after, turn)
                         })
@@ -1414,6 +1560,12 @@ pub fn cmd_super_with(goal: &str, opts: SuperOptions) -> anyhow::Result<()> {
                 }
                 drv.process_result(&job.contract, job.attempt, &job.session_id, &masked_before, &after, turn).map_err(|e| anyhow::anyhow!("{e}"))?;
             }
+            // v5.3.0: a stop while the parallel batch ran ends the driver.
+            if stop.load(Ordering::SeqCst) {
+                stop_mission_now(&ledger, &mission_id, "stopped by the user (Ctrl-C)");
+                eprintln!("[atelier] stopped by the user");
+                break;
+            }
         }
     }
     // Terminal: evidence bundle, fold landed work into the Close item and
@@ -1442,7 +1594,7 @@ pub fn cmd_super_with(goal: &str, opts: SuperOptions) -> anyhow::Result<()> {
         }
         let _ = items::set_item_status(&db, &link.item_id, "done");
         let lines = summary_lines(&state);
-        match run_turn_sync(&cwd, &link.lead_session, "Atelier clerk", fold_prompt(&state, &lines), None, FOLD_STEPS, &artisan_provider, AtelierRole::Clerk) {
+        match run_turn_sync(&cwd, &link.lead_session, "Atelier clerk", fold_prompt(&state, &lines), None, FOLD_STEPS, &artisan_provider, AtelierRole::Clerk, &stop) {
             Ok(r) => {
                 fold_answer = r.answer.clone();
                 let _ = items::append_brief(&db, &link.item_id, &format!("Atelier final report:\n\n{}", clip(&r.answer, 1200)));
@@ -2211,4 +2363,84 @@ pub fn mission_cli_approve(
         parsed.as_str()
     );
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// v5.3.0: the driver can be stopped while it runs
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod v530_stop_tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("close-super-stop-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A mission stopped by another process cancels the turn in flight.
+    ///
+    /// Before this the driver only looked at the ledger BETWEEN rounds, so a
+    /// turn that was already running kept burning tokens until it ended.
+    #[test]
+    fn the_mission_watcher_cancels_the_turn_when_the_mission_stops() {
+        let data = scratch("data");
+        let ws = scratch("ws");
+        let prev = std::env::var_os("CLOSE_CODE_DATA_DIR");
+        std::env::set_var("CLOSE_CODE_DATA_DIR", &data);
+        let spec = close_core::atelier::ContractSpec {
+            id: "c1".into(),
+            title: "Task c1".into(),
+            trace_to_goal: "goal".into(),
+            deliverable: "out.txt".into(),
+            prompt: "do the work".into(),
+            attempt_limit: 2,
+            acceptance: close_core::atelier::Acceptance {
+                checks: vec![close_core::atelier::Check {
+                    command: "test -f out.txt".into(),
+                    expect_exit: 0,
+                    timeout_secs: 10,
+                    stdout_contains: String::new(),
+                }],
+                before: "fail".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (mid, _ledger, state) = close_core::atelier::commission(
+            "goal",
+            &ws,
+            vec![spec],
+            close_core::atelier::Budget::default(),
+        )
+        .expect("the mission must be commissioned");
+        assert_eq!(state.status, "active");
+
+        let token = Arc::new(AtomicBool::new(false));
+        let watcher = watch_mission(mid.clone(), token.clone());
+
+        // Another process stops the mission (the terminal's Stop, or the
+        // close mission stop command).
+        close_core::atelier::stop_missions(Some(&mid), "stopped elsewhere").unwrap();
+
+        let mut cancelled = false;
+        for _ in 0..60 {
+            if token.load(Ordering::SeqCst) {
+                cancelled = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(
+            cancelled,
+            "the watcher must cancel the turn when the mission is stopped"
+        );
+        watcher.join().unwrap();
+        match prev {
+            Some(v) => std::env::set_var("CLOSE_CODE_DATA_DIR", v),
+            None => std::env::remove_var("CLOSE_CODE_DATA_DIR"),
+        }
+    }
 }

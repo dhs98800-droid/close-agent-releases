@@ -2,7 +2,8 @@
 //!
 //! These tests pin the model-visible contract:
 //!   1. the system prompt lists installed skills (bundled office + project pack)
-//!      with an explicit "call use_skill FIRST" instruction, in English;
+//!      as a neutral catalog (situations, trigger words, use_skill reads the
+//!      full instructions), in English;
 //!   2. keyword matches (English or Chinese) NEVER inject a routing
 //!      <system-reminder> into the conversation; the model chooses via the index;
 //!   3. no match and mode = "off" also inject nothing;

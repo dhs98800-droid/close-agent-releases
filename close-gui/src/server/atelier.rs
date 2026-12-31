@@ -1,14 +1,19 @@
 use super::*;
 use close_core::atelier::{
-    list_mission_ids, open_mission, Budget, CheckResult, Contract, LandReceipt, MemoryProposal,
+    list_mission_ids, open_mission, pause_mission, resume_mission, stop_mission, Budget,
+    CheckResult, Contract, Event as LedgerEvent, LandReceipt, Ledger, MemoryProposal,
     MissionState, Witness,
 };
+use std::collections::BTreeSet;
 
 // v5.1.0 (Atelier P1/P5): the mission view API.
 //
-// Two read-only routes over the Atelier ledger under `<data_root>/atelier`:
-//   GET /api/atelier/missions          -> { ok, missions: [...] }  (newest first)
-//   GET /api/atelier/mission?id=<id>   -> { ok, id, goal, contracts, ... }
+// Routes over the Atelier ledger under `<data_root>/atelier`:
+//   GET  /api/atelier/missions          -> { ok, missions: [...] }  (newest first)
+//   GET  /api/atelier/mission?id=<id>   -> { ok, id, goal, contracts, ... }
+//   POST /api/atelier/mission/stop      -> { ok, id, status: "stopped", ... }  (v5.3.0)
+//   POST /api/atelier/mission/pause     -> { ok, id, status: "paused", ... }   (v5.3.0)
+//   POST /api/atelier/mission/resume    -> { ok, id, status: "active", ... }   (v5.3.0)
 //
 // Everything is derived from the kernel's public projection (`open_mission`)
 // so the GUI never re-implements ledger rules. Every string is bounded before
@@ -315,6 +320,337 @@ pub(super) async fn api_atelier_mission(Query(params): Query<HashMap<String, Str
             error_response(StatusCode::INTERNAL_SERVER_ERROR, "ledger_error", &msg)
         }
     }
+}
+
+// ---- v5.3.0 mission control: stop / pause / resume -----------------------
+
+/// Max chars for a stored control reason (stop / pause).
+const CONTROL_REASON_MAX: usize = 240;
+
+fn control_reason(body: &serde_json::Value, fallback: &str) -> String {
+    let raw = body
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if raw.is_empty() {
+        fallback.to_string()
+    } else {
+        clip(raw, CONTROL_REASON_MAX)
+    }
+}
+
+/// What `close super` records beside a mission ledger (`<dir>/run.json`): the
+/// Close item it created and the sessions it runs turns in. Read only to
+/// cancel work that belongs to the mission; the ledger stays authoritative.
+#[derive(Default)]
+struct RunLinkInfo {
+    item_id: String,
+    sessions: Vec<String>,
+}
+
+fn read_run_link(dir: &std::path::Path) -> RunLinkInfo {
+    let mut info = RunLinkInfo::default();
+    let Ok(raw) = std::fs::read_to_string(dir.join("run.json")) else {
+        return info;
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return info;
+    };
+    info.item_id = v
+        .get("item_id")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    if let Some(lead) = v.get("lead_session").and_then(|x| x.as_str()) {
+        let lead = lead.trim();
+        if !lead.is_empty() {
+            info.sessions.push(lead.to_string());
+        }
+    }
+    if let Some(map) = v.get("sessions").and_then(|x| x.as_object()) {
+        for s in map.values().filter_map(|x| x.as_str()) {
+            let s = s.trim();
+            if !s.is_empty() {
+                info.sessions.push(s.to_string());
+            }
+        }
+    }
+    info
+}
+
+fn mission_id_from_body(body: &serde_json::Value) -> Option<String> {
+    body.get("id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+fn parse_control_target(body: &serde_json::Value) -> Result<String, Response> {
+    let Some(id) = mission_id_from_body(body) else {
+        return Err(error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "mission id is required",
+        ));
+    };
+    // Same resolution as the list/detail routes: the id must be enumerated by
+    // the atelier root, so a path traversal value can only ever be a 404.
+    if !list_mission_ids().iter().any(|m| m.as_str() == id.as_str()) {
+        return Err(error_response(
+            StatusCode::NOT_FOUND,
+            "mission_not_found",
+            "mission not found",
+        ));
+    }
+    Ok(id)
+}
+
+fn ledger_write_error(id: &str, err: &str) -> Response {
+    tracing::warn!(mission = %id, error = %err, "atelier mission control could not write the ledger");
+    let msg = clip(&format!("mission ledger could not be updated: {err}"), 300);
+    error_response(StatusCode::INTERNAL_SERVER_ERROR, "ledger_error", &msg)
+}
+
+fn open_control_target(id: &str) -> Result<(Ledger, MissionState), Response> {
+    match open_mission(id) {
+        Ok((ledger, _, state)) => Ok((ledger, state)),
+        Err(e) => {
+            tracing::warn!(mission = %id, error = %e, "atelier mission ledger unreadable");
+            let msg = clip(&format!("mission ledger could not be read: {e}"), 300);
+            Err(error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "ledger_error",
+                &msg,
+            ))
+        }
+    }
+}
+
+/// Stop work linked to a mission: move the Close item's dispatched tasks to
+/// stopped, then ask the runtime to cancel every session the mission owns
+/// (the item's tasks plus the sessions `close super` recorded in `run.json`).
+/// Mirrors `api_item_stop_all`: a failed send only flips `runtime_down`; it
+/// never hides the ledger transition that already happened.
+fn stop_linked_work(
+    state: &Arc<ServerState>,
+    ledger_dir: &std::path::Path,
+    mission: &MissionState,
+) -> (String, Vec<serde_json::Value>, usize, bool) {
+    let link = read_run_link(ledger_dir);
+    let item_id = if mission.legacy && !mission.legacy_item.trim().is_empty() {
+        mission.legacy_item.trim().to_string()
+    } else {
+        link.item_id
+    };
+    let mut session_ids: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut stopped_tasks: Vec<serde_json::Value> = Vec::new();
+    if !item_id.is_empty() {
+        match crate::items::get_item(&state.db, &item_id) {
+            Ok(Some(_)) => match crate::items::stop_all_tasks(&state.db, &item_id) {
+                Ok(rows) => {
+                    for task in rows {
+                        if seen.insert(task.session_id.clone()) {
+                            session_ids.push(task.session_id.clone());
+                        }
+                        stopped_tasks.push(serde_json::json!({
+                            "session_id": task.session_id,
+                            "title": task.title,
+                            "status": crate::items::TASK_STOPPED,
+                        }));
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(item = %item_id, error = %e, "atelier stop: could not stop linked tasks");
+                }
+            },
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!(item = %item_id, error = %e, "atelier stop: could not read the linked item");
+            }
+        }
+    }
+    for sid in link.sessions {
+        if seen.insert(sid.clone()) {
+            session_ids.push(sid);
+        }
+    }
+    let mut cancelled = 0usize;
+    let mut runtime_down = false;
+    for sid in &session_ids {
+        match state
+            .command_tx
+            .send(AgentCommand::CancelSession { session: sid.clone() })
+        {
+            Ok(()) => cancelled += 1,
+            Err(_) => match crate::close_ops::local_runtime() {
+                Some(rt) if rt.cancel_session(sid) => cancelled += 1,
+                Some(_) => {}
+                None => runtime_down = true,
+            },
+        }
+    }
+    if !item_id.is_empty() {
+        if let Ok(Some(owner)) = crate::items::owner_for_item(&state.db, &item_id) {
+            state.broadcast(crate::events::AgentEvent::CloseStateChanged { session_id: owner });
+        }
+    }
+    (item_id, stopped_tasks, cancelled, runtime_down)
+}
+
+fn control_json(
+    action: &str,
+    id: &str,
+    changed: bool,
+    state: &MissionState,
+    linked_item_id: String,
+    stopped_tasks: Vec<serde_json::Value>,
+    cancelled: usize,
+    runtime_down: bool,
+) -> Response {
+    Json(serde_json::json!({
+        "ok": true,
+        "id": clip(id, 128),
+        "action": action,
+        "changed": changed,
+        "status": clip(&state.status, 32),
+        "status_reason": clip(&state.status_reason, CONTROL_REASON_MAX),
+        "mission": summary_json(state),
+        "linked_item_id": clip(&linked_item_id, 128),
+        "stopped_count": stopped_tasks.len(),
+        "stopped_tasks": stopped_tasks,
+        "cancelled": cancelled,
+        "runtime_down": runtime_down,
+    }))
+    .into_response()
+}
+
+async fn control_mission(
+    state: Arc<ServerState>,
+    body: serde_json::Value,
+    action: &'static str,
+) -> Response {
+    let id = match parse_control_target(&body) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let (ledger, before) = match open_control_target(&id) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let mut changed = false;
+    match action {
+        "stop" => {
+            let reason = control_reason(&body, "stopped from the GUI");
+            match before.status.as_str() {
+                "stopped" | "landed" | "blocked" => {}
+                // A bridged legacy mission is read-only for the kernel's
+                // stop_mission (it no-ops on `legacy`); record the stop here
+                // so the ledger status flips to stopped immediately.
+                "legacy" => {
+                    if let Err(e) = ledger.append(LedgerEvent::MissionStopped {
+                        mission_id: before.mission_id.clone(),
+                        reason,
+                        at: now_secs(),
+                    }) {
+                        return ledger_write_error(&id, &e);
+                    }
+                    changed = true;
+                }
+                _ => match stop_mission(&ledger, &before, &reason) {
+                    Ok(()) => changed = true,
+                    Err(e) => return ledger_write_error(&id, &e),
+                },
+            }
+        }
+        "pause" => {
+            let reason = control_reason(&body, "paused from the GUI");
+            match before.status.as_str() {
+                "active" => match pause_mission(&ledger, &before, &reason) {
+                    Ok(()) => changed = true,
+                    Err(e) => return ledger_write_error(&id, &e),
+                },
+                "paused" => {}
+                other => {
+                    let msg = clip(
+                        &format!("mission {id} is {other}; cannot pause"),
+                        CONTROL_REASON_MAX,
+                    );
+                    return error_response(StatusCode::CONFLICT, "invalid_state", &msg);
+                }
+            }
+        }
+        "resume" => {
+            if before.status == "paused" {
+                match resume_mission(&ledger, &before) {
+                    Ok(()) => changed = true,
+                    Err(e) => return ledger_write_error(&id, &e),
+                }
+            }
+        }
+        _ => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "unknown mission action",
+            );
+        }
+    }
+    let (after, ledger_dir) = match open_control_target(&id) {
+        Ok((l, s)) => (s, l.dir),
+        Err(resp) => return resp,
+    };
+    if action == "stop" {
+        let (item_id, stopped_tasks, cancelled, runtime_down) =
+            stop_linked_work(&state, &ledger_dir, &after);
+        return control_json(
+            action,
+            &id,
+            changed,
+            &after,
+            item_id,
+            stopped_tasks,
+            cancelled,
+            runtime_down,
+        );
+    }
+    let link = read_run_link(&ledger_dir);
+    let item_id = if after.legacy && !after.legacy_item.trim().is_empty() {
+        after.legacy_item.trim().to_string()
+    } else {
+        link.item_id
+    };
+    control_json(action, &id, changed, &after, item_id, Vec::new(), 0, false)
+}
+
+/// v5.3.0: POST /api/atelier/mission/stop — stop one mission from the GUI.
+/// Releases live leases, records `MissionStopped` (also for legacy bridged
+/// missions), stops the linked Close item's dispatched tasks and asks the
+/// runtime to cancel every session the mission owns.
+pub(super) async fn api_atelier_mission_stop(
+    State(state): State<Arc<ServerState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    control_mission(state, body, "stop").await
+}
+
+/// v5.3.0: POST /api/atelier/mission/pause — pause an active mission.
+pub(super) async fn api_atelier_mission_pause(
+    State(state): State<Arc<ServerState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    control_mission(state, body, "pause").await
+}
+
+/// v5.3.0: POST /api/atelier/mission/resume — resume a paused mission.
+pub(super) async fn api_atelier_mission_resume(
+    State(state): State<Arc<ServerState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    control_mission(state, body, "resume").await
 }
 
 #[cfg(test)]

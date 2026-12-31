@@ -120,7 +120,7 @@ impl Tool for CategorizeSessionTool {
             // so the loop, the transcript and any telemetry counted a failed
             // call as a successful one.
             return Err(anyhow::anyhow!(
-                "categorize_session: session_id must not be empty — pass the current session/task id"
+                "categorize_session: session_id must not be empty; pass the current session/task id"
             ));
         }
 

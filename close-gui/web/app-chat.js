@@ -2618,30 +2618,27 @@ function resetAssistantBubble() {
 }
 
 // P13 task 7: model profile switching.
-function loadProfiles() {
-  fetch(apiUrl("/api/profiles")).then(function (r) { return r.json(); }).then(function (data) {
-    const profiles = data.profiles || [];
-    const active = data.active || "";
-    const activeModel = data.active_model || "";
-    // P31: show the CONCRETE model name in the top bar / composer chip. When
-    // an active profile exists, show "profile · model"; otherwise show the
-    // bare model name (was always "default model" before).
-    let label;
-    // v1.0.115: a profile whose model has the same name was printed twice
-    // ("gpt-6.2-sol · gpt-6.2-sol") and then truncated mid-word. Show it once;
-    // the full pair is still one hover away.
-    if (active && activeModel) label = active === activeModel ? activeModel : active + " · " + activeModel;
-    else if (activeModel) label = activeModel;
-    else label = active || t("profile.default");
-    if (profileText) {
-      profileText.textContent = label;
-      profileText.title = active && activeModel && active !== activeModel ? active + " · " + activeModel : label;
-    }
-    if (!profileList) return;
-    profileList.innerHTML = "";
+//
+// v5.3.0: the top-bar model popover is rendered from two independent caches
+// (saved profiles + detected endpoint models) through ONE renderer. The old
+// code appended detected models straight into the list while loadProfiles()
+// wiped the same node; whichever request finished first decided which half
+// survived, so profiles or detected models randomly vanished and a second
+// open could duplicate the detection rows.
+var PROFILE_POPOVER_CACHE = { profiles: null, active: "", activeModel: "" };
+var MODEL_DETECTION_SOURCES = null;
+var PROFILE_POPOVER_PROFILES_SEQ = 0;
+var MODEL_DETECTION_SEQ = 0;
+
+function renderProfilePopover() {
+  if (!profileList) return;
+  profileList.innerHTML = "";
+  const profiles = PROFILE_POPOVER_CACHE.profiles;
+  const active = PROFILE_POPOVER_CACHE.active || "";
+  const sources = Array.isArray(MODEL_DETECTION_SOURCES) ? MODEL_DETECTION_SOURCES : [];
+  if (Array.isArray(profiles) && profiles.length) {
     // Group profiles by vendor
     const groups = {};
-    const vendorOrder = vendorOrderList();
     profiles.forEach(function (p) {
       const v = effectiveVendor(p);
       if (!groups[v]) groups[v] = [];
@@ -2649,7 +2646,6 @@ function loadProfiles() {
     });
     orderedVendorKeys(groups).forEach(function (v) {
       if (!groups[v] || groups[v].length === 0) return;
-      // Vendor section header
       const header = document.createElement("div");
       header.className = "popover-vendor-header";
       header.textContent = vendorLabel(v);
@@ -2664,12 +2660,52 @@ function loadProfiles() {
         profileList.appendChild(row);
       });
     });
-    if (profiles.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "popover-empty";
-      empty.textContent = t("profile.empty");
-      profileList.appendChild(empty);
+  }
+  // P16: detected models across configured profiles/providers. v1.0.10:
+  // the "offline - " prefix was removed — it confused users.
+  sources.forEach(function (s) {
+    const header = document.createElement("div");
+    header.className = "popover-empty popover-detect-header";
+    header.textContent = s.name;
+    profileList.appendChild(header);
+    (s.models || []).forEach(function (m) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "popover-row popover-detect-row";
+      row.textContent = m;
+      row.addEventListener("click", function () { switchModel(m, s.base_url); });
+      profileList.appendChild(row);
+    });
+  });
+  const noProfiles = !Array.isArray(profiles) || profiles.length === 0;
+  if (noProfiles && sources.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "popover-empty";
+    empty.textContent = t("profile.empty");
+    profileList.appendChild(empty);
+  }
+}
+
+function loadProfiles() {
+  const seq = ++PROFILE_POPOVER_PROFILES_SEQ;
+  fetch(apiUrl("/api/profiles")).then(function (r) { return r.json(); }).then(function (data) {
+    if (seq !== PROFILE_POPOVER_PROFILES_SEQ) return; // a newer refresh already won
+    const profiles = (data && Array.isArray(data.profiles)) ? data.profiles : [];
+    const active = (data && data.active) || "";
+    const activeModel = (data && data.active_model) || "";
+    // P31: show the CONCRETE model name in the top bar / composer chip. When
+    // an active profile exists, show "profile · model"; otherwise the bare
+    // model name.
+    let label;
+    if (active && activeModel) label = active === activeModel ? activeModel : active + " · " + activeModel;
+    else if (activeModel) label = activeModel;
+    else label = active || t("profile.default");
+    if (profileText) {
+      profileText.textContent = label;
+      profileText.title = active && activeModel && active !== activeModel ? active + " · " + activeModel : label;
     }
+    PROFILE_POPOVER_CACHE = { profiles: profiles, active: active, activeModel: activeModel };
+    renderProfilePopover();
   }).catch(function (e) { softFail("loadProfiles", e); });
 }
 
@@ -2677,34 +2713,19 @@ function toggleProfilePopover() {
   if (!profilePopover) return;
   if (profilePopover.classList.contains("hidden")) {
     loadProfiles();
+    loadModelDetection();
     profilePopover.classList.remove("hidden");
   } else {
     profilePopover.classList.add("hidden");
   }
 }
 
-// P16: detect models across configured profiles/providers and surface them in
-// the popover (profiles + detected model ids). v1.0.10: the "offline - " prefix was
-// removed — it confused users (remote endpoints are always "online" at call
-// time; the flag only meant "local server not probed yet").
 function loadModelDetection() {
+  const seq = ++MODEL_DETECTION_SEQ;
   fetch(apiUrl("/api/models")).then(function (r) { return r.json(); }).then(function (data) {
-    if (!profileList) return;
-    const sources = data.sources || [];
-    sources.forEach(function (s) {
-      const header = document.createElement("div");
-      header.className = "popover-empty";
-      header.textContent = s.name;
-      profileList.appendChild(header);
-      (s.models || []).forEach(function (m) {
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = "popover-row";
-        row.textContent = m;
-        row.addEventListener("click", function () { switchModel(m, s.base_url); });
-        profileList.appendChild(row);
-      });
-    });
+    if (seq !== MODEL_DETECTION_SEQ) return;
+    MODEL_DETECTION_SOURCES = (data && Array.isArray(data.sources)) ? data.sources : [];
+    renderProfilePopover();
   }).catch(function (e) { softFail("loadModelDetection", e); });
 }
 
@@ -2970,103 +2991,198 @@ if (reasoningEffortSelect) {
   });
 }
 
-function renderProfileManage() {
+// v5.2.1: model rows are keyed by profile name and patched in place. The list
+// used to wipe profileManageList.innerHTML on every /api/profiles response; the
+// row under the pointer was destroyed and re-created, which replayed its
+// hover/active transition and made the selection highlight twitch. An unchanged
+// list now only updates text and classes on the nodes already on screen.
+var PROFILE_MANAGE_NODES = { rows: {}, headers: {} };
+var MODEL_ACTIVE_NODE = null;
+var MODEL_ACTIVE_KIND = ""; // "active" | "empty" — which DOM shape is mounted
+var PROFILE_MANAGE_SEQ = 0;
+
+function profileSubText(p) {
+  const bits = [];
+  if (p.model) bits.push(p.model);
+  const w = effectiveWire(p);
+  bits.push(w === "anthropic" ? "Anthropic" : w === "gemini" ? "Gemini" : "OpenAI");
+  if (p.context_window) bits.push(Math.round(p.context_window / 1000) + "K ctx");
+  return bits.join(" · ");
+}
+
+function makeProfileRow() {
+  const row = document.createElement("div");
+  row.className = "profile-manage-row";
+  const main = document.createElement("div");
+  main.className = "pm-main";
+  const name = document.createElement("div");
+  name.className = "pm-name";
+  const sub = document.createElement("div");
+  sub.className = "pm-sub";
+  main.appendChild(name);
+  main.appendChild(sub);
+  const badge = document.createElement("span");
+  badge.className = "pm-badge";
+  const actions = document.createElement("div");
+  actions.className = "pm-actions";
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.className = "icon-btn sm";
+  edit.title = t("profile.settings.title");
+  edit.setAttribute("aria-label", t("profile.settings.title"));
+  edit.innerHTML = '<svg class="ic sm"><use href="#i-gear"/></svg>';
+  edit.addEventListener("click", function (e) {
+    e.stopPropagation();
+    openModelModal(row._profile || null);
+  });
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "icon-btn sm";
+  del.title = t("common.delete");
+  del.setAttribute("aria-label", t("common.delete"));
+  del.innerHTML = '<svg class="ic sm"><use href="#i-trash"/></svg>';
+  // v1.1.9: a model card is one mis-click away from a profile the user
+  // cannot get back — ask first, like every other destructive action.
+  const askDeleteProfile = guardRepeat(function () {
+    const cur = row._profile;
+    if (!cur) return;
+    openConfirmModal({
+      title: t("common.delete"),
+      body: t("common.confirmDelete", { name: cur.name }),
+      action: function () { deleteProfile(cur.name); },
+    });
+  });
+  del.addEventListener("click", function (e) { e.stopPropagation(); askDeleteProfile(); });
+  actions.appendChild(edit);
+  actions.appendChild(del);
+  row.appendChild(main);
+  row.appendChild(badge);
+  row.appendChild(actions);
+  // Card click activates the model; the gear edits it. The handler reads the
+  // row's current profile so a reused node always acts on fresh data.
+  row.addEventListener("click", function (e) {
+    if (e.target && e.target.closest && e.target.closest("button")) return;
+    const cur = row._profile;
+    if (!cur) return;
+    if (row.classList.contains("active")) return;
+    switchProfile(cur.name);
+  });
+  return row;
+}
+
+function updateProfileRow(row, p, active) {
+  const isActive = p.name === active;
+  row._profile = p;
+  row.dataset.profileName = p.name;
+  row.className = "profile-manage-row" + (isActive ? " active" : "");
+  const nameEl = row.querySelector(".pm-name");
+  if (nameEl) nameEl.textContent = p.name;
+  const subEl = row.querySelector(".pm-sub");
+  if (subEl) subEl.textContent = profileSubText(p);
+  const badge = row.querySelector(".pm-badge");
+  if (badge) {
+    badge.textContent = isActive ? t("models.active") : "";
+    badge.style.display = isActive ? "" : "none";
+  }
+  const edit = row.querySelector(".icon-btn");
+  if (edit) {
+    edit.title = t("profile.settings.title");
+    edit.setAttribute("aria-label", t("profile.settings.title"));
+  }
+}
+
+function applyProfilesToManageList(data) {
   if (!profileManageList) return;
-  fetch(apiUrl("/api/profiles")).then(function (r) { return r.json(); }).then(function (data) {
-    const profiles = data.profiles || [];
-    const active = data.active || "";
-    renderModelActiveCard(profiles, active);
-    profileManageList.innerHTML = "";
-    if (profiles.length === 0) {
-      const empty = document.createElement("div");
+  const profiles = (data && data.profiles) || [];
+  const active = (data && data.active) || "";
+  renderModelActiveCard(profiles, active);
+  const kids = function () {
+    return Array.prototype.slice.call(profileManageList.children || []);
+  };
+  if (profiles.length === 0) {
+    let empty = null;
+    kids().forEach(function (k) {
+      if (k.classList && k.classList.contains("model-manager-empty") && !empty) { empty = k; return; }
+      if (k.parentElement) k.parentElement.removeChild(k);
+    });
+    if (!empty) {
+      empty = document.createElement("div");
       empty.className = "model-manager-empty";
-      empty.innerHTML = '<div class="pm-empty-title">' + escapeHtml(t("models.empty.title")) + '</div>' +
-        '<div class="pm-empty-sub">' + escapeHtml(t("models.empty.sub")) + '</div>';
+      const title = document.createElement("div");
+      title.className = "pm-empty-title";
+      const sub = document.createElement("div");
+      sub.className = "pm-empty-sub";
       const add = document.createElement("button");
       add.className = "btn-primary sm";
-      add.textContent = t("models.add");
       add.addEventListener("click", function () { openModelModal(null); });
+      empty.appendChild(title);
+      empty.appendChild(sub);
       empty.appendChild(add);
       profileManageList.appendChild(empty);
-      return;
     }
-    // Group profiles by vendor. Unknown vendors are appended by
-    // `orderedVendorKeys`, so a newly added provider can never be invisible.
-    const groups = {};
-    profiles.forEach(function (p) {
-      const v = effectiveVendor(p);
-      if (!groups[v]) groups[v] = [];
-      groups[v].push(p);
+    const emptyTitle = empty.querySelector(".pm-empty-title");
+    if (emptyTitle) emptyTitle.textContent = t("models.empty.title");
+    const emptySub = empty.querySelector(".pm-empty-sub");
+    if (emptySub) emptySub.textContent = t("models.empty.sub");
+    const emptyAdd = empty.querySelector(".btn-primary");
+    if (emptyAdd) emptyAdd.textContent = t("models.add");
+    PROFILE_MANAGE_NODES = { rows: {}, headers: {} };
+    return;
+  }
+  kids().forEach(function (k) {
+    if (k.classList && k.classList.contains("model-manager-empty") && k.parentElement) {
+      k.parentElement.removeChild(k);
+    }
+  });
+  // Group profiles by vendor. Unknown vendors are appended by
+  // `orderedVendorKeys`, so a newly added provider can never be invisible.
+  const groups = {};
+  profiles.forEach(function (p) {
+    const v = effectiveVendor(p);
+    if (!groups[v]) groups[v] = [];
+    groups[v].push(p);
+  });
+  const desired = [];
+  const rows = {};
+  const headers = {};
+  orderedVendorKeys(groups).forEach(function (v) {
+    if (!groups[v] || groups[v].length === 0) return;
+    let head = PROFILE_MANAGE_NODES.headers[v];
+    if (!head) {
+      head = document.createElement("div");
+      head.className = "profile-vendor-header";
+    }
+    head.textContent = vendorLabel(v);
+    headers[v] = head;
+    desired.push(head);
+    groups[v].forEach(function (p) {
+      let row = PROFILE_MANAGE_NODES.rows[p.name];
+      if (!row) row = makeProfileRow();
+      updateProfileRow(row, p, active);
+      rows[p.name] = row;
+      desired.push(row);
     });
-    orderedVendorKeys(groups).forEach(function (v) {
-      if (!groups[v] || groups[v].length === 0) return;
-      const header = document.createElement("div");
-      header.className = "profile-vendor-header";
-      header.textContent = vendorLabel(v);
-      profileManageList.appendChild(header);
-      groups[v].forEach(function (p) {
-        const row = document.createElement("div");
-        row.className = "profile-manage-row" + (p.name === active ? " active" : "");
-        const main = document.createElement("div");
-        main.className = "pm-main";
-        const name = document.createElement("div");
-        name.className = "pm-name";
-        name.textContent = p.name;
-        const sub = document.createElement("div");
-        sub.className = "pm-sub";
-        const bits = [];
-        if (p.model) bits.push(p.model);
-        const w = effectiveWire(p);
-        bits.push(w === "anthropic" ? "Anthropic" : w === "gemini" ? "Gemini" : "OpenAI");
-        if (p.context_window) bits.push(Math.round(p.context_window / 1000) + "K ctx");
-        sub.textContent = bits.join(" · ");
-        main.appendChild(name);
-        main.appendChild(sub);
-        const badge = document.createElement("span");
-        badge.className = "pm-badge";
-        if (p.name === active) {
-          badge.textContent = t("models.active");
-        } else {
-          badge.style.display = "none";
-        }
-        const actions = document.createElement("div");
-        actions.className = "pm-actions";
-        const edit = document.createElement("button");
-        edit.type = "button";
-        edit.className = "icon-btn sm";
-        edit.title = t("profile.settings.title");
-        edit.setAttribute("aria-label", t("profile.settings.title"));
-        edit.innerHTML = '<svg class="ic sm"><use href="#i-gear"/></svg>';
-        edit.addEventListener("click", function (e) { e.stopPropagation(); openModelModal(p); });
-        const del = document.createElement("button");
-        del.type = "button";
-        del.className = "icon-btn sm";
-        del.title = t("common.delete");
-        del.setAttribute("aria-label", t("common.delete"));
-        del.innerHTML = '<svg class="ic sm"><use href="#i-trash"/></svg>';
-        // v1.1.9: a model card is one mis-click away from a profile the user
-        // cannot get back — ask first, like every other destructive action.
-        const askDeleteProfile = guardRepeat(function () {
-          openConfirmModal({
-            title: t("common.delete"),
-            body: t("common.confirmDelete", { name: p.name }),
-            action: function () { deleteProfile(p.name); },
-          });
-        });
-        del.addEventListener("click", function (e) { e.stopPropagation(); askDeleteProfile(); });
-        actions.appendChild(edit);
-        actions.appendChild(del);
-        row.appendChild(main);
-        row.appendChild(badge);
-        row.appendChild(actions);
-        // Card click activates the model; the gear edits it.
-        row.addEventListener("click", function (e) {
-          if (e.target.closest && e.target.closest("button")) return;
-          if (p.name !== active) switchProfile(p.name);
-        });
-        profileManageList.appendChild(row);
-      });
-    });
+  });
+  kids().forEach(function (k) {
+    if (desired.indexOf(k) === -1 && k.parentElement) k.parentElement.removeChild(k);
+  });
+  const current = kids();
+  for (let i = 0; i < desired.length; i++) {
+    if (current[i] === desired[i]) continue;
+    profileManageList.insertBefore(desired[i], current[i] || null);
+  }
+  PROFILE_MANAGE_NODES = { rows: rows, headers: headers };
+}
+
+function renderProfileManage() {
+  if (!profileManageList) return;
+  // v5.3.0: only the newest /api/profiles response may paint. Switch, rename
+  // and delete can overlap; a late stale reply used to bring the old active
+  // row (or a deleted profile) back until the next refresh.
+  const seq = ++PROFILE_MANAGE_SEQ;
+  fetch(apiUrl("/api/profiles")).then(function (r) { return r.json(); }).then(function (data) {
+    if (seq !== PROFILE_MANAGE_SEQ) return;
+    applyProfilesToManageList(data);
   }).catch(function (e) { softFail("renderProfileManage", e); });
 }
 
@@ -3081,49 +3197,72 @@ function effectiveWire(p) {
   return "openai";
 }
 
-function renderModelActiveCard(profiles, active) {
+// v5.3.0: the active-model card has two DOM shapes (active profile vs empty).
+// The old empty branch only patched text when ".model-active-main" existed, so
+// deleting the last profile left the stale "Edit" button wired to the deleted
+// profile and no Add button at all. Rebuild whenever the shape kind changes.
+function buildModelActiveCard(kind) {
   if (!modelActiveCard) return;
+  MODEL_ACTIVE_KIND = kind;
+  MODEL_ACTIVE_NODE = modelActiveCard;
   modelActiveCard.innerHTML = "";
-  const p = (profiles || []).find(function (x) { return x.name === active; });
-  if (!p) {
-    modelActiveCard.className = "model-active-card empty";
-    const txt = document.createElement("div");
-    txt.className = "model-active-main";
-    txt.innerHTML = '<div class="model-active-name">' + escapeHtml(t("models.none")) + '</div>' +
-      '<div class="model-active-meta">' + escapeHtml(t("models.none.sub")) + '</div>';
-    modelActiveCard.appendChild(txt);
-    const add = document.createElement("button");
-    add.className = "btn-primary sm";
-    add.textContent = t("models.add");
-    add.addEventListener("click", function () { openModelModal(null); });
-    modelActiveCard.appendChild(add);
-    return;
-  }
-  modelActiveCard.className = "model-active-card";
   const main = document.createElement("div");
   main.className = "model-active-main";
   const name = document.createElement("div");
   name.className = "model-active-name";
-  name.textContent = p.name;
   const meta = document.createElement("div");
   meta.className = "model-active-meta";
-  const parts = [];
-  if (p.model) parts.push(p.model);
-  const w = effectiveWire(p);
-  parts.push(w === "anthropic" ? "Anthropic Messages" : w === "gemini" ? "Google Gemini" : "OpenAI compatible");
-  if (p.context_window) parts.push(Math.round(p.context_window / 1000) + "K context");
-  meta.textContent = parts.join("  ·  ");
   main.appendChild(name);
   main.appendChild(meta);
-  const actions = document.createElement("div");
-  actions.className = "model-active-actions";
-  const edit = document.createElement("button");
-  edit.className = "btn-ghost sm";
-  edit.textContent = t("models.edit");
-  edit.addEventListener("click", function () { openModelModal(p); });
-  actions.appendChild(edit);
   modelActiveCard.appendChild(main);
-  modelActiveCard.appendChild(actions);
+  if (kind === "active") {
+    const actions = document.createElement("div");
+    actions.className = "model-active-actions";
+    const edit = document.createElement("button");
+    edit.className = "btn-ghost sm model-active-edit";
+    edit.addEventListener("click", function () {
+      openModelModal(renderModelActiveCard._profile || null);
+    });
+    actions.appendChild(edit);
+    modelActiveCard.appendChild(actions);
+  } else {
+    const add = document.createElement("button");
+    add.className = "btn-primary sm model-active-add";
+    add.addEventListener("click", function () { openModelModal(null); });
+    modelActiveCard.appendChild(add);
+  }
+}
+
+function renderModelActiveCard(profiles, active) {
+  if (!modelActiveCard) return;
+  const p = (profiles || []).find(function (x) { return x.name === active; });
+  const kind = p ? "active" : "empty";
+  if (!MODEL_ACTIVE_NODE || MODEL_ACTIVE_NODE !== modelActiveCard || MODEL_ACTIVE_KIND !== kind ||
+      !modelActiveCard.querySelector(".model-active-main")) {
+    buildModelActiveCard(kind);
+  }
+  renderModelActiveCard._profile = p || null;
+  modelActiveCard.className = "model-active-card" + (p ? "" : " empty");
+  const nameEl = modelActiveCard.querySelector(".model-active-name");
+  const metaEl = modelActiveCard.querySelector(".model-active-meta");
+  if (!p) {
+    if (nameEl) nameEl.textContent = t("models.none");
+    if (metaEl) metaEl.textContent = t("models.none.sub");
+    const addBtn = modelActiveCard.querySelector(".model-active-add");
+    if (addBtn) addBtn.textContent = t("models.add");
+    return;
+  }
+  if (nameEl) nameEl.textContent = p.name;
+  if (metaEl) {
+    const parts = [];
+    if (p.model) parts.push(p.model);
+    const w = effectiveWire(p);
+    parts.push(w === "anthropic" ? "Anthropic Messages" : w === "gemini" ? "Google Gemini" : "OpenAI compatible");
+    if (p.context_window) parts.push(Math.round(p.context_window / 1000) + "K context");
+    metaEl.textContent = parts.join("  ·  ");
+  }
+  const editBtn = modelActiveCard.querySelector(".model-active-edit");
+  if (editBtn) editBtn.textContent = t("models.edit");
 }
 
 // ===== v1.0.113 — Add / edit model sheet =================================
@@ -3281,48 +3420,82 @@ function discoverModels() {
   });
 }
 
+// v5.2.1: discovered-model chips are keyed by model id and selected in place.
+// Clicking a chip used to re-render the entire list, replacing the clicked
+// button mid-gesture so its highlight flashed. Selection now flips the class
+// on the existing node; the list only syncs when discovery returns new ids or
+// the filter changes.
+var DISCOVERED_CHIP_NODES = {};
+
+function syncDiscoveredChipSelection() {
+  Object.keys(DISCOVERED_CHIP_NODES).forEach(function (id) {
+    const chip = DISCOVERED_CHIP_NODES[id];
+    if (chip && chip.classList) chip.classList.toggle("selected", !!DISCOVERED_SELECTED[id]);
+  });
+}
+
+function makeDiscoveredChip(id) {
+  const m = DISCOVERED[id] || {};
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "model-chip-pick";
+  chip.dataset.modelId = id;
+  const label = document.createElement("span");
+  label.textContent = id;
+  chip.appendChild(label);
+  if (m.context_window) {
+    const ctx = document.createElement("span");
+    ctx.className = "ctx";
+    const source = m.window_source || "guessed";
+    ctx.textContent = (source === "endpoint" ? "" : "≈") + Math.round(m.context_window / 1000) + "K";
+    ctx.title = t("discover.window." + source);
+    chip.appendChild(ctx);
+  }
+  chip.addEventListener("click", function () {
+    if (DISCOVERED_SELECTED[id]) delete DISCOVERED_SELECTED[id];
+    else DISCOVERED_SELECTED[id] = true;
+    if (setModel) setModel.value = id;
+    if (setModelName && !setModelName.value.trim()) setModelName.value = id;
+    syncDiscoveredChipSelection();
+  });
+  return chip;
+}
+
 function renderDiscoveredModels() {
   if (!modelDiscoveredList) return;
   var filter = (modelDiscoverFilter && modelDiscoverFilter.value || "").trim().toLowerCase();
   var ids = Object.keys(DISCOVERED).sort();
-  modelDiscoveredList.innerHTML = "";
-  ids.forEach(function (id) {
-    if (filter && id.toLowerCase().indexOf(filter) === -1) return;
-    var m = DISCOVERED[id];
-    var chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "model-chip-pick" + (DISCOVERED_SELECTED[id] ? " selected" : "");
-    var label = document.createElement("span");
-    label.textContent = id;
-    chip.appendChild(label);
-    if (m.context_window) {
-      var ctx = document.createElement("span");
-      ctx.className = "ctx";
-      // v1.0.125 (P1-2): say WHERE the window came from. 1.0.124 printed a
-      // table lookup with the same confidence as a value the endpoint reported,
-      // so the user could not tell which numbers to trust.
-      var source = m.window_source || "guessed";
-      ctx.textContent = (source === "endpoint" ? "" : "≈") + Math.round(m.context_window / 1000) + "K";
-      ctx.title = t("discover.window." + source);
-      chip.appendChild(ctx);
-    }
-    chip.addEventListener("click", function () {
-      if (DISCOVERED_SELECTED[id]) delete DISCOVERED_SELECTED[id];
-      else DISCOVERED_SELECTED[id] = true;
-      // A single click also fills the form so "Save" works without selecting,
-      // while multi-select stays available for batch adds.
-      if (setModel) setModel.value = id;
-      if (setModelName && !setModelName.value.trim()) setModelName.value = id;
-      renderDiscoveredModels();
-    });
-    modelDiscoveredList.appendChild(chip);
+  Object.keys(DISCOVERED_CHIP_NODES).forEach(function (id) {
+    if (DISCOVERED[id]) return;
+    const old = DISCOVERED_CHIP_NODES[id];
+    if (old && old.parentElement) old.parentElement.removeChild(old);
+    delete DISCOVERED_CHIP_NODES[id];
   });
-  if (!ids.length) {
-    var empty = document.createElement("div");
-    empty.className = "popover-empty";
-    empty.textContent = t("discover.empty");
-    modelDiscoveredList.appendChild(empty);
+  const wanted = ids.filter(function (id) { return !filter || id.toLowerCase().indexOf(filter) !== -1; });
+  const desired = wanted.map(function (id) {
+    let chip = DISCOVERED_CHIP_NODES[id];
+    if (!chip) chip = makeDiscoveredChip(id);
+    DISCOVERED_CHIP_NODES[id] = chip;
+    return chip;
+  });
+  const kids = Array.prototype.slice.call(modelDiscoveredList.children || []);
+  kids.forEach(function (k) {
+    if (desired.indexOf(k) === -1 && k.parentElement) k.parentElement.removeChild(k);
+  });
+  const current = Array.prototype.slice.call(modelDiscoveredList.children || []);
+  for (let i = 0; i < desired.length; i++) {
+    if (current[i] === desired[i]) continue;
+    modelDiscoveredList.insertBefore(desired[i], current[i] || null);
   }
+  if (!ids.length) {
+    if (!modelDiscoveredList.querySelector(".popover-empty")) {
+      const empty = document.createElement("div");
+      empty.className = "popover-empty";
+      empty.textContent = t("discover.empty");
+      modelDiscoveredList.appendChild(empty);
+    }
+  }
+  syncDiscoveredChipSelection();
 }
 
 function vendorLabel(v) {
@@ -3644,13 +3817,10 @@ function editProfileToForm(p) {
   if (setAudio) setAudio.checked = !!p.audio;
   // v1.0.113: the API dialect and local residency are profile fields now.
   if (setWireApi) setWireApi.value = effectiveWire(p);
-  // Scroll the form into view + flash it so the user sees where it went.
-  const row = setModelName ? setModelName.closest(".set-row") : null;
-  if (row) {
-    if (row.scrollIntoView) row.scrollIntoView({ behavior: "smooth", block: "center" });
-    row.classList.add("form-flash");
-    setTimeout(function () { row.classList.remove("form-flash"); }, 1300);
-  }
+  // v5.2.2: opening the edit sheet must not flash the Model name field. The
+  // sheet already opens with that field at the top, and the legacy highlight
+  // (form-flash class + 1.3s removal timer, meant for the old flat settings
+  // form) read as the model name suddenly lighting up and then fading out.
   addProfileNote(t("profile.loadedForEdit", { name: p.name }));
 }
 
@@ -3733,6 +3903,16 @@ function guessVendor(base) {
   return "custom";
 }
 
+// v5.2.1: display-name validation shared by add and edit. Returns an empty
+// string when the name is usable, otherwise the user-facing reason.
+function modelNameProblem(raw) {
+  const name = String(raw == null ? "" : raw).trim();
+  if (!name) return t("models.nameRequired");
+  if (name.length > 120) return t("models.nameTooLong");
+  if (/[\u0000-\u001f\u007f]/.test(name)) return t("models.nameInvalid");
+  return "";
+}
+
 // Save the connection form as one or more named model profiles, then activate
 // the last saved one. v1.0.113: supports multi-select from discovery and writes
 // the native API wire + local residency.
@@ -3747,6 +3927,15 @@ function addProfile() {
   if (!targets.length) {
     showError(t("models.needModel"));
     return;
+  }
+  // v5.2.1: validate the display name before any write. An invalid name is a
+  // visible error, never a silent "saved" on the old name.
+  if (MODEL_EDIT_NAME || typedName) {
+    const problem = modelNameProblem(typedName);
+    if (problem) {
+      showError(problem);
+      return;
+    }
   }
   if (!base) {
     showError(t("models.needBase"));
@@ -3769,7 +3958,7 @@ function addProfile() {
   const jobs = targets.map(function (id, idx) {
     const meta = DISCOVERED[id] || {};
     let name;
-    if (single) name = MODEL_EDIT_NAME;
+    if (single) name = typedName;
     else if (targets.length === 1) name = typedName || id;
     else name = (typedName ? typedName + " · " : vendorLabel(vendor) + " · ") + id;
     const payload = {
@@ -3779,6 +3968,9 @@ function addProfile() {
       thinking_wire: (setThinkingWire ? setThinkingWire.value : ""),
       wire_api: wire,
     };
+    // v5.2.1: editing under a new display name is a rename. The old code always
+    // submitted MODEL_EDIT_NAME, so the name the user typed was discarded.
+    if (single && name !== MODEL_EDIT_NAME) payload.rename_from = MODEL_EDIT_NAME;
     const ctx = (!isNaN(ctxRaw) && ctxRaw > 0) ? ctxRaw : (meta.context_window || 0);
     if (ctx > 0) payload.context_window = ctx;
     // Return a THUNK: requests must run one after another (each POST rewrites

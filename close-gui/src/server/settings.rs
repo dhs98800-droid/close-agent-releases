@@ -1424,7 +1424,55 @@ pub(super) async fn api_profiles_post(
         }
         _ => {
             let p = req.get("profile").cloned().unwrap_or(serde_json::json!({}));
-            let existing = cfg.profiles.iter().find(|x| x.name == name).cloned();
+            let name = name.trim();
+            // v5.2.1: renaming an existing profile. The edit sheet submits the
+            // new display name plus `rename_from`; the entry is replaced in place
+            // so list order, the active pointer and session bindings follow it.
+            let rename_from = p
+                .get("rename_from")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+            if name.is_empty() {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    "missing_name",
+                    "profile name is required",
+                );
+            }
+            if name.chars().count() > 120 {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_name",
+                    "profile name is too long (max 120 characters)",
+                );
+            }
+            if name.chars().any(|c| c.is_control()) {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_name",
+                    "profile name contains characters that are not allowed",
+                );
+            }
+            if let Some(old) = rename_from.as_deref() {
+                if !cfg.profiles.iter().any(|x| x.name == old) {
+                    return error_response(
+                        StatusCode::NOT_FOUND,
+                        "unknown_profile",
+                        &format!("no model named '{old}'"),
+                    );
+                }
+                if name != old && cfg.profiles.iter().any(|x| x.name == name) {
+                    return error_response(
+                        StatusCode::CONFLICT,
+                        "name_conflict",
+                        &format!("a model named '{name}' already exists"),
+                    );
+                }
+            }
+            let lookup = rename_from.as_deref().unwrap_or(name);
+            let existing = cfg.profiles.iter().find(|x| x.name == lookup).cloned();
             let incoming_key = p
                 .get("api_key")
                 .and_then(|v| v.as_str())
@@ -1629,13 +1677,6 @@ pub(super) async fn api_profiles_post(
                 wire_api,
                 ..Default::default()
             };
-            if profile.name.is_empty() {
-                return error_response(
-                    StatusCode::BAD_REQUEST,
-                    "missing_name",
-                    "profile name is required",
-                );
-            }
             if preset_defaults.is_some() && p.get("effort").is_some() {
                 let supported = cfg.supported_efforts_for_profile(&profile);
                 if !supported.is_empty()
@@ -1655,9 +1696,29 @@ pub(super) async fn api_profiles_post(
             // Editing a profile can change any of the three, so drop the cache
             // instead of serving tiers for the OLD endpoint until restart.
             close_core::thinking::invalidate_cache();
-            cfg.profiles.retain(|x| x.name != profile.name);
             let new_name = profile.name.clone();
-            cfg.profiles.push(profile);
+            if let Some(old) = rename_from.as_deref() {
+                if let Some(idx) = cfg.profiles.iter().position(|x| x.name == old) {
+                    cfg.profiles[idx] = profile;
+                } else {
+                    cfg.profiles.retain(|x| x.name != new_name);
+                    cfg.profiles.push(profile);
+                }
+                if let Some(m) = cfg.model.as_mut() {
+                    if m.active_profile.as_deref() == Some(old) {
+                        m.active_profile = Some(new_name.clone());
+                    }
+                }
+                if cfg.advisor.profile == old {
+                    cfg.advisor.profile = new_name.clone();
+                }
+                if let Err(e) = state.db.rename_profile_bindings(old, &new_name) {
+                    tracing::warn!(error = %e, from = %old, to = %new_name, "failed to re-point session profile bindings");
+                }
+            } else {
+                cfg.profiles.retain(|x| x.name != new_name);
+                cfg.profiles.push(profile);
+            }
             // Saving/editing a model profile makes it the ACTIVE model. We used
             // to only activate when the previous active was invalid, so editing
             // the model after first-run silently kept using the OLD profile —

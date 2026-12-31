@@ -2718,8 +2718,8 @@ on(hangingKill, "click", function () {
 });
 on(profileChip, "click", function () {
   // v1.1.21: the composer's model chip is gone, so this is the only entry point.
-  // It keeps the detection refresh the deleted chip used to trigger on click.
-  loadModelDetection();
+  // v5.3.0: toggleProfilePopover refreshes both saved profiles and detected
+  // endpoint models through one combined renderer.
   toggleProfilePopover();
 });
 if (profileAdd) profileAdd.addEventListener("click", addProfile);

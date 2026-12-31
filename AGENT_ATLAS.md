@@ -1,6 +1,6 @@
 # AGENT ATLAS — Repository Map and Responsibilities
 
-This is the entry map for agents and reviewers working on Close Agent 5.2.0. It describes the tree that actually exists; `scripts/map-check.py` checks the top-level directory list, the workspace crate table, the registered tool table and every backticked repository path in this file.
+This is the entry map for agents and reviewers working on Close Agent 5.3.0. It describes the tree that actually exists; `scripts/map-check.py` checks the top-level directory list, the workspace crate table, the registered tool table and every backticked repository path in this file.
 
 Find things in this order: top-level directory table, workspace crates, core module index, tool registry, UI/CLI surfaces, protocol/storage, tests and change constraints.
 

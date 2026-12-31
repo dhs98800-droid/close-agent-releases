@@ -2542,6 +2542,76 @@ pub fn stop_mission(ledger: &Ledger, state: &MissionState, reason: &str) -> Resu
     Ok(())
 }
 
+/// v5.3.0: the missions that can still spend tokens.
+///
+/// A mission that landed, stopped, blocked or was superseded by the legacy
+/// item flow is finished work, and a Stop must not touch it. `active` and
+/// `paused` are the two states where the mission can still run contracts.
+pub fn running_missions() -> Vec<MissionCard> {
+    mission_cards()
+        .into_iter()
+        .filter(|c| c.status == "active" || c.status == "paused")
+        .collect()
+}
+
+/// The ids of the missions that are still running, newest first.
+pub fn running_mission_ids() -> Vec<String> {
+    running_missions().into_iter().map(|c| c.mission_id).collect()
+}
+
+/// Stop the mission named by `mission_id`, or every running mission when it
+/// is `None`.
+///
+/// The ids that were stopped are returned. A mission that was already
+/// finished counts as stopped: from the caller's side the request is
+/// satisfied either way, and `stop_mission` is a no-op for those.
+pub fn stop_missions(mission_id: Option<&str>, reason: &str) -> Result<Vec<String>, String> {
+    let targets: Vec<String> = match mission_id {
+        Some(id) => vec![id.to_string()],
+        None => running_mission_ids(),
+    };
+    let mut stopped = Vec::new();
+    for id in targets {
+        let (ledger, _records, state) = open_mission(&id)?;
+        stop_mission(&ledger, &state, reason)?;
+        stopped.push(id);
+    }
+    Ok(stopped)
+}
+
+/// The running mission whose run link names `session_id` as its lead
+/// session.
+///
+/// The link lives beside the ledger (`run.json`), written by the Atelier
+/// driver when the mission starts. It is the only place that says which
+/// conversation a mission belongs to.
+pub fn mission_for_session(session_id: &str) -> Option<String> {
+    let session_id = session_id.trim();
+    if session_id.is_empty() {
+        return None;
+    }
+    running_missions()
+        .into_iter()
+        .find(|c| {
+            link_sessions(&atelier_root().join("missions").join(&c.mission_id))
+                .iter()
+                .any(|s| s == session_id)
+        })
+        .map(|c| c.mission_id)
+}
+
+/// Stop the Atelier mission behind `session_id`, if there is one.
+///
+/// This is the mission half of a Stop gesture: the Close item's dispatched
+/// tasks are stopped by the `close_stop` tool, while the mission that keeps
+/// forging contracts is stopped here.
+pub fn stop_session_mission(session_id: &str, reason: &str) -> Result<Vec<String>, String> {
+    match mission_for_session(session_id) {
+        Some(id) => stop_missions(Some(&id), reason),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// P4: record an approval decision for a contract risk tier.
 pub fn record_approval(
     ledger: &Ledger,
@@ -2909,6 +2979,32 @@ fn link_item_id(dir: &Path) -> String {
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v.get("item_id").and_then(|x| x.as_str()).map(String::from))
         .unwrap_or_default()
+}
+
+/// The sessions a mission's run link names.
+///
+/// The lead session is the mission's own conversation; the contract sessions
+/// are the workers that forge the contracts. A stop can come from any of
+/// them, so all of them identify the mission.
+fn link_sessions(dir: &Path) -> Vec<String> {
+    let Ok(body) = std::fs::read_to_string(dir.join("run.json")) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(s) = v.get("lead_session").and_then(|x| x.as_str()) {
+        ids.push(s.to_string());
+    }
+    if let Some(map) = v.get("sessions").and_then(|x| x.as_object()) {
+        for value in map.values() {
+            if let Some(s) = value.as_str() {
+                ids.push(s.to_string());
+            }
+        }
+    }
+    ids
 }
 
 /// One list row for close mission list.
@@ -3951,6 +4047,47 @@ mod tests {
             let show = mission_show_json(&mid).unwrap();
             assert_eq!(show["mission_id"], mid.as_str());
             assert_eq!(show["contracts"][0]["risk_tier"], "L3");
+        });
+    }
+
+    /// v5.3.0: a stop reaches the mission that is running, and only that one.
+    ///
+    /// Before this the terminal could cancel a turn but not the Atelier
+    /// mission behind it, so the driver kept forging contracts after the user
+    /// pressed Stop.
+    #[test]
+    fn v530_stop_reaches_the_running_mission_of_a_conversation() {
+        let data = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        with_data_dir(data.path(), || {
+            let s = spec("c1", Acceptance { checks: vec![check("test -f out.txt")], before: "fail".into(), ..Default::default() });
+            let (mid, ledger, st) = commission("g", ws.path(), vec![s], Budget::default()).unwrap();
+            assert_eq!(st.status, "active");
+            assert_eq!(running_mission_ids(), vec![mid.clone()]);
+
+            // The run link names the conversations that belong to the mission:
+            // the lead session and every contract session.
+            std::fs::write(
+                ledger.dir.join("run.json"),
+                r#"{"item_id":"item-1","lead_session":"sess-lead","cwd":"/tmp","sessions":{"c1":"sess-contract"}}"#,
+            )
+            .unwrap();
+            assert_eq!(mission_for_session("sess-lead").as_deref(), Some(mid.as_str()));
+            assert_eq!(mission_for_session("sess-contract").as_deref(), Some(mid.as_str()));
+            assert_eq!(mission_for_session("unrelated"), None);
+            assert_eq!(mission_for_session(""), None);
+
+            // The stop lands in the ledger.
+            let stopped = stop_session_mission("sess-lead", "stopped by the test").unwrap();
+            assert_eq!(stopped, vec![mid.clone()]);
+            let (records, _) = ledger.load().unwrap();
+            let st = project(&mid, &records).unwrap();
+            assert_eq!(st.status, "stopped");
+            assert!(running_mission_ids().is_empty(), "a stopped mission is not running");
+
+            // A mission that is already stopped is not running any more, so a
+            // second stop reaches nothing.
+            assert!(stop_session_mission("sess-lead", "again").unwrap().is_empty());
         });
     }
 }

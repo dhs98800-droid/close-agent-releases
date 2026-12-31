@@ -50,7 +50,7 @@ impl Tool for UseSkillTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "use_skill".into(),
-            description: "Read a skill's full procedure before acting. Call this BEFORE planning or acting whenever the request matches an AVAILABLE SKILLS entry (including by its trigger words in English or Chinese) or the user names a skill. Returns the body and supporting files; omit name to list skills. A catalog summary is not the procedure: never guess its steps."
+            description: "Read the full instructions of an installed skill pack. The AVAILABLE SKILLS catalog lists each pack with the situations it covers and its trigger words; use_skill returns the full instructions and supporting files of the pack you pick, or lists the installed packs when the name is omitted."
                 .into(),
             parameters: crate::tool::object_schema(
                 Vec::<&str>::new(),
@@ -101,7 +101,7 @@ impl Tool for UseSkillTool {
 pub fn installed_list(idx: &SkillIndex) -> String {
     let mut out = format!("use_skill: {} skill(s) installed\n", idx.len());
     for p in idx.packs() {
-        out.push_str(&format!("- {} — {}\n", p.name, p.description));
+        out.push_str(&format!("- {}: {}\n", p.name, p.description));
         if !p.when_to_use.trim().is_empty() {
             out.push_str(&format!("    use when: {}\n", p.when_to_use.trim()));
         }
@@ -131,10 +131,16 @@ mod tests {
     }
 
     #[test]
-    fn description_tells_the_model_to_load_before_acting() {
+    fn description_points_at_the_catalog_without_ordering_the_model() {
         let s = UseSkillTool.spec();
-        assert!(s.description.contains("BEFORE planning or acting"));
         assert!(s.description.contains("AVAILABLE SKILLS"));
+        // B-07 (5.3.0): the tool description names the catalog as a resource and
+        // drops the "BEFORE planning or acting" / "never guess its steps" orders.
+        let lower = s.description.to_lowercase();
+        assert!(!lower.contains("before planning or acting"), "{}", s.description);
+        assert!(!lower.contains("never guess"), "{}", s.description);
+        assert!(!lower.contains("first action"), "{}", s.description);
+        assert!(s.description.is_ascii(), "description must be pure ASCII: {}", s.description);
         let first = crate::tool_docs::first_sentence(&s.description);
         assert!(first.chars().count() <= 96, "first sentence over index budget: {first}");
         assert!(first.ends_with('.'), "first sentence must be complete: {first}");

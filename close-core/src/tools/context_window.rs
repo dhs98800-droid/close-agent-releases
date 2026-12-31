@@ -256,7 +256,7 @@ impl Tool for ContextCheckpointTool {
                     },
                     "conclusion": {
                         "type": "string",
-                        "description": "The result or decision this subtask reached — the thing a later step must not re-derive."
+                        "description": "The result or decision this subtask reached; a later step should not re-derive it."
                     },
                     "next": {
                         "type": "string",
@@ -322,7 +322,7 @@ impl Tool for ContextCheckpointTool {
         );
         if size > CHECKPOINT_MAX_CHARS {
             return Ok(format!(
-                "context_checkpoint: NOT recorded — the rendered checkpoint is {size} characters including its header, section labels and the fold ledger (ceiling {CHECKPOINT_MAX_CHARS}). A longer checkpoint is CLIPPED by the loop, which would silently drop facts you marked must_keep. Shorten `done` / `conclusion` / `next` (keep every must_keep entry) and call again."
+                "context_checkpoint: NOT recorded: the rendered checkpoint is {size} characters including its header, section labels and the fold ledger (ceiling {CHECKPOINT_MAX_CHARS}). A longer checkpoint is CLIPPED by the loop, which would silently drop facts you marked must_keep. Shorten `done` / `conclusion` / `next` (keep every must_keep entry) and call again."
             ));
         }
         sink(checkpoint);

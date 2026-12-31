@@ -1,11 +1,12 @@
-// close-missions.js — the Atelier mission view (v5.1.0).
+// close-missions.js — the Atelier mission view (v5.1.0; v5.3.0 controls).
 //
-// Atelier missions live in hash-chained ledgers under the data root. This
-// panel is READ-ONLY: it reads GET /api/atelier/missions and
-// GET /api/atelier/mission?id=<id> and renders mission cards, contract cards,
-// witnesses, receipts and budget bars. Every server string is written with
-// textContent (never innerHTML), so a goal or answer that contains markup is
-// shown as text, not executed.
+// Atelier missions live in hash-chained ledgers under the data root. The panel
+// reads GET /api/atelier/missions and GET /api/atelier/mission?id=<id> and
+// renders mission cards, contract cards, witnesses, receipts and budget bars.
+// v5.3.0 adds one-click stop / pause / resume: POST /api/atelier/mission/stop,
+// /pause and /resume. Every server string is written with textContent (never
+// innerHTML), so a goal or answer that contains markup is shown as text, not
+// executed.
 (function () {
   "use strict";
 
@@ -33,7 +34,11 @@
     error: "",
     errorDetail: "",
     seq: 0,
-    probed: false
+    probed: false,
+    // v5.3.0: mission id -> action ("stop" | "pause" | "resume") while the
+    // POST is in flight. Buttons for that mission render disabled and a second
+    // click cannot send a duplicate request.
+    controlPending: {}
   };
 
   // Contract / mission statuses with a dedicated label. Anything else (a
@@ -352,10 +357,79 @@
     return card;
   }
 
+  // ---- mission controls (stop / pause / resume) -------------------------
+
+  function actionLabel(action) {
+    if (action === "stop") return tt("atelier.action.stop");
+    if (action === "pause") return tt("atelier.action.pause");
+    return tt("atelier.action.resume");
+  }
+
+  function actionTitle(action) {
+    if (action === "stop") return tt("atelier.action.stopTitle");
+    if (action === "pause") return tt("atelier.action.pauseTitle");
+    return tt("atelier.action.resumeTitle");
+  }
+
+  function actionBusyLabel(action) {
+    if (action === "stop") return tt("atelier.action.stopping");
+    if (action === "pause") return tt("atelier.action.pausing");
+    return tt("atelier.action.resuming");
+  }
+
+  function actionButton(id, action, pending, opts) {
+    var btn = el("button", "atelier-act atelier-act-" + action);
+    btn.setAttribute("type", "button");
+    btn.setAttribute("data-mission-id", id);
+    btn.setAttribute("data-action", action);
+    var busy = pending === action;
+    btn.textContent = busy ? actionBusyLabel(action) : actionLabel(action);
+    var label = actionTitle(action);
+    btn.setAttribute("title", label);
+    btn.setAttribute("aria-label", label);
+    btn.disabled = false;
+    if (pending) {
+      btn.disabled = true;
+      btn.setAttribute("disabled", "disabled");
+      btn.classList.add("is-disabled");
+      if (busy) btn.setAttribute("aria-busy", "true");
+    }
+    btn.addEventListener("click", function (e) {
+      if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+      if (e && typeof e.preventDefault === "function") e.preventDefault();
+      // Guarded twice: the disabled attribute plus the render-time pending
+      // flag, so a fast double click cannot queue two requests.
+      if (btn.disabled || pending) return;
+      if (typeof opts.onAction === "function") opts.onAction(id, action);
+    });
+    return btn;
+  }
+
+  // Returns a container of control buttons for a mission status, or null when
+  // the status is terminal (landed / blocked / stopped) and nothing is left to
+  // stop. Active: Stop + Pause; paused: Stop + Resume; legacy: Stop.
+  function missionActions(id, status, opts) {
+    status = String(status == null ? "" : status);
+    opts = opts || {};
+    var pending = (opts.pending && opts.pending[id]) ? String(opts.pending[id]) : "";
+    var wanted = [];
+    if (status === "active" || status === "paused" || status === "legacy") wanted.push("stop");
+    if (status === "active") wanted.push("pause");
+    if (status === "paused") wanted.push("resume");
+    if (!wanted.length) return null;
+    var wrap = el("div", "atelier-mission-actions");
+    wrap.setAttribute("data-mission-id", id);
+    wanted.forEach(function (action) {
+      wrap.appendChild(actionButton(id, action, pending, opts));
+    });
+    return wrap;
+  }
+
   // ---- list & detail renderers (pure DOM, textContent only) --------------
 
   // Fill `container` with one card per mission. opts.onSelect(id) is called
-  // when a row is activated. Returns container.
+  // when a row is activated; opts.onAction(id, action) handles stop/pause/resume
+  // and opts.pending maps a mission id to its in-flight action. Returns container.
   function renderList(container, missions, opts) {
     if (!container) return container;
     opts = opts || {};
@@ -368,9 +442,13 @@
     list.forEach(function (m) {
       m = m || {};
       var id = String(m.id || "");
-      var row = el("button", "atelier-mission-row");
-      row.setAttribute("type", "button");
+      // A div with role=button, not a <button>: the row now contains action
+      // buttons (Stop / Pause / Resume), and nested buttons are invalid HTML.
+      var row = el("div", "atelier-mission-row");
+      row.setAttribute("role", "button");
+      row.setAttribute("tabindex", "0");
       row.setAttribute("data-mission-id", id);
+      row.setAttribute("data-status", String(m.status || ""));
       if (opts.selectedId && opts.selectedId === id) row.classList.add("is-selected");
 
       var top = el("div", "atelier-mission-top");
@@ -391,8 +469,38 @@
       meta.appendChild(el("span", "atelier-meta-chip", tt("atelier.summary.events", { n: num(m.event_count) })));
       row.appendChild(meta);
 
-      row.addEventListener("click", function () {
+      // v5.3.0: proportional progress line under the meta chips. The numbers
+      // above stay the source of truth; the bar only makes the ratio scannable.
+      var total = num(m.contracts_total);
+      var landed = num(m.contracts_landed);
+      var pct = total > 0 ? Math.max(0, Math.min(100, Math.round((landed / total) * 100))) : 0;
+      var progress = el("div", "atelier-mission-progress");
+      progress.setAttribute("aria-hidden", "true");
+      var progressFill = el("span", "atelier-mission-progress-fill");
+      progressFill.style.width = pct + "%";
+      progress.appendChild(progressFill);
+      row.appendChild(progress);
+
+      var acts = missionActions(id, m.status, opts);
+      if (acts) row.appendChild(acts);
+
+      row.addEventListener("click", function (e) {
+        if (e && e.target && e.target !== row) {
+          var t = e.target;
+          if (t.getAttribute && t.getAttribute("data-action")) return;
+          if (typeof t.closest === "function" && t.closest(".atelier-mission-actions")) return;
+        }
         if (typeof opts.onSelect === "function") opts.onSelect(id);
+      });
+      row.addEventListener("keydown", function (e) {
+        if (!e) return;
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.target && e.target !== row) return;
+        var key = e.key || e.code || "";
+        if (key === "Enter" || key === " " || key === "Spacebar" || e.keyCode === 13 || e.keyCode === 32) {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          if (typeof opts.onSelect === "function") opts.onSelect(id);
+        }
       });
       container.appendChild(row);
     });
@@ -401,8 +509,9 @@
 
   // Fill `container` with the full mission view: header + budget bars,
   // contract cards, witnesses, memory proposals.
-  function renderDetail(container, detail) {
+  function renderDetail(container, detail, opts) {
     if (!container) return container;
+    opts = opts || {};
     clear(container);
     if (!detail) {
       container.appendChild(el("div", "atelier-empty", tt("atelier.empty")));
@@ -417,6 +526,16 @@
     titleRow.appendChild(el("h3", "atelier-detail-goal", detail.goal || ""));
     titleRow.appendChild(pill(detail.status));
     head.appendChild(titleRow);
+
+    // v5.3.0: the same Stop / Pause / Resume control as a list row, pinned at
+    // the top of the detail so a running mission can be stopped without
+    // scrolling back to the list.
+    var detailActs = missionActions(String(detail.id || ""), detail.status, opts);
+    if (detailActs) {
+      var actRow = el("div", "atelier-detail-actions");
+      actRow.appendChild(detailActs);
+      head.appendChild(actRow);
+    }
 
     var meta = el("div", "atelier-detail-meta");
     addField(meta, tt("atelier.meta.missionId"), detail.id || "");
@@ -491,7 +610,12 @@
     }
     var host = el("div", "atelier-list");
     bodyEl.appendChild(host);
-    renderList(host, state.missions, { onSelect: selectMission, selectedId: state.selectedId });
+    renderList(host, state.missions, {
+      onSelect: selectMission,
+      selectedId: state.selectedId,
+      onAction: missionAction,
+      pending: state.controlPending
+    });
   }
 
   function paintDetail() {
@@ -514,7 +638,7 @@
     }
     var host = el("div", "atelier-detail-host");
     bodyEl.appendChild(host);
-    renderDetail(host, state.detail);
+    renderDetail(host, state.detail, { onAction: missionAction, pending: state.controlPending });
   }
 
   function paint() {
@@ -522,9 +646,9 @@
     if (state.view === "detail") paintDetail(); else paintList();
   }
 
-  function request(path) {
+  function request(path, init) {
     if (!hasFetch()) return Promise.reject(new Error("fetch unavailable"));
-    return fetch(apiPath(path)).then(function (r) {
+    return fetch(apiPath(path), init).then(function (r) {
       if (!r) return null;
       var parsed = (typeof r.json === "function")
         ? r.json().then(function (body) { return body; }, function () { return null; })
@@ -555,6 +679,7 @@
     state.loading = true;
     state.error = "";
     state.errorDetail = "";
+    if (stageActive) renderStageMissions(state.missions || []);
     paint();
     return request("/api/atelier/missions").then(function (data) {
       if (seq !== state.seq) return;
@@ -569,6 +694,7 @@
       state.probed = true;
       updateToggle();
       paint();
+      if (stageActive) renderStageMissions(state.missions);
     }).catch(function (err) {
       if (seq !== state.seq) return;
       state.loading = false;
@@ -578,15 +704,20 @@
     });
   }
 
-  function loadDetail(id) {
+  // v5.3.0: quiet=true refreshes the open detail without clearing it first, so
+  // a stop/pause/resume result stays on screen (no loading flash) while the
+  // authoritative ledger state is fetched in the background.
+  function loadDetail(id, quiet) {
     var seq = ++state.seq;
+    var sid = String(id || "");
+    var keep = !!(quiet && state.detail && String(state.detail.id || "") === sid);
     state.view = "detail";
-    state.selectedId = String(id || "");
-    state.detail = null;
-    state.loading = true;
+    state.selectedId = sid;
+    if (!keep) state.detail = null;
+    state.loading = !keep;
     state.error = "";
     state.errorDetail = "";
-    paint();
+    if (!keep) paint();
     return request("/api/atelier/mission?id=" + encodeURIComponent(state.selectedId)).then(function (data) {
       if (seq !== state.seq) return;
       state.loading = false;
@@ -604,6 +735,108 @@
       state.error = "detail_failed";
       state.errorDetail = errorTextOf(null, err);
       paint();
+    });
+  }
+
+  // ---- v5.3.0 one-click mission control ----------------------------------
+
+  function repaintControl() {
+    if (bodyEl) paint();
+    if (stageActive) renderStageMissions(state.missions || []);
+  }
+
+  function applyControlResult(id, action, data) {
+    var fallback = action === "stop" ? "stopped" : (action === "pause" ? "paused" : "active");
+    var status = String((data && data.status) || (data && data.mission && data.mission.status) || fallback);
+    var list = state.missions || [];
+    for (var i = 0; i < list.length; i++) {
+      var row = list[i];
+      if (!row || String(row.id || "") !== id) continue;
+      if (data && data.mission && typeof data.mission === "object") {
+        for (var k in data.mission) {
+          if (Object.prototype.hasOwnProperty.call(data.mission, k)) row[k] = data.mission[k];
+        }
+      }
+      row.status = status;
+      break;
+    }
+    if (state.detail && String(state.detail.id || "") === id) {
+      state.detail.status = status;
+      if (data && data.status_reason != null) state.detail.status_reason = data.status_reason;
+    }
+    return status;
+  }
+
+  function showActionError(action, errMsg) {
+    var detailText = String(errMsg == null ? "" : errMsg).trim();
+    if (!detailText) detailText = tt("atelier.action.unknownError");
+    detailText = clip(detailText, 240);
+    var msg;
+    if (action === "stop") msg = tt("atelier.action.stopFailed", { err: detailText });
+    else if (action === "pause") msg = tt("atelier.action.pauseFailed", { err: detailText });
+    else msg = tt("atelier.action.resumeFailed", { err: detailText });
+    var shown = false;
+    try {
+      if (typeof showError === "function") { showError(msg); shown = true; }
+    } catch (e) { /* fall through */ }
+    if (!shown) {
+      try {
+        if (typeof showToast === "function") { showToast(msg, 6000, true); shown = true; }
+      } catch (e2) { /* ignore */ }
+    }
+    if (!shown) {
+      try { if (typeof console !== "undefined" && console.warn) console.warn(msg); } catch (e3) { /* ignore */ }
+    }
+    return msg;
+  }
+
+  function finishControl(id) {
+    delete state.controlPending[id];
+    repaintControl();
+  }
+
+  // One click on Stop / Pause / Resume: mark the mission pending, POST the
+  // action, apply the returned status immediately, then refresh from the
+  // ledger. A failure clears pending and raises a visible error toast.
+  function missionAction(id, action) {
+    id = String(id || "");
+    action = String(action || "");
+    if (!id || !action) return Promise.resolve();
+    if (action !== "stop" && action !== "pause" && action !== "resume") return Promise.resolve();
+    if (state.controlPending[id]) return Promise.resolve();
+    state.controlPending[id] = action;
+    repaintControl();
+    if (!hasFetch()) {
+      finishControl(id);
+      showActionError(action, "fetch unavailable");
+      return Promise.resolve();
+    }
+    return request("/api/atelier/mission/" + action, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: id })
+    }).then(function (data) {
+      if (!data || data.ok === false) {
+        finishControl(id);
+        showActionError(action, errorTextOf(data, null));
+        return;
+      }
+      applyControlResult(id, action, data);
+      delete state.controlPending[id];
+      repaintControl();
+      // Pull the authoritative ledger state after the immediate local update.
+      var more = [];
+      if (stageActive && !(isVisible() && state.view === "list")) more.push(loadStageMissions());
+      if (isVisible()) {
+        if (state.view === "detail" && state.selectedId) more.push(loadDetail(state.selectedId, true));
+        else more.push(loadList());
+      } else {
+        more.push(probe());
+      }
+      return Promise.all(more);
+    }).catch(function (err) {
+      finishControl(id);
+      showActionError(action, errorTextOf(null, err));
     });
   }
 
@@ -653,7 +886,10 @@
 
   function selectMission(id) {
     if (!id) return Promise.resolve();
-    return loadDetail(id);
+    var pending = loadDetail(id);
+    // Keep the main-stage mission list highlight on the selected mission.
+    if (stageActive) renderStageMissions(state.missions || []);
+    return pending;
   }
 
   function backToList() {
@@ -792,6 +1028,9 @@
       "atelier-stage-form-desc": "atelier.stage.formDesc",
       "atelier-stage-focus-btn": "atelier.stage.focusComposer",
       "atelier-stage-list-title": "atelier.title",
+      "atelier-stage-eyebrow": "atelier.stage.eyebrow",
+      "atelier-stage-list-sub": "atelier.stage.listSub",
+      "atelier-head-sub": "atelier.panel.sub",
       "atelier-panel-new": "atelier.stage.newShort"
     };
     for (var id in map) {
@@ -815,9 +1054,16 @@
     if (count) count.textContent = list.length ? String(list.length) : "";
     if (!host) return;
     renderList(host, list, {
+      selectedId: state.view === "detail" ? state.selectedId : "",
+      onAction: missionAction,
+      pending: state.controlPending,
       onSelect: function (id) {
+        // v5.3.0: open the ledger WITHOUT reloading it as a list. The old
+        // order called openDrawerPanel(), whose loadList() bumped state.seq
+        // and reset the view, silently cancelling the detail request, so
+        // clicking a mission card on the stage never showed that mission.
+        showPanel();
         selectMission(id);
-        openDrawerPanel();
       }
     });
   }
@@ -941,6 +1187,7 @@
   var CloseMissions = {
     renderList: renderList,
     renderDetail: renderDetail,
+    control: missionAction,
     open: open,
     close: closePanel,
     toggle: togglePanel,
