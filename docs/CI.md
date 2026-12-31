@@ -1,6 +1,6 @@
-# .github/ — CI 與跨平台建置流程
+# CI 與跨平台建置流程
 
-> 上層導覽：`../AGENT_ATLAS.md`
+> 上層導覽：[`docs/README.md`](./README.md) · [`AGENT_ATLAS.md`](../AGENT_ATLAS.md)
 
 | 工作流程 | 做什麼 | 會不會擋 |
 |---|---|---|

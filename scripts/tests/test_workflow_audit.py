@@ -34,9 +34,10 @@ class WorkflowAuditTests(unittest.TestCase):
         self.root = pathlib.Path(tempfile.mkdtemp(prefix="wf-audit-"))
         self.addCleanup(shutil.rmtree, self.root, True)
         (self.root / ".github" / "workflows").mkdir(parents=True)
+        (self.root / "docs").mkdir(parents=True)
         (self.root / "scripts").mkdir()
         (self.root / "scripts" / "hello.py").write_text("print('hi')\n")
-        (self.root / ".github" / "README.md").write_text(README)
+        (self.root / "docs" / "CI.md").write_text(README)
 
     def write(self, name, text):
         (self.root / ".github" / "workflows" / name).write_text(textwrap.dedent(text))
@@ -68,13 +69,13 @@ class WorkflowAuditTests(unittest.TestCase):
 
     def test_undocumented_workflow_is_refused(self):
         self.write("ci.yml", GOOD)
-        (self.root / ".github" / "README.md").write_text("nothing here\n")
+        (self.root / "docs" / "CI.md").write_text("nothing here\n")
         problems, _ = mod.audit(self.root)
         self.assertTrue(any("no documentation row" in p for p in problems), problems)
 
     def test_readme_naming_a_ghost_workflow_is_refused(self):
         self.write("ci.yml", GOOD)
-        (self.root / ".github" / "README.md").write_text(README + "| workflows/ghost.yml | gone |\n")
+        (self.root / "docs" / "CI.md").write_text(README + "| workflows/ghost.yml | gone |\n")
         problems, _ = mod.audit(self.root)
         self.assertTrue(any("ghost.yml" in p for p in problems), problems)
 

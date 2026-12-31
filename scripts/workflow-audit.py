@@ -5,7 +5,7 @@ things that exist in this tree.
 A CI matrix is engineering depth only while every entry can actually run. The
 usual rot is silent: a renamed script leaves a workflow green (step skipped) or
 red for the wrong reason; an action pinned to @main changes under the repo; a
-new workflow lands without a row in .github/README.md.
+new workflow lands without a row in docs/CI.md.
 
 Checks (all lexical, no network, no build):
   1. every *.yml/*.yaml under .github/workflows parses as a mapping with
@@ -15,7 +15,7 @@ Checks (all lexical, no network, no build):
      SHA), never a moving branch such as main/master, and local ./ actions exist;
   4. every repo path referenced by a run step (scripts/..., benchmarks/...,
      tests/..., build.sh, build.ps1, close-core/..., close-gui/..., ...) exists;
-  5. every workflow filename appears in .github/README.md and the README names
+  5. every workflow filename appears in docs/CI.md and the README names
      no workflow that does not exist;
   6. job ids are unique within a workflow and workflow names unique across files.
 
@@ -34,7 +34,7 @@ except Exception as exc:  # pragma: no cover - environment problem
     sys.exit(2)
 
 WORKFLOW_DIR = pathlib.Path(".github") / "workflows"
-README = pathlib.Path(".github") / "README.md"
+README = pathlib.Path("docs") / "CI.md"
 # Repo-root entries a run step may reference. Only paths that start with one of
 # these are checked; runtime paths like ~/.close-code or /tmp are not repo paths.
 REPO_ROOTS = (

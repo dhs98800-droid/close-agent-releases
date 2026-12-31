@@ -30,6 +30,7 @@
 | `CHANGELOG-4.0.2.md` | 4.0.2 release record: video/audio multimodal input + read_media, Close-mode jitter fix, todo-zero CLI/document pass |
 | `CHANGELOG-4.0.1.md` | 4.0.1 release record: model-surface English + UI polish release |
 | `CHANGELOG-4.0.0.md` | 4.0.0 release record: integration candidate (10 reference-parity branches merged) |
+| `CI.md` | CI workflow matrix and cross-platform build process: what each workflow does, whether it blocks, and the single-build-entry / pin-gate rules |
 | `RELEASE-FORMAT.md` | Release naming, manifest rules and order |
 | `release-format.toml` | Machine-readable release configuration |
 | `subsystems/README.md` | Subsystem documentation index |
