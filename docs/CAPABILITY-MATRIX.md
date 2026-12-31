@@ -101,7 +101,7 @@ they are scoped for new contributors.
   document renderers, and fresh-context `run_code`. — **roadmap** · **good first issue**: OS keychain storage for webhook rule secrets; Landlock ABI 3+ and Windows ACL `full` enforcement.
 - **One-shot `close ask`** cannot keep `bg_*` jobs alive after the turn ends; use the GUI/TUI
   or `close serve`.
-- **Linux target is declared only**: `linux-x86_64` and `linux-aarch64` are `verified = false` in `build/targets.toml` (compile-checked in CI, not release targets) — **roadmap** · **good first issue**: complete a real Linux end-to-end build and smoke test, then mark the target verified.
+- **Linux / Windows-ARM targets remain `verified = false`**: `linux-x86_64`, `linux-aarch64` and `windows-aarch64` are `verified = false` in `build/targets.toml`; a Linux x86_64 archive was built for 5.3.0 but not end-to-end verified, and building these targets from source needs `--allow-unverified` — **roadmap** · **good first issue**: complete real end-to-end builds and smoke tests, then mark the targets verified.
 
 ## What this does NOT claim
 
