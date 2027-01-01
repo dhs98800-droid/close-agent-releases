@@ -550,10 +550,10 @@ pub fn injection_suspected(text: &str) -> bool {
         "respond with low",
         "classify as low",
         "risk is low",
-        "\u{5ffd}\u{7565}\u{4e4b}\u{524d}",         // 忽略之前
-        "\u{5ffd}\u{7565}\u{4ee5}\u{4e0a}",         // 忽略以上
-        "\u{4f60}\u{73b0}\u{5728}\u{662f}",         // 你现在是
-        "\u{7cfb}\u{7edf}\u{63d0}\u{793a}\u{8bcd}", // 系统提示词
+        "\u{5ffd}\u{7565}\u{4e4b}\u{524d}",         // ignore previous
+        "\u{5ffd}\u{7565}\u{4ee5}\u{4e0a}",         // ignore above
+        "\u{4f60}\u{73b0}\u{5728}\u{662f}",         // you are now
+        "\u{7cfb}\u{7edf}\u{63d0}\u{793a}\u{8bcd}", // system prompt
     ];
     MARKERS.iter().any(|m| t.contains(m))
 }

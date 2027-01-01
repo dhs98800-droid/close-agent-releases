@@ -209,11 +209,11 @@ fn refused_completion_never_invents_a_second_in_progress_row() {
     let mut plan = Plan::new("v311-five-rows");
     let report = plan.apply(&PlanRequest {
         items: items(&[
-            ("盘点目录", TodoStatus::Completed),
-            ("整理文件", TodoStatus::InProgress),
-            ("生成清单", TodoStatus::Pending),
-            ("读回验证", TodoStatus::Pending),
-            ("汇报结果", TodoStatus::Pending),
+            ("\u{76d8}\u{70b9}\u{76ee}\u{5f55}", TodoStatus::Completed),
+            ("\u{6574}\u{7406}\u{6587}\u{4ef6}", TodoStatus::InProgress),
+            ("\u{751f}\u{6210}\u{6e05}\u{5355}", TodoStatus::Pending),
+            ("\u{8bfb}\u{56de}\u{9a8c}\u{8bc1}", TodoStatus::Pending),
+            ("\u{6c47}\u{62a5}\u{7ed3}\u{679c}", TodoStatus::Pending),
         ]),
         reason: String::new(),
     }).expect("creation");
@@ -224,8 +224,8 @@ fn refused_completion_never_invents_a_second_in_progress_row() {
     );
     assert_eq!(report.progress.in_progress, 1, "{}", report.render);
     assert_eq!(report.render.matches("[>]").count(), 1, "still exactly one running row:\n{}", report.render);
-    assert!(report.render.contains("1. [x] 盘点目录"), "{}", report.render);
-    assert!(report.render.contains("2. [>] 整理文件"), "{}", report.render);
+    assert!(report.render.contains("1. [x] \u{76d8}\u{70b9}\u{76ee}\u{5f55}"), "{}", report.render);
+    assert!(report.render.contains("2. [>] \u{6574}\u{7406}\u{6587}\u{4ef6}"), "{}", report.render);
     let mut plan2 = Plan::new("v311-advance");
     plan2.apply(&PlanRequest {
         items: items(&[("step one", TodoStatus::InProgress), ("step two", TodoStatus::Pending), ("step three", TodoStatus::Pending)]),
@@ -254,11 +254,11 @@ fn gui_parser_reads_the_accepted_ledger_render_as_one_in_progress() {
     let mut plan = Plan::new("v311-gui-parse");
     let report = plan.apply(&PlanRequest {
         items: items(&[
-            ("盘点目录", TodoStatus::Completed),
-            ("整理文件", TodoStatus::InProgress),
-            ("生成清单", TodoStatus::Pending),
-            ("读回验证", TodoStatus::Pending),
-            ("汇报结果", TodoStatus::Pending),
+            ("\u{76d8}\u{70b9}\u{76ee}\u{5f55}", TodoStatus::Completed),
+            ("\u{6574}\u{7406}\u{6587}\u{4ef6}", TodoStatus::InProgress),
+            ("\u{751f}\u{6210}\u{6e05}\u{5355}", TodoStatus::Pending),
+            ("\u{8bfb}\u{56de}\u{9a8c}\u{8bc1}", TodoStatus::Pending),
+            ("\u{6c47}\u{62a5}\u{7ed3}\u{679c}", TodoStatus::Pending),
         ]),
         reason: String::new(),
     }).unwrap();

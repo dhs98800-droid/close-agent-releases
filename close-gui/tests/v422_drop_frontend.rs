@@ -42,12 +42,12 @@ fn run(body: &str) {
 #[test]
 fn drop_paths_normalize_windows_unc_and_unicode_and_dedupe() {
     run(r#"
-deep(D.normalizePaths(["C:\\Users\\澍黎\\a b.txt", "C:\\Users\\澍黎\\a b.txt", "", 42, "\"C:/x/y.png\""]),
-     ["C:\\Users\\澍黎\\a b.txt", "C:/x/y.png"], "normalizePaths");
+deep(D.normalizePaths(["C:\\Users\\\u6f8d\u9ece\\a b.txt", "C:\\Users\\\u6f8d\u9ece\\a b.txt", "", 42, "\"C:/x/y.png\""]),
+     ["C:\\Users\\\u6f8d\u9ece\\a b.txt", "C:/x/y.png"], "normalizePaths");
 deep(D.normalizePaths({ paths: ["/tmp/a.md", null, "/tmp/a.md"] }), ["/tmp/a.md"], "object payload");
 deep(D.normalizePaths("not-an-array"), [], "bad payload");
 eq(D.basename("C:\\Users\\a\\b\\"), "b", "windows basename");
-eq(D.basename("/tmp/中文/笔记.md"), "笔记.md", "unix basename");
+eq(D.basename("/tmp/\u4e2d\u6587/\u7b14\u8bb0.md"), "\u7b14\u8bb0.md", "unix basename");
 eq(D.basename("C:\\"), "C:", "drive root");
 eq(D.isWindowsAbsolute("C:\\a.txt"), true, "drive");
 eq(D.isWindowsAbsolute("\\\\server\\share\\a"), true, "unc");

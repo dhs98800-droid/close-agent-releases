@@ -362,16 +362,47 @@ pub fn session_search(args: &SessionSearchArgs) -> Result<()> {
     Ok(())
 }
 
-pub fn session_new(title: Option<String>) -> Result<()> {
+pub fn session_new(title: Option<String>, worktree: Option<&str>) -> Result<()> {
     let db = db()?;
     let ts = now_iso();
     let id = uuid::Uuid::new_v4().to_string();
     let title = title.unwrap_or_else(|| "untitled".to_string());
+    // v5.3.1: a named worktree is created (or reused) BEFORE the session row,
+    // so a worktree failure leaves no session record behind. The session
+    // being new, its worktree pointer starts empty; the cwd recorded below
+    // makes the worktree durable across processes.
+    let worktree_session = match worktree.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => {
+            let base = std::env::current_dir()?;
+            Some(
+                close_core::session_worktree::enter(&id, &base, name, "", "")
+                    .map_err(|e| anyhow::anyhow!("--worktree {name}: {e}"))?,
+            )
+        }
+        None => None,
+    };
     db.create_session(&id, &title, &ts)?;
+    if let Some(ws) = &worktree_session {
+        // The conversation's workspace IS the worktree. The cwd is recorded
+        // with the session (session_meta), so every later run of this
+        // conversation - a resumed `close ask --session`, the app, an
+        // automation job - resolves inside the worktree.
+        db.set_session_cwd(&id, &ws.path.to_string_lossy())?;
+    }
     let s = st();
     println!("{}", s.status(style::SYM_OK, Color::Ok, &format!("created {title}")));
     println!("{}", s.note(&format!("id: {id}")));
     println!("{}", s.note(&format!("hint: close ask --session {id} \"...\"")));
+    if let Some(ws) = &worktree_session {
+        println!(
+            "{}",
+            s.note(&format!(
+                "worktree: {} on branch '{}' (nothing was merged)",
+                ws.path.display(),
+                ws.branch
+            ))
+        );
+    }
     Ok(())
 }
 
@@ -790,6 +821,259 @@ pub fn apply_thinking(
 /// hypothetical: the first version of this pair did exactly that, and
 /// `close settings set effort max` reported success while the file kept the old
 /// value.)
+/// Remember the model profile the terminal switched to.
+///
+/// v5.3.1: the desktop app persists the active profile through
+/// `POST /api/profile/active`, so the choice survives a restart. The
+/// terminal's `/model` switch was process-local: the next start of the
+/// terminal went back to whatever `config.toml` happened to say. This writes
+/// the same field the app writes, so the two front ends agree.
+///
+/// Returns `false` when there was nothing to persist (no `[model]` table, or
+/// the same profile was already active) — the caller then says so instead of
+/// claiming a write happened.
+pub fn persist_active_profile(name: &str) -> Result<bool> {
+    persist_active_profile_in(&Config::user_data_dir(), name)
+}
+
+/// [`persist_active_profile`], into an explicit config directory.
+///
+/// The directory is a parameter so a test can write into a throwaway one
+/// instead of the user's real `config.toml`.
+pub fn persist_active_profile_in(dir: &std::path::Path, name: &str) -> Result<bool> {
+    let mut cfg = config_for_write_in(dir)?;
+    // v5.3.1: a config that only has [[profiles]] (no [model] table yet) still
+    // has to remember the selection; without the table a fresh start would
+    // fall back to the default model. Create it instead of dropping the write.
+    if cfg.model.is_none() {
+        cfg.model = Some(close_core::config::ModelConfig::default());
+    }
+    let Some(model) = cfg.model.as_mut() else {
+        return Ok(false);
+    };
+    if model.active_profile.as_deref() == Some(name) {
+        return Ok(false);
+    }
+    model.active_profile = Some(name.to_string());
+    save_config_in(dir, &cfg)?;
+    Ok(true)
+}
+
+/// The profiles the user has configured, one readable line each.
+///
+/// The terminal's model sheet and the app's model panel read the same list;
+/// this is the shared rendering of it.
+pub fn profile_lines(cfg: &Config) -> Vec<String> {
+    let mut lines = Vec::new();
+    let active = cfg
+        .model
+        .as_ref()
+        .and_then(|m| m.active_profile.as_deref())
+        .unwrap_or("");
+    for p in &cfg.profiles {
+        let mark = if p.name == active { "*" } else { " " };
+        lines.push(format!(
+            "{mark} {} · model={} · base_url={} · window={} · effort={}",
+            p.name,
+            if p.model.is_empty() { "(unset)" } else { p.model.as_str() },
+            if p.base_url.is_empty() { "(unset)" } else { p.base_url.as_str() },
+            p.context_window,
+            p.effort.as_str()
+        ));
+    }
+    lines
+}
+
+/// Set one field of one configured profile and write the file.
+///
+/// v5.3.1: the terminal could SWITCH a model but never EDIT one, so a model
+/// whose endpoint or window was wrong had to be fixed in the app or by hand in
+/// `config.toml`. This is the keyboard path to the same edit the app's model
+/// sheet makes.
+pub fn set_profile_field(name: &str, field: &str, value: &str) -> Result<String> {
+    set_profile_field_in(&Config::user_data_dir(), name, field, value)
+}
+
+/// [`set_profile_field`], into an explicit config directory.
+pub fn set_profile_field_in(
+    dir: &std::path::Path,
+    name: &str,
+    field: &str,
+    value: &str,
+) -> Result<String> {
+    let mut cfg = config_for_write_in(dir)?;
+    let Some(profile) = cfg.profiles.iter_mut().find(|p| p.name == name) else {
+        bail!(
+            "no profile named '{name}'. Configured: {}",
+            if cfg.profiles.is_empty() {
+                "(none)".to_string()
+            } else {
+                cfg.profiles
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        );
+    };
+    let shown = match field.trim().to_ascii_lowercase().as_str() {
+        "model" => {
+            profile.model = value.to_string();
+            format!("model = {}", profile.model)
+        }
+        "base_url" | "url" | "endpoint" => {
+            profile.base_url = value.to_string();
+            format!("base_url = {}", profile.base_url)
+        }
+        "api_key" | "key" => {
+            profile.api_key = value.to_string();
+            // v5.3.1: the key never goes back to the transcript; the line says
+            // only that a key was stored.
+            "api_key = (stored)".to_string()
+        }
+        "vendor" => {
+            profile.vendor = value.to_string();
+            format!("vendor = {}", profile.vendor)
+        }
+        "context_window" | "window" => {
+            let n: u64 = value
+                .trim()
+                .parse()
+                .map_err(|_| anyhow::anyhow!("context_window must be a whole number of tokens, got '{value}'"))?;
+            profile.context_window = n;
+            format!("context_window = {n}")
+        }
+        "effort" => {
+            let e = close_core::config::ReasoningEffort::parse(value)
+                .ok_or_else(|| anyhow::anyhow!("effort must be one of low | medium | high | max, got '{value}'"))?;
+            profile.effort = e;
+            format!("effort = {}", profile.effort.as_str())
+        }
+        "reasoning" => {
+            let m = close_core::config::ReasoningMode::parse(value)
+                .ok_or_else(|| anyhow::anyhow!("reasoning must be one of auto | on | off, got '{value}'"))?;
+            profile.reasoning = m;
+            format!("reasoning = {}", profile.reasoning.as_str())
+        }
+        "thinking_wire" => {
+            profile.thinking_wire = value.to_string();
+            format!("thinking_wire = {}", profile.thinking_wire)
+        }
+        "wire_api" => {
+            profile.wire_api = value.to_string();
+            format!("wire_api = {}", profile.wire_api)
+        }
+        other => bail!(
+            "unknown profile field '{other}'. Known fields: model, base_url, api_key, vendor, context_window, effort, reasoning, thinking_wire, wire_api"
+        ),
+    };
+    save_config_in(dir, &cfg)?;
+    Ok(shown)
+}
+
+/// Add a profile to `config.toml` and write the file.
+///
+/// The keyboard equivalent of the app's "add model" sheet: name, endpoint,
+/// key and model id, then the optional fields.
+pub fn add_profile(
+    name: &str,
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    context_window: Option<u64>,
+) -> Result<String> {
+    add_profile_in(
+        &Config::user_data_dir(),
+        name,
+        base_url,
+        api_key,
+        model,
+        context_window,
+    )
+}
+
+/// [`add_profile`], into an explicit config directory.
+pub fn add_profile_in(
+    dir: &std::path::Path,
+    name: &str,
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    context_window: Option<u64>,
+) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("a profile needs a name: /model add <name> <base_url> <api_key> <model>");
+    }
+    let mut cfg = config_for_write_in(dir)?;
+    if cfg.profiles.iter().any(|p| p.name == name) {
+        bail!("a profile named '{name}' already exists — use /model set {name} <field> <value> to change it");
+    }
+    let mut profile = close_core::config::ModelProfile {
+        name: name.to_string(),
+        vendor: "custom".to_string(),
+        base_url: base_url.trim().to_string(),
+        api_key: api_key.trim().to_string(),
+        api_key_ref: None,
+        model: model.trim().to_string(),
+        vision: false,
+        video: false,
+        audio: false,
+        reasoning: close_core::config::ReasoningMode::Auto,
+        effort: close_core::config::ReasoningEffort::default(),
+        context_window: context_window
+            .unwrap_or_else(|| close_core::config::known_context_window(model.trim()).unwrap_or(32_768)),
+        thinking_wire: String::new(),
+        wire_api: "openai".to_string(),
+        api_key_env: None,
+        headers: Default::default(),
+    };
+    if profile.base_url.is_empty() {
+        bail!("a profile needs an endpoint: /model add <name> <base_url> <api_key> <model>");
+    }
+    if profile.model.is_empty() {
+        bail!("a profile needs a model id: /model add <name> <base_url> <api_key> <model>");
+    }
+    // v5.3.1: no OS keychain on a headless machine -> keep the key in the
+    // file (mode 0600) instead of failing the whole add.
+    if !close_core::secrets::store_available() {
+        profile.api_key_ref = None;
+    }
+    cfg.profiles.push(profile);
+    save_config_in(dir, &cfg)?;
+    Ok(format!(
+        "added profile '{name}' (model={}, base_url={}, window={})",
+        model.trim(),
+        base_url.trim(),
+        cfg.profiles
+            .last()
+            .map(|p| p.context_window)
+            .unwrap_or_default()
+    ))
+}
+
+/// Remove one profile from `config.toml` and write the file.
+pub fn remove_profile(name: &str) -> Result<String> {
+    remove_profile_in(&Config::user_data_dir(), name)
+}
+
+/// [`remove_profile`], into an explicit config directory.
+pub fn remove_profile_in(dir: &std::path::Path, name: &str) -> Result<String> {
+    let mut cfg = config_for_write_in(dir)?;
+    let before = cfg.profiles.len();
+    cfg.profiles.retain(|p| p.name != name);
+    if cfg.profiles.len() == before {
+        bail!("no profile named '{name}'");
+    }
+    if let Some(m) = cfg.model.as_mut() {
+        if m.active_profile.as_deref() == Some(name) {
+            m.active_profile = None;
+        }
+    }
+    save_config_in(dir, &cfg)?;
+    Ok(format!("removed profile '{name}'"))
+}
+
 pub fn persist_thinking(
     mode: Option<close_core::config::ReasoningMode>,
     effort: Option<close_core::config::ReasoningEffort>,
@@ -820,6 +1104,14 @@ pub fn persist_sandbox(level: &str) -> Result<()> {
 }
 
 pub fn settings_pairs(cfg: &Config) -> Vec<(&'static str, String)> {
+    settings_pairs_with(cfg, false)
+}
+
+/// The same list, with the credential fields optionally revealed.
+///
+/// T08: the sheet is masked by default. The TUI `/reveal` toggle and the CLI
+/// `settings show --reveal` flag are the only ways to ask for the raw value.
+pub fn settings_pairs_with(cfg: &Config, reveal: bool) -> Vec<(&'static str, String)> {
     let m = cfg.model.clone().unwrap_or_default();
     let profile = m.active_profile.clone().unwrap_or_else(|| "-".to_string());
     let caps = cfg.effective_media_capabilities();
@@ -837,17 +1129,27 @@ pub fn settings_pairs(cfg: &Config) -> Vec<(&'static str, String)> {
         }
     };
     let masked = |k: &str| {
+        if k.trim().is_empty() {
+            return "none".to_string();
+        }
+        if reveal {
+            return k.to_string();
+        }
         let r = close_gui::dto::mask_api_key(k);
-        if r.is_empty() {
-            "none".to_string()
+        r
+    };
+    let url_shown = |u: &str| {
+        if reveal {
+            u.to_string()
         } else {
-            r
+            close_core::secret_mask::mask(u)
         }
     };
     vec![
         ("model", m.model_name.clone()),
         ("profile", profile),
-        ("base-url", or_none(&m.base_url)),
+        // T08: a URL with user:password in it is a credential too.
+        ("base-url", or_none(&url_shown(&m.base_url))),
         ("api-key", masked(&m.api_key)),
         (
             "wire",
@@ -930,7 +1232,7 @@ pub fn settings_pairs(cfg: &Config) -> Vec<(&'static str, String)> {
             },
         ),
         ("search-key", masked(&cfg.tools.search_key)),
-        ("search-url", or_none(&cfg.tools.search_url)),
+        ("search-url", or_none(&url_shown(&cfg.tools.search_url))),
         (
             "search-endpoints",
             if cfg.tools.search_endpoints.is_empty() {
@@ -971,8 +1273,13 @@ pub fn settings_pairs(cfg: &Config) -> Vec<(&'static str, String)> {
 }
 
 pub fn settings_show(json: bool) -> Result<()> {
+    settings_show_with(json, false)
+}
+
+/// T08: the settings sheet with an explicit reveal flag.
+pub fn settings_show_with(json: bool, reveal: bool) -> Result<()> {
     let cfg = Config::load_user_config().unwrap_or_default();
-    let pairs = settings_pairs(&cfg);
+    let pairs = settings_pairs_with(&cfg, reveal);
     if json {
         let map: serde_json::Map<String, serde_json::Value> = pairs
             .iter()
@@ -994,7 +1301,9 @@ pub fn settings_show(json: bool) -> Result<()> {
 /// HTTP handler so the two cannot disagree about what "valid" means.
 ///
 /// 0 is a real value (no limit). Nothing is clamped: a silently shortened
-/// ceiling is a switch that lies about what it does.
+/// ceiling is a switch that lies about what it does. v5.3.1: there is no
+/// upper bound - the old 24-hour cap is gone, so any whole number of seconds
+/// (within u64) is accepted and stored as written.
 pub fn parse_max_turn_secs(raw: &str) -> Result<u64> {
     let v = raw.trim();
     if v.is_empty() {
@@ -1006,13 +1315,6 @@ pub fn parse_max_turn_secs(raw: &str) -> Result<u64> {
     let secs: u64 = v.parse().map_err(|_| {
         anyhow::anyhow!("max_turn_secs needs a whole number of seconds (got `{v}`); 0 means no limit")
     })?;
-    if secs > close_core::config::MAX_TURN_SECS_CAP {
-        bail!(
-            "max_turn_secs is at most 24 hours ({} seconds); got {secs}. \
-             Use 0 for no limit if the turn must run longer.",
-            close_core::config::MAX_TURN_SECS_CAP
-        );
-    }
     Ok(secs)
 }
 
@@ -1253,8 +1555,8 @@ pub fn settings_set(key: &str, value: &str) -> Result<()> {
         }
         // v3.0.3 F1: the per-turn wall clock. The user's own words are
         // `close settings set max_turn_secs 0`, so both spellings are accepted.
-        // Validation is EXPLICIT and nothing is clamped: a negative, a word and
-        // a value above 24 hours are errors the caller can read.
+        // Validation is EXPLICIT and nothing is clamped: a negative or a word
+        // is an error the caller can read. v5.3.1: no upper bound.
         "max-turn-secs" => {
             cfg.tools.max_turn_secs = parse_max_turn_secs(v)?;
         }
@@ -1820,6 +2122,32 @@ pub fn config_for_write() -> Result<Config> {
     }
 }
 
+/// The config to write, from an explicit directory.
+fn config_for_write_in(dir: &std::path::Path) -> Result<Config> {
+    let path = dir.join("config.toml");
+    match Config::load(&path) {
+        Ok(cfg) => Ok(cfg),
+        Err(e) => {
+            if path.exists() {
+                bail!(
+                    "refusing to overwrite {}: it exists but could not be used ({e:#}). Fix or move it, then retry — saving now would replace all your settings with defaults.",
+                    path.display()
+                );
+            }
+            Ok(Config::default())
+        }
+    }
+}
+
+/// Write the config into an explicit directory.
+fn save_config_in(dir: &std::path::Path, cfg: &Config) -> Result<()> {
+    let path = dir.join("config.toml");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    cfg.save(&path)?;
+    Ok(())
+}
 fn save_config(cfg: &Config) -> Result<()> {
     let path = Config::user_data_dir().join("config.toml");
     if let Some(dir) = path.parent() {
@@ -2067,5 +2395,30 @@ mod tests {
         assert_eq!(h.len(), 3);
         assert!(h.iter().all(|m| m.tool_call_id.is_none()));
         assert_eq!(h[2].content, "done");
+    }
+
+    #[test]
+    fn t08_settings_pairs_mask_credentials_and_reveal_restores_them() {
+        let mut cfg = Config::default();
+        let mut m = ModelConfig::default();
+        let key = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+        m.api_key = key.to_string();
+        m.base_url = "https://user:hunter2pass@example.com/v1".to_string();
+        cfg.model = Some(m);
+        cfg.tools.search_key = key.to_string();
+        cfg.tools.search_url = "https://user:hunter2pass@search.example.com".to_string();
+
+        let find = |pairs: &Vec<(&'static str, String)>, k: &str| {
+            pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone()).unwrap_or_default()
+        };
+        let masked = settings_pairs_with(&cfg, false);
+        assert!(!find(&masked, "base-url").contains("hunter2pass"), "url password hidden");
+        assert!(!find(&masked, "search-url").contains("hunter2pass"));
+        assert!(!find(&masked, "api-key").contains("abcdefghijklmnop"));
+        assert!(!find(&masked, "search-key").contains("abcdefghijklmnop"));
+
+        let revealed = settings_pairs_with(&cfg, true);
+        assert_eq!(find(&revealed, "base-url"), "https://user:hunter2pass@example.com/v1");
+        assert_eq!(find(&revealed, "api-key"), key);
     }
 }

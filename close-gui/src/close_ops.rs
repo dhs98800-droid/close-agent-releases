@@ -28,6 +28,7 @@ thread_local! {
 }
 
 pub fn set_turn_session(session: &str) {
+    ensure_turn_session_bridge();
     TURN_SESSION.with(|c| *c.borrow_mut() = session.to_string());
 }
 
@@ -38,6 +39,37 @@ pub fn set_turn_session(session: &str) {
 /// "active" session, which changes while the turn is still running.
 pub fn current_turn_session() -> String {
     TURN_SESSION.with(|c| c.borrow().clone())
+}
+
+/// v5.3.1: the turn session must survive the hop onto the tool thread.
+///
+/// `close_core::util::off_runtime` runs every tool body on its own OS thread
+/// when the caller sits inside a Tokio runtime, and thread-locals do NOT cross
+/// that boundary (the same silent-failure class close-core hit in v3.0.6).
+/// Without this bridge the Close tools lose their owning conversation exactly
+/// in the async paths, and `close_stop` answers "no owning conversation"
+/// instead of stopping the Atelier mission behind the turn.
+static BRIDGE_ONCE: std::sync::Once = std::sync::Once::new();
+
+/// Snapshot the turn session on the calling thread and re-install it on the
+/// thread that actually runs the tool body.
+fn snapshot_turn_session() -> Option<close_core::util::ThreadSnapshot> {
+    let session = current_turn_session();
+    if session.is_empty() {
+        return None;
+    }
+    // Install directly: calling set_turn_session here would re-enter the
+    // Once that is already running on the other thread.
+    Some(Box::new(move || {
+        TURN_SESSION.with(|c| *c.borrow_mut() = session.clone());
+    }))
+}
+
+/// Register the bridge exactly once, before the first turn of the process.
+fn ensure_turn_session_bridge() {
+    BRIDGE_ONCE.call_once(|| {
+        close_core::util::register_thread_bridge(snapshot_turn_session);
+    });
 }
 
 /// One dispatched item task handed to a local (non-GUI) runtime (v5.0.0).
@@ -329,7 +361,7 @@ pub fn register_tools(registry: &ToolRegistry, state: Arc<ServerState>) {
             }
             let instructions = args.get("instructions").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
             // v3.1.2 follow-up: a dispatch must never CREATE an empty item.
-            // ensure_session_item used to conjure a "Close 事项" item with an
+            // ensure_session_item used to conjure a "Close item" item with an
             // empty goal when the model skipped close_plan, leaving a ghost
             // entry in the rail before the tool even said "call close_plan first".
             let item = match crate::items::item_for_session(&st.db, &session) {
@@ -489,7 +521,7 @@ pub fn register_tools(registry: &ToolRegistry, state: Arc<ServerState>) {
     registry.register(FnTool::new(
         ToolSpec {
             name: "close_stop".into(),
-            description: "Close only: stop every dispatched task of this conversation's item. Cancels queued and running tasks and returns what was stopped.".into(),
+            description: "Close only: stop every dispatched task of this conversation and its Atelier mission. Cancels queued and running tasks, stops the mission, and returns what was stopped.".into(),
             parameters: object_schema(vec![], serde_json::json!({})),
         },
         move |_args| {
@@ -497,14 +529,29 @@ pub fn register_tools(registry: &ToolRegistry, state: Arc<ServerState>) {
             if session.is_empty() {
                 return Ok("close_stop: no owning conversation".to_string());
             }
+            // v5.3.1: stop the Atelier mission here, in the shared surface, so
+            // the GUI and the terminal both reach it with one stop. An
+            // Atelier mission is not a Close item task: it keeps forging
+            // contracts in its own driver until its ledger says stopped.
+            let mission_note = match close_core::atelier::stop_session_mission(&session, "stopped by close_stop") {
+                Ok(ids) if !ids.is_empty() => {
+                    format!("\nAtelier mission {} stopped.", ids.join(", "))
+                }
+                Ok(_) => String::new(),
+                Err(e) => format!("\nThe Atelier mission could not be stopped: {e}"),
+            };
             let item = match crate::items::item_for_session(&st.db, &session) {
                 Ok(Some(i)) => i,
-                Ok(None) => return Ok("close_stop: no item yet — nothing was dispatched".to_string()),
-                Err(e) => return Err(anyhow::anyhow!("close_stop failed: {e}")),
+                Ok(None) => {
+                    return Ok(format!(
+                        "close_stop: no item yet — nothing was dispatched{mission_note}"
+                    ))
+                }
+                Err(e) => return Err(anyhow::anyhow!("close_stop failed: {e}{mission_note}")),
             };
             let stopped = match crate::items::stop_all_tasks(&st.db, &item.id) {
                 Ok(rows) => rows,
-                Err(e) => return Err(anyhow::anyhow!("close_stop failed: {e}")),
+                Err(e) => return Err(anyhow::anyhow!("close_stop failed: {e}{mission_note}")),
             };
             let mut cancelled = 0usize;
             let mut runtime_down = false;
@@ -530,7 +577,7 @@ pub fn register_tools(registry: &ToolRegistry, state: Arc<ServerState>) {
             });
             if stopped.is_empty() {
                 return Ok(format!(
-                    "close_stop: item {} has no queued, running or waiting tasks to stop",
+                    "close_stop: item {} has no queued, running or waiting tasks to stop{mission_note}",
                     item.id
                 ));
             }
@@ -548,6 +595,7 @@ pub fn register_tools(registry: &ToolRegistry, state: Arc<ServerState>) {
             if runtime_down {
                 out.push_str("\nNote: the runtime was not accepting cancels; rows are marked stopped and will not be resumed automatically.");
             }
+            out.push_str(&mission_note);
             Ok(out)
         },
     ));

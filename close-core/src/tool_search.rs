@@ -1,73 +1,84 @@
-//! 自然语言工具检索 —— 让模型「描述想做什么」而不是背工具名。
+//! Natural-language tool search -- let the model describe what it wants to do
+//! instead of remembering tool names.
 //!
-//! 对齐 the reference implementation 的 `tool_search`：模型手里只有一张很窄的暴露面
-//! （见 `tools::MODEL_EXPOSED_TOOLS`），而历史会话、文档、用户话语里出现的
-//! 往往是能力描述（「读取文件」「跑一下测试」）或早已隐藏的旧工具名。本模块
-//! 把这两种输入都翻成一份可排序的候选列表，避免模型因为记不住名字而空转。
+//! Mirrors the reference implementation's `tool_search`: the model sees only a
+//! narrow surface (see `tools::MODEL_EXPOSED_TOOLS`), while history, docs and
+//! user speech usually mention a capability description ("read a file", "run
+//! the tests") or an old hidden tool name. This module turns both kinds of
+//! input into a rankable candidate list, so the model does not spin because it
+//! cannot recall a name.
 //!
-//! 纯函数、零 IO：工具元数据由调用方传入（因为注册表活在 `tool.rs` 里，且
-//! 隐藏工具与别名表在 `tools/mod.rs`），本模块不读全局状态，也就不存在缓存
-//! 失效或多线程写竞争。
+//! Pure functions, zero IO: tool metadata is passed in by the caller (the
+//! registry lives in `tool.rs` and the hidden-tool and alias tables live in
+//! `tools/mod.rs`), so this module reads no global state and has no cache to
+//! invalidate and no multi-thread write race.
 //!
-//! # 打分
+//! # Scoring
 //!
-//! 每个查询词（token）在四个维度上命中，分数按**字典序**加权后相加，因此
-//! 「名字精确 > 名字前缀 > 名字子串 > tag > 描述」永远不会被下级信号堆叠翻盘：
+//! Each query token hits on four dimensions, and the weights are summed in
+//! lexicographic order, so "exact name > name prefix > name substring > tag >
+//! description" can never be overturned by stacking lower signals:
 //!
-//! | 维度 | 单次命中权重 | 计次上限 |
+//! | Dimension | Weight per hit | Hit cap |
 //! |---|---|---|
-//! | 名字整体精确匹配 | [`W_NAME_EXACT`] = 10000 | 1 次 |
-//! | 名字前缀 | [`W_NAME_PREFIX`] = 1000 | 9 次 |
-//! | 名字子串 | [`W_NAME_SUBSTR`] = 100 | 9 次 |
-//! | tag 命中 | [`W_TAG`] = 10 | 9 次 |
-//! | 描述命中 | [`W_DESC`] = 1 | 9 次 |
+//! | Whole-name exact match | [`W_NAME_EXACT`] = 10000 | 1 |
+//! | Name prefix | [`W_NAME_PREFIX`] = 1000 | 9 |
+//! | Name substring | [`W_NAME_SUBSTR`] = 100 | 9 |
+//! | Tag hit | [`W_TAG`] = 10 | 9 |
+//! | Description hit | [`W_DESC`] = 1 | 9 |
 //!
-//! 上限把每一级的总和压在上一级的单次权重之下（9x1000 < 10000、
-//! 9x100 < 1000、9x10 < 100、9x1 < 10），这就是权重的全部秘密：排序等价于
-//! 按 `(exact, prefix, substr, tag, desc)` 逐位比较。
+//! The cap keeps each level's total below one hit of the level above
+//! (9x1000 < 10000, 9x100 < 1000, 9x10 < 100, 9x1 < 10); that is the whole
+//! secret: sorting equals comparing `(exact, prefix, substr, tag, desc)`
+//! position by position.
 //!
-//! **稳定性**：同分按工具名升序（`str` 逐字节比较，与 locale 无关），所以同一
-//! 份输入在任何进程、任何平台都给出同一份结果——测试可以直接断言顺序。
+//! **Stability**: equal scores sort by tool name ascending (byte-wise `str`
+//! compare, locale-independent), so the same input gives the same result in
+//! any process on any platform -- tests can assert the order directly.
 //!
-//! # 隐藏工具策略
+//! # Hidden-tool policy
 //!
-//! 默认结果只由 exposed 工具构成。隐藏工具（例如 `edit_file` 已被
-//! `apply_patch` 取代）**永远不抢** exposed 的槽位：它们只在 exposed 结果
-//! 之后、还有剩余 limit 时追加，且必须达到前缀级强度
-//! （`score >= W_NAME_PREFIX`）。追加时打上 [`Hit::hidden`] 并附
-//! [`Hit::replacement`]（来自调用方传入的别名表），让模型看到的是「这个能力
-//! 现在叫 X」，而不是一个已经不存在的名字。只被描述弱命中的隐藏工具不会出现
-//! ——那只是聊到了某个概念，不该诱导模型去调一个不可用的工具。
+//! By default the result holds only exposed tools. Hidden tools (for example
+//! `edit_file`, replaced by `apply_patch`) **never take** an exposed slot:
+//! they are appended only after the exposed results when limit remains, and
+//! only when they reach prefix strength (`score >= W_NAME_PREFIX`). They are
+//! flagged [`Hit::hidden`] with [`Hit::replacement`] (from the caller's alias
+//! table), so the model sees "this capability is now called X" instead of a
+//! name that no longer exists. A hidden tool matched only weakly by its
+//! description does not appear -- that is just talk about a concept and must
+//! not lure the model into calling an unavailable tool.
 //!
-//! # 分词
+//! # Tokenization
 //!
-//! * ASCII 字母/数字按空白与标点切分，整体转小写；单个 ASCII 字母（`a`、
-//!   `i`）当噪声丢弃。
-//! * CJK 汉字按字符 bigram 切分（「读取文件」→ `读取` / `取文` / `文件`），
-//!   单个汉字保留为单字 token。
-//! * 其它非 ASCII 字符（emoji 等）各成一个单字符 token，这样 `🚀` 这种描述
-//!   里的符号也能被搜到；全角标点按 [`is_punct_like`] 排除，不产生噪声。
-//! * token 去重后最多保留 [`MAX_TOKENS`] 个，检索成本有上界。
+//! * ASCII letters/digits split on whitespace and punctuation and lowercase;
+//!   single ASCII letters (`a`, `i`) are dropped as noise.
+//! * CJK ideographs split into character bigrams ("read file" in CJK becomes
+//!   the overlapping pairs); a single ideograph stays a one-char token.
+//! * Every other non-ASCII character (emoji, ...) is its own one-character
+//!   token, so symbols such as a rocket in a description can be searched;
+//!   full-width punctuation is excluded by [`is_punct_like`] so it adds
+//!   no noise.
+//! * Tokens are deduplicated and capped at [`MAX_TOKENS`], bounding cost.
 
-/// 名字整体精确匹配的权重。
+/// Weight of a whole-name exact match.
 pub const W_NAME_EXACT: u32 = 10_000;
-/// 名字前缀命中的单次权重。
+/// Weight of one name-prefix hit.
 pub const W_NAME_PREFIX: u32 = 1_000;
-/// 名字子串命中的单次权重。
+/// Weight of one name-substring hit.
 pub const W_NAME_SUBSTR: u32 = 100;
-/// tag 命中的单次权重。
+/// Weight of one tag hit.
 pub const W_TAG: u32 = 10;
-/// 描述命中的单次权重。
+/// Weight of one description hit.
 pub const W_DESC: u32 = 1;
 
-/// 单维度的计次上限，保证 9x 下级 < 1x 上级。
+/// Per-dimension hit cap, keeping 9x a lower level below 1x the level above.
 const DIM_CAP: u32 = 9;
 
-/// 一次查询最多切出的 token 数（去重后）。
+/// Maximum tokens per query (after deduplication).
 pub const MAX_TOKENS: usize = 24;
 
-/// [`format_hits`] 的总长上限，单位是 **字符**（不是字节），中英混排都按
-/// 视觉宽度的一阶近似算，避免把多字节字符切一半。
+/// Total length cap of [`format_hits`], in **characters** (not bytes), a first-order
+/// approximation of visual width for mixed scripts, so multibyte characters are never split.
 pub const MAX_FORMAT_CHARS: usize = 1200;
 
 /// One hit line's purpose is the tool's complete first sentence. This constant
@@ -81,50 +92,52 @@ pub const MAX_DESCRIPTION_CHARS: usize = 96;
 pub const NO_MATCH_HINT: &str = "No matching tools. Try describing the capability: \
 read a file, edit code, run tests, search the web, commit changes.";
 
-/// 一个已注册工具的可检索元数据。
+/// Searchable metadata of one registered tool.
 ///
-/// 由调用方从 `ToolSpec` + tag 表 + 暴露面拼出来；本模块不持有注册表，也不
-/// 关心工具怎么执行。
+/// Assembled by the caller from `ToolSpec`, the tag table and the exposed surface;
+/// this module holds no registry and does not care how a tool executes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolMeta {
-    /// 注册名，例如 `read_file`。大小写不敏感地参与匹配。
+    /// Registered name, e.g. `read_file`. Matched case-insensitively.
     pub name: String,
-    /// 工具自述。只做子串命中，不参与分词，所以长描述不会拖慢检索。
+    /// Tool description. Substring hits only, never tokenized, so long text never slows search.
     pub description: String,
-    /// 能力标签，例如 `read` / `test` / `web`。命中优先级高于描述。
+    /// Capability tags, e.g. `read` / `test` / `web`. Rank above description hits.
     pub tags: Vec<String>,
-    /// 是否在模型的暴露面里（`tools::MODEL_EXPOSED_TOOLS`）。
+    /// Whether the tool is on the model-visible surface (`tools::MODEL_EXPOSED_TOOLS`).
     pub exposed: bool,
 }
 
-/// 一条检索结果。
+/// One search result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hit {
-    /// 工具名。
+    /// Tool name.
     pub name: String,
-    /// 原始描述（未截断；截断只发生在 [`format_hits`]）。
+    /// Original description (untruncated; truncation only happens in [`format_hits`]).
     pub description: String,
-    /// 见模块文档的权重表；越大越靠前。
+    /// See the weight table in the module docs; higher ranks first.
     pub score: u32,
-    /// 该工具不在暴露面上：可以理解、不应调用。
+    /// The tool is not on the exposed surface: understand it, do not call it.
     pub hidden: bool,
-    /// 隐藏工具的建议替代（来自调用方别名表）；`None` 表示别名表里没有，
-    /// 此时应建议走 `tool_help` 显式查询。
+    /// Suggested replacement for a hidden tool (from the caller alias table); `None`
+    /// means no alias, so `tool_help` should be used to look up the current list.
     pub replacement: Option<String>,
 }
 
-/// 在 `tools` 里按自然语言 `query` 检索，返回最多 `limit` 条结果。
+/// Search `tools` by natural-language `query`, returning at most `limit` results.
 ///
-/// * 空查询（含只有标点、只有空白）返回空 `Vec`，**不会**退化成「全量列表」：
-///   全量列表是系统提示里那张索引该干的事，这里退化成全量只会浪费窗口。
-/// * 只返回 exposed 工具；隐藏工具按模块文档的规则追加（带 `hidden` 与
-///   `replacement`），且不会挤掉任何 exposed 结果。
-/// * `limit == 0` 返回空。
-/// * 同分按名字升序，结果可复现。
-/// * 无匹配时返回空 `Vec`，由 [`format_hits`] 给出 [`NO_MATCH_HINT`]。
+/// * An empty query (only punctuation or whitespace) returns an empty `Vec` and
+///   **never** degrades to a full listing: the system-prompt index already does
+///   that, and degrading here would only waste context.
+/// * Only exposed tools are returned; hidden tools are appended by the module
+///   rules (with `hidden` and `replacement`) and never displace exposed hits.
+/// * `limit == 0` returns nothing.
+/// * Ties sort by name ascending; results are reproducible.
+/// * No match returns an empty `Vec`; [`format_hits`] supplies [`NO_MATCH_HINT`].
 ///
-/// `aliases` 是 `(旧名, 新名)` 的别名表（与 `tools::TOOL_ALIASES` 同形），
-/// 只用来给隐藏命中填 `replacement`，不参与打分。
+/// `aliases` is the `(old name, new name)` alias table (same shape as
+/// `tools::TOOL_ALIASES`); it only fills `replacement` for hidden hits and
+/// does not affect scoring.
 pub fn search(query: &str, tools: &[ToolMeta], aliases: &[(&str, &str)], limit: usize) -> Vec<Hit> {
     if limit == 0 {
         return Vec::new();
@@ -173,7 +186,7 @@ pub fn search(query: &str, tools: &[ToolMeta], aliases: &[(&str, &str)], limit: 
         if out.len() >= limit {
             break;
         }
-        // 弱命中不算数：聊到某个概念不该诱导模型去调一个隐藏工具。
+        // Weak hits do not count: talking about a concept must not lure the model into a hidden tool.
         if hit.score < W_NAME_PREFIX {
             continue;
         }
@@ -185,13 +198,14 @@ pub fn search(query: &str, tools: &[ToolMeta], aliases: &[(&str, &str)], limit: 
     out
 }
 
-/// 把命中列表渲染成给模型看的多行文本：一行一个工具，形如
-/// `name — description`，描述压到 [`MAX_DESCRIPTION_CHARS`] 字符以内，整体
-/// 不超过 [`MAX_FORMAT_CHARS`] 字符。
+/// Render hits as multi-line text for the model: one tool per line, shaped
+/// `name — description`, with the description kept within [`MAX_DESCRIPTION_CHARS`]
+/// characters and the whole within [`MAX_FORMAT_CHARS`] characters.
 ///
-/// 空列表返回 [`NO_MATCH_HINT`] 而不是空字符串——调用方可以直接把返回值塞进
-/// 工具结果，模型总能看到下一步该怎么说。长度按字符数计，Unicode 与 emoji
-/// 不会被截成半个码点；放不下的整行直接省略，不存在半行。
+/// An empty list returns [`NO_MATCH_HINT`] rather than an empty string, so the
+/// caller can paste the value into a tool result and the model still learns what
+/// to do next. Length counts characters and never cuts a Unicode scalar; a
+/// line that does not fit is omitted entirely, never halved.
 pub fn format_hits(hits: &[Hit]) -> String {
     if hits.is_empty() {
         return NO_MATCH_HINT.to_string();
@@ -220,7 +234,7 @@ pub fn format_hits(hits: &[Hit]) -> String {
     body
 }
 
-/// 单条命中的一行渲染。
+/// Render one hit as a single line.
 fn render_line(hit: &Hit) -> String {
     let desc = clean_description(&hit.description);
     let mut line = String::with_capacity(hit.name.len() + desc.len() + 24);
@@ -240,7 +254,7 @@ fn render_line(hit: &Hit) -> String {
     line
 }
 
-/// 打分：把 `tokens` 在名字/tag/描述上的命中数按模块文档的权重相加。
+/// Score: sum hits of `tokens` in name/tags/description using the module weights.
 fn score_tool(tokens: &[String], normalized: &str, tool: &ToolMeta) -> u32 {
     let name = tool.name.to_ascii_lowercase();
     let name_key = normalize_query(&tool.name);
@@ -277,13 +291,13 @@ fn score_tool(tokens: &[String], normalized: &str, tool: &ToolMeta) -> u32 {
         + W_DESC * desc_hits.min(DIM_CAP)
 }
 
-/// 同分按名字升序：排序结果不依赖输入顺序，也不依赖 `sort_by` 的稳定性。
+/// Ties sort by name ascending: the order depends on neither input order nor stability.
 fn sort_hits(hits: &mut [Hit]) {
     hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.name.cmp(&b.name)));
 }
 
-/// 别名表里给隐藏工具找替代；`eq_ignore_ascii_case` 让大小写写错的旧名也能
-/// 指到正确的新名。
+/// Find a replacement in the alias table; `eq_ignore_ascii_case` lets an old name
+/// with wrong case still point at the right new name.
 fn replacement_for(name: &str, aliases: &[(&str, &str)]) -> Option<String> {
     aliases
         .iter()
@@ -291,9 +305,9 @@ fn replacement_for(name: &str, aliases: &[(&str, &str)]) -> Option<String> {
         .map(|(_, new)| (*new).to_string())
 }
 
-/// 查询的「整体」形式：只保留字母/数字与汉字并转小写。这样 `read_file`、
-/// `read file`、`READ-FILE` 都会归一成 `readfile`，精确命中不会因为分隔符
-/// 写法不同而漏掉。
+/// Whole-query form: keep only alphanumerics and CJK ideographs, lowercased. So
+/// `read_file`, `read file` and `READ-FILE` all normalize to `readfile` and an
+/// exact hit never misses because of separator style.
 fn normalize_query(text: &str) -> String {
     text.chars()
         .filter(|c| c.is_alphanumeric() || is_cjk(*c))
@@ -308,13 +322,13 @@ fn clean_description(raw: &str) -> String {
     crate::tool_docs::first_sentence(raw)
 }
 
-/// 按字符（不是字节）截断，避免切坏多字节码点。
+/// Truncate by character (not byte) so multibyte scalars are never cut.
 fn truncate_chars(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-/// 是否 CJK 汉字（含扩展 A/B 与兼容区）。只对这些字符做 bigram：它们没有
-/// 空格，二元组是零依赖下最有用的切法。
+/// Is this a CJK ideograph (including extensions A/B and compatibility)? Only
+/// these get bigrams: they carry no spaces, and bigrams are the most useful split.
 fn is_cjk(c: char) -> bool {
     matches!(
         c,
@@ -323,43 +337,43 @@ fn is_cjk(c: char) -> bool {
     )
 }
 
-/// 标点类字符：ASCII 标点 + 常见全角标点。它们不承载检索语义，混进 token
-/// 只会在描述里误命中（例如查询里的「，」命中任何一句中文）。
+/// Punctuation-like characters: ASCII punctuation plus common full-width punctuation.
+/// They carry no search meaning and would only cause false hits in descriptions.
 fn is_punct_like(c: char) -> bool {
     c.is_ascii_punctuation()
         || matches!(
             c,
-            '，' | '。'
-                | '、'
-                | '；'
-                | '：'
-                | '！'
-                | '？'
-                | '（'
-                | '）'
-                | '【'
-                | '】'
-                | '《'
-                | '》'
-                | '「'
-                | '」'
-                | '『'
-                | '』'
-                | '…'
-                | '—'
-                | '–'
-                | '·'
-                | '～'
-                | '－'
-                | '“'
-                | '”'
-                | '‘'
-                | '’'
-                | '　'
+            '\u{ff0c}' | '\u{3002}'
+                | '\u{3001}'
+                | '\u{ff1b}'
+                | '\u{ff1a}'
+                | '\u{ff01}'
+                | '\u{ff1f}'
+                | '\u{ff08}'
+                | '\u{ff09}'
+                | '\u{3010}'
+                | '\u{3011}'
+                | '\u{300a}'
+                | '\u{300b}'
+                | '\u{300c}'
+                | '\u{300d}'
+                | '\u{300e}'
+                | '\u{300f}'
+                | '\u{2026}'
+                | '\u{2014}'
+                | '\u{2013}'
+                | '\u{b7}'
+                | '\u{ff5e}'
+                | '\u{ff0d}'
+                | '\u{201c}'
+                | '\u{201d}'
+                | '\u{2018}'
+                | '\u{2019}'
+                | '\u{3000}'
         )
 }
 
-/// 分词，规则见模块文档。返回去重后的 token，顺序即出现顺序。
+/// Tokenize per the module docs. Returns deduplicated tokens in order of appearance.
 fn tokenize(query: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut buf: Vec<char> = Vec::new();
@@ -389,8 +403,8 @@ fn tokenize(query: &str) -> Vec<String> {
                     flush_buf(&mut buf, prev, &mut out);
                     kind = None;
                 }
-                // 非 ASCII 的符号（emoji）自成一个 token：描述里出现的符号也
-                // 应该能搜到，而不是被标点规则静默吞掉。
+                // Non-ASCII symbols (emoji) become their own token: a symbol in a
+                // description should be searchable, not silently swallowed.
                 if !c.is_ascii() && !c.is_whitespace() && !is_punct_like(c) {
                     push_unique(&mut out, c.to_string());
                 }
@@ -413,12 +427,12 @@ enum BufKind {
     Cjk,
 }
 
-/// 把缓冲成词/成段的内容落成 token。
+/// Flush the buffered word or run into tokens.
 fn flush_buf(buf: &mut Vec<char>, kind: BufKind, out: &mut Vec<String>) {
     match kind {
         BufKind::Word => {
             let word: String = buf.iter().collect::<String>().to_lowercase();
-            // 单个 ASCII 字母是噪声（a、i 会命中一切）。
+            // A single ASCII letter is noise (a or i would hit everything).
             if word.chars().count() >= 2 {
                 push_unique(out, word);
             }
@@ -427,7 +441,7 @@ fn flush_buf(buf: &mut Vec<char>, kind: BufKind, out: &mut Vec<String>) {
             if buf.len() == 1 {
                 push_unique(out, buf[0].to_string());
             } else {
-                // len 已确认 >= 2，windows(2) 不会空切片。
+                // len is known >= 2, so windows(2) never slices empty.
                 for pair in buf.windows(2) {
                     push_unique(out, pair.iter().collect::<String>());
                 }
@@ -463,34 +477,34 @@ mod tests {
         vec![
             tool(
                 "read_file",
-                "读取文件内容，按行返回",
+                "\u{8bfb}\u{53d6}\u{6587}\u{4ef6}\u{5185}\u{5bb9}\u{ff0c}\u{6309}\u{884c}\u{8fd4}\u{56de}",
                 &["read", "file", "io"],
                 true,
             ),
             tool(
                 "grep_files",
-                "在仓库中搜索文本或正则",
+                "\u{5728}\u{4ed3}\u{5e93}\u{4e2d}\u{641c}\u{7d22}\u{6587}\u{672c}\u{6216}\u{6b63}\u{5219}",
                 &["search", "grep"],
                 true,
             ),
             tool(
                 "run_shell",
-                "运行 shell 命令与测试",
+                "\u{8fd0}\u{884c} shell \u{547d}\u{4ee4}\u{4e0e}\u{6d4b}\u{8bd5}",
                 &["run", "shell", "test"],
                 true,
             ),
             tool(
                 "apply_patch",
-                "写入或编辑文件，多文件多块补丁",
+                "\u{5199}\u{5165}\u{6216}\u{7f16}\u{8f91}\u{6587}\u{4ef6}\u{ff0c}\u{591a}\u{6587}\u{4ef6}\u{591a}\u{5757}\u{8865}\u{4e01}",
                 &["write", "edit", "patch"],
                 true,
             ),
-            tool("write_file", "创建文件并写入内容", &["write", "file"], true),
-            tool("fetch_page", "读取网页并抽取正文", &["web", "http"], true),
-            // 隐藏：旧名，靠别名指向新工具。
-            tool("edit_file", "编辑文件（旧名）", &["edit"], false),
-            tool("smart_test", "智能运行测试", &["test"], false),
-            tool("legacy_scan", "旧版扫描器，已被移除", &["scan"], false),
+            tool("write_file", "\u{521b}\u{5efa}\u{6587}\u{4ef6}\u{5e76}\u{5199}\u{5165}\u{5185}\u{5bb9}", &["write", "file"], true),
+            tool("fetch_page", "\u{8bfb}\u{53d6}\u{7f51}\u{9875}\u{5e76}\u{62bd}\u{53d6}\u{6b63}\u{6587}", &["web", "http"], true),
+            // Hidden: old names, aliased to new tools.
+            tool("edit_file", "\u{7f16}\u{8f91}\u{6587}\u{4ef6}\u{ff08}\u{65e7}\u{540d}\u{ff09}", &["edit"], false),
+            tool("smart_test", "\u{667a}\u{80fd}\u{8fd0}\u{884c}\u{6d4b}\u{8bd5}", &["test"], false),
+            tool("legacy_scan", "\u{65e7}\u{7248}\u{626b}\u{63cf}\u{5668}\u{ff0c}\u{5df2}\u{88ab}\u{79fb}\u{9664}", &["scan"], false),
         ]
     }
 
@@ -510,7 +524,7 @@ mod tests {
 
     #[test]
     fn name_prefix_beats_description() {
-        // run 前缀命中 run_shell；别的工具只在描述/标签里擦到边。
+        // the run prefix hits run_shell; other tools only graze description/tag.
         let hits = search("run", &corpus(), &aliases(), 10);
         assert_eq!(hits.first().map(|h| h.name.as_str()), Some("run_shell"));
     }
@@ -523,25 +537,25 @@ mod tests {
 
     #[test]
     fn description_match_is_found() {
-        let hits = search("正则", &corpus(), &aliases(), 10);
+        let hits = search("\u{6b63}\u{5219}", &corpus(), &aliases(), 10);
         assert_eq!(names(&hits), vec!["grep_files".to_string()]);
     }
 
     #[test]
     fn chinese_bigram_matches_description() {
-        // 读取/取文/文件 三个 bigram 都在 read_file 的描述里。
-        let hits = search("读取文件", &corpus(), &aliases(), 10);
+        // The three CJK bigrams of "read file" all appear in the read_file description here.
+        let hits = search("\u{8bfb}\u{53d6}\u{6587}\u{4ef6}", &corpus(), &aliases(), 10);
         assert_eq!(hits.first().map(|h| h.name.as_str()), Some("read_file"));
         assert!(
             hits.iter().any(|h| h.name == "apply_patch"),
-            "文件 也应弱命中: {:?}",
+            "the shared bigram should also match weakly: {:?}",
             names(&hits)
         );
     }
 
     #[test]
     fn mixed_chinese_and_english() {
-        let hits = search("运行 test", &corpus(), &aliases(), 10);
+        let hits = search("\u{8fd0}\u{884c} test", &corpus(), &aliases(), 10);
         assert_eq!(hits.first().map(|h| h.name.as_str()), Some("run_shell"));
     }
 
@@ -573,7 +587,7 @@ mod tests {
 
     #[test]
     fn limit_truncates_results() {
-        let hits = search("文件", &corpus(), &aliases(), 2);
+        let hits = search("\u{6587}\u{4ef6}", &corpus(), &aliases(), 2);
         assert_eq!(hits.len(), 2);
     }
 
@@ -586,7 +600,7 @@ mod tests {
     fn empty_query_never_returns_everything() {
         assert!(search("", &corpus(), &aliases(), 50).is_empty());
         assert!(search("   ", &corpus(), &aliases(), 50).is_empty());
-        assert!(search("!!! ，。", &corpus(), &aliases(), 50).is_empty());
+        assert!(search("!!! \u{ff0c}\u{3002}", &corpus(), &aliases(), 50).is_empty());
     }
 
     #[test]
@@ -604,8 +618,8 @@ mod tests {
         let hidden = hits
             .iter()
             .find(|h| h.name == "edit_file")
-            .expect("旧名应被搜出来");
-        assert!(hidden.hidden, "隐藏工具必须打标记");
+            .expect("the old name should be found");
+        assert!(hidden.hidden, "a hidden tool must be flagged");
         assert_eq!(hidden.replacement.as_deref(), Some("apply_patch"));
         let text = format_hits(&hits);
         assert!(text.contains("hidden"), "{text}");
@@ -618,7 +632,7 @@ mod tests {
         let hidden = hits
             .iter()
             .find(|h| h.name == "legacy_scan")
-            .expect("无别名的隐藏工具也应被搜到");
+            .expect("a hidden tool without alias should also be found");
         assert!(hidden.hidden);
         assert_eq!(hidden.replacement, None);
         let text = format_hits(&hits);
@@ -629,30 +643,30 @@ mod tests {
     fn hidden_never_displaces_an_exposed_hit() {
         let hits = search("edit_file", &corpus(), &aliases(), 1);
         assert_eq!(hits.len(), 1);
-        assert!(!hits[0].hidden, "隐藏工具不能占用 exposed 的槽位");
+        assert!(!hits[0].hidden, "a hidden tool must not take an exposed slot");
     }
 
     #[test]
     fn weak_hidden_match_is_not_appended() {
-        // smart_test 只在描述里命中「智能」，达不到前缀级强度。
-        let hits = search("智能", &corpus(), &aliases(), 10);
+        // smart_test matches only in the description, below prefix strength.
+        let hits = search("\u{667a}\u{80fd}", &corpus(), &aliases(), 10);
         assert!(
             !hits.iter().any(|h| h.name == "smart_test"),
-            "弱命中的隐藏工具不该出现: {:?}",
+            "a weakly matched hidden tool must not appear: {:?}",
             names(&hits)
         );
     }
 
     #[test]
     fn format_is_one_line_per_hit() {
-        let hits = search("文件", &corpus(), &aliases(), 10);
+        let hits = search("\u{6587}\u{4ef6}", &corpus(), &aliases(), 10);
         assert!(!hits.is_empty());
         let text = format_hits(&hits);
         assert_eq!(text.lines().count(), hits.len());
         for hit in &hits {
             assert!(
                 text.contains(&format!("{} — ", hit.name)),
-                "每行应当以「名字 — 」开头"
+                "each line should start with the name and a separator"
             );
         }
     }
@@ -662,7 +676,7 @@ mod tests {
         let hits: Vec<Hit> = (0..40)
             .map(|i| Hit {
                 name: format!("very_long_tool_name_number_{i}_padding_padding"),
-                description: "描述".repeat(120),
+                description: "\u{63cf}\u{8ff0}".repeat(120),
                 score: 10,
                 hidden: false,
                 replacement: None,
@@ -671,10 +685,10 @@ mod tests {
         let text = format_hits(&hits);
         assert!(
             text.chars().count() <= MAX_FORMAT_CHARS,
-            "总长 {} 超过上限",
+            "total length {} exceeds the cap",
             text.chars().count()
         );
-        assert!(!text.is_empty(), "至少保留第一条完整行");
+        assert!(!text.is_empty(), "the first complete line must be kept");
     }
 
     #[test]
@@ -714,25 +728,25 @@ mod tests {
     fn description_newlines_are_flattened() {
         let hits = vec![Hit {
             name: "multi".to_string(),
-            description: "第一行\n第二行\t第三行".to_string(),
+            description: "\u{7b2c}\u{4e00}\u{884c}\n\u{7b2c}\u{4e8c}\u{884c}\t\u{7b2c}\u{4e09}\u{884c}".to_string(),
             score: 1,
             hidden: false,
             replacement: None,
         }];
         let text = format_hits(&hits);
-        assert_eq!(text.lines().count(), 1, "换行必须被压平: {text}");
+        assert_eq!(text.lines().count(), 1, "newlines must be flattened: {text}");
     }
 
     #[test]
     fn unicode_descriptions_match() {
-        let tools = vec![tool("cafe_tool", "读取 café 配置", &["unicode"], true)];
+        let tools = vec![tool("cafe_tool", "\u{8bfb}\u{53d6} caf\u{e9} \u{914d}\u{7f6e}", &["unicode"], true)];
         let hits = search("CAFÉ", &tools, &[], 10);
-        assert_eq!(hits.len(), 1, "重音字母应大小写不敏感地命中");
+        assert_eq!(hits.len(), 1, "accented letters must match case-insensitively");
     }
 
     #[test]
     fn emoji_in_description_is_searchable() {
-        let tools = vec![tool("rocket", "🚀 deploy 发布构建", &["deploy"], true)];
+        let tools = vec![tool("rocket", "\u{1f680} deploy \u{53d1}\u{5e03}\u{6784}\u{5efa}", &["deploy"], true)];
         let hits = search("🚀", &tools, &[], 10);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "rocket");
@@ -742,8 +756,8 @@ mod tests {
     #[test]
     fn exact_beats_prefix_for_aliased_names() {
         let tools = vec![
-            tool("write_file", "创建文件", &["write"], true),
-            tool("write_many", "批量创建文件", &["write"], true),
+            tool("write_file", "\u{521b}\u{5efa}\u{6587}\u{4ef6}", &["write"], true),
+            tool("write_many", "\u{6279}\u{91cf}\u{521b}\u{5efa}\u{6587}\u{4ef6}", &["write"], true),
         ];
         let hits = search("write_file", &tools, &[], 10);
         assert_eq!(hits.first().map(|h| h.name.as_str()), Some("write_file"));
@@ -755,13 +769,13 @@ mod tests {
 
     #[test]
     fn tokenizer_bigrams_dedup_and_caps() {
-        let tokens = tokenize("读取文件，读取文件");
-        assert!(tokens.contains(&"读取".to_string()));
-        assert!(tokens.contains(&"文件".to_string()));
+        let tokens = tokenize("\u{8bfb}\u{53d6}\u{6587}\u{4ef6}\u{ff0c}\u{8bfb}\u{53d6}\u{6587}\u{4ef6}");
+        assert!(tokens.contains(&"\u{8bfb}\u{53d6}".to_string()));
+        assert!(tokens.contains(&"\u{6587}\u{4ef6}".to_string()));
         let mut unique = tokens.clone();
         unique.sort();
         unique.dedup();
-        assert_eq!(unique.len(), tokens.len(), "token 必须去重: {tokens:?}");
+        assert_eq!(unique.len(), tokens.len(), "tokens must be deduplicated: {tokens:?}");
 
         let long = "a b c d e f g h i j k l m n o p q r s t u v w x y z alpha";
         assert!(tokenize(long).len() <= MAX_TOKENS);

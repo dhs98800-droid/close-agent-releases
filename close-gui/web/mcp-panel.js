@@ -172,9 +172,27 @@
     var badgeCls = phase === "connected" ? "ok" : (phase === "failed" ? "fail" : (phase === "waiting_authorization" ? "auth" : (phase === "disabled" ? "off" : "")));
     row.appendChild(el("span", "mcp-badge " + badgeCls, phase));
     card.appendChild(row);
-    var meta = el("div", "mcp-meta", s.transport + " · " + (s.url || s.command || ""));
+    // v5.3.1 (T08): a server URL may carry a password and a header/env value
+    // is a credential by nature. The URL draws masked with a Reveal control;
+    // header and env values are never sent to the page, only their names.
+    var meta = el("div", "mcp-meta");
+    var metaText = s.transport + " · " + (s.url || s.command || "");
+    if (window.CloseLocalUx && CloseLocalUx.fillMaskedText) CloseLocalUx.fillMaskedText(meta, metaText);
+    else meta.textContent = metaText;
     card.appendChild(meta);
-    if (s.error) card.appendChild(el("div", "mcp-meta", t("mcp.error", { err: s.error })));
+    var secretNames = [];
+    (s.header_names || []).forEach(function (n) { secretNames.push("header " + n); });
+    (s.env_names || []).forEach(function (n) { secretNames.push("env " + n); });
+    if (secretNames.length) {
+      card.appendChild(el("div", "mcp-meta mcp-credentials", t("mcp.credentialsHidden", { names: secretNames.join(", ") })));
+    }
+    if (s.error) {
+      var errLine = el("div", "mcp-meta");
+      var errText = t("mcp.error", { err: s.error });
+      if (window.CloseLocalUx && CloseLocalUx.fillMaskedText) CloseLocalUx.fillMaskedText(errLine, errText);
+      else errLine.textContent = errText;
+      card.appendChild(errLine);
+    }
     var actions = el("div", "mcp-row"); actions.style.marginTop = "6px";
     actions.appendChild(btn(s.enabled ? t("mcp.disable") : t("mcp.enable"), "", function () {
       api("POST", "/api/mcp/servers/" + encodeURIComponent(s.name) + (s.enabled ? "/disable" : "/enable"), {}).then(function (j) {

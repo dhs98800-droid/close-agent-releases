@@ -43,7 +43,12 @@ pub(super) fn resolve_dot_segments(path: &str) -> Vec<&str> {
     out
 }
 
-pub(super) fn path_is_under_attachments(candidate: &str, att: &str) -> bool {
+/// True when the (already normalized) candidate points inside the
+/// directory `dir` - either the directory itself or something below it.
+///
+/// `..` segments are resolved first, so a path cannot borrow an exemption by
+/// walking out of the directory it names.
+pub(super) fn path_is_under_dir(candidate: &str, dir: &str) -> bool {
     let trimmed = candidate.trim_matches(|c| {
         matches!(
             c,
@@ -54,19 +59,23 @@ pub(super) fn path_is_under_attachments(candidate: &str, att: &str) -> bool {
         return false;
     }
     let resolved = resolve_dot_segments(trimmed).join("/");
-    resolved == att || resolved.starts_with(&format!("{att}/"))
+    resolved == dir || resolved.starts_with(&format!("{dir}/"))
 }
 
-pub(super) fn under_attachments(norm: &str) -> bool {
+/// True when the (already normalized) path points inside one of the data
+/// directory's own subtrees.
+///
+/// `leaf` is the subdirectory name under the data root.
+fn under_data_subtree(norm: &str, leaf: &str) -> bool {
     let root = crate::journal::data_root();
     let root_norm = normalize(&root.to_string_lossy());
     if root_norm.is_empty() {
         return false;
     }
-    let att = format!("{root_norm}/attachments");
+    let dir = format!("{root_norm}/{leaf}");
     // A direct path argument: normalize .. before comparing, so
     // attachments/../plans/... cannot borrow the attachment exemption.
-    if path_is_under_attachments(norm, &att) {
+    if path_is_under_dir(norm, &dir) {
         return true;
     }
     // Shell commands / mixed text: inspect each path-like token, still after
@@ -95,11 +104,30 @@ pub(super) fn under_attachments(norm: &str) -> bool {
             continue;
         }
         let candidate = token.rsplit_once('=').map(|(_, v)| v).unwrap_or(token);
-        if candidate.contains(&att) && path_is_under_attachments(candidate, &att) {
+        if candidate.contains(&dir) && path_is_under_dir(candidate, &dir) {
             return true;
         }
     }
     false
+}
+
+/// True when the (already normalized) path points inside the data dir's
+/// `attachments/` subtree - the user's UPLOADED files. These are not the
+/// agent's bookkeeping; the runtime explicitly tells the model to read them,
+/// so read-only tools must be able to reach them.
+pub(super) fn under_attachments(norm: &str) -> bool {
+    under_data_subtree(norm, "attachments")
+}
+
+/// v5.3.1: true when the (already normalized) path points inside the LOCAL
+/// archive of oversized tool outputs (`<data>/tool-outputs/`).
+///
+/// The archive holds the text a tool printed, so the conversation can keep
+/// only a summary plus a reference. A read-only tool must be able to read
+/// that file back - exactly like the attachments subtree - while every other
+/// tool stays blocked.
+pub(super) fn under_tool_outputs(norm: &str) -> bool {
+    under_data_subtree(norm, crate::tool_output_archive::ARCHIVE_DIR_NAME)
 }
 
 /// The user's home directory, normalized. `HOME` is the POSIX spelling,
@@ -428,6 +456,13 @@ pub(super) fn hits_close_data(tool: &str, text: &str) -> bool {
         for alias in &aliases {
             if variant.contains(alias.as_str()) {
                 if under_attachments(variant) && is_read_tool(tool) {
+                    continue;
+                }
+                // v5.3.1: the local archive of oversized tool outputs. A
+                // read-only tool may read an archived output back - that is
+                // the whole point of the archive. Every other tool stays
+                // blocked, so the agent cannot rewrite or delete it.
+                if under_tool_outputs(variant) && is_read_tool(tool) {
                     continue;
                 }
                 return true;

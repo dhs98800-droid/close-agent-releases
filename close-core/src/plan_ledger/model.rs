@@ -138,11 +138,11 @@ impl Want {
         // weakest tier by accident.
         const VERIFY: &[&str] = &[
             "test", "run", "build", "compile", "verify", "check", "lint", "clippy", "pytest",
-            "cargo", "npm", "tsc", "make", "exec", "编译", "验证", "运行", "构建", "跑",
+            "cargo", "npm", "tsc", "make", "exec", "\u{7f16}\u{8bd1}", "\u{9a8c}\u{8bc1}", "\u{8fd0}\u{884c}", "\u{6784}\u{5efa}", "\u{8dd1}",
         ];
         const READ: &[&str] = &[
             "read", "inspect", "look", "search", "grep", "find", "review", "audit", "analyse",
-            "analyze", "读取", "查看", "搜索", "审查", "分析",
+            "analyze", "\u{8bfb}\u{53d6}", "\u{67e5}\u{770b}", "\u{641c}\u{7d22}", "\u{5ba1}\u{67e5}", "\u{5206}\u{6790}",
         ];
         if VERIFY.iter().any(|k| c.contains(k)) {
             return Want::Command;

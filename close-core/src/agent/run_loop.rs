@@ -27,6 +27,10 @@ impl Agent {
         mut messages: Vec<ChatMessage>,
         initial_vision: Option<crate::provider::VisionContent>,
     ) -> anyhow::Result<AgentOutcome> {
+        // v5.3.1: remember the starting transcript immediately, so even an
+        // early error (provider missing, context too small) still leaves the
+        // caller able to continue the conversation.
+        *self.last_turn_transcript.lock() = Some(messages.clone());
         // v4.5.0: wrong-tool guidance must only recommend capability-gated
         // `read_media` when this run's model declares audio/video input.
         crate::tool_guidance::set_media_input_enabled(
@@ -257,6 +261,11 @@ impl Agent {
         // "the model answers in prose instead of calling a tool" failure: the
         // run must end VISIBLY instead of growing forever.
         let mut idle_rounds: usize = 0;
+        // v5.3.1 (B-05): consecutive tool-free rounds that produced a SHORT but
+        // non-empty visible reply without [DONE]. One nudge is allowed; the
+        // second consecutive short reply settles as the model's answer instead
+        // of being mislabelled "no visible output" by the no-progress guard.
+        let mut short_text_rounds: usize = 0;
         // v1.0.57: how many times we auto-continued a turn truncated by the
         // provider's output-token limit (`finish_reason == "length"`). Bounded so
         // a stuck model cannot loop forever; hitting the bound ends the run with
@@ -326,6 +335,13 @@ impl Agent {
         // v3.1.2 (P2-2): the doom-loop breaker must close the TURN, not only
         // the current call batch. Set when the second repeat is rejected.
         let mut doom_stop = false;
+        // v5.3.1: observable progress for this turn (Cruise Mode). Set when a
+        // mutating call really changed files, a command produced a new result or
+        // a changed exit code, or a tool returned a result not seen earlier in
+        // this turn. Repeated identical failures are not progress.
+        let mut progress_observed = false;
+        let mut command_exit_codes: std::collections::HashMap<String, i32> =
+            std::collections::HashMap::new();
         // v3.0.6: the loop ledger. It counts (call, identical observation) pairs
         // for EVERY tool — read-only included — and persists them per session,
         // so a count survives a compaction and even a turn boundary. DeLoop
@@ -1619,7 +1635,7 @@ impl Agent {
                     // here; a reply that carries the marker AND tool calls is refused
                     // and settles in the branch below (the marker used to be ignored so
                     // the calls could run and the loop could continue — the bug the
-                    // user hit as "DONE 之后它还在干活").
+                    // user saw as "still working after DONE").
                     let verdict = crate::verdict::completion_verdict(&turn_text);
                     if verdict == crate::verdict::CompletionVerdict::Done
                         && tool_calls.is_empty()
@@ -1713,8 +1729,8 @@ impl Agent {
                     // Before this branch existed, a reply that carried the marker *and*
                     // tool calls ran those calls and continued the loop: the model had
                     // said it was finished, and the harness then started another round
-                    // and issued another model request. That is the "说完 [DONE] 它还在
-                    // 干活" symptom — the marker was a line in the log, not a stop.
+                    // and issued another model request. That is the "still working
+                    // after saying [DONE]" symptom -- the marker was a line in the log,
                     //
                     // The contract now matches what the prompt tells the model: once the
                     // marker is the last line of a reply, the turn is over. The pending
@@ -1825,6 +1841,7 @@ impl Agent {
                         // A truncated turn (`finish_reason == "length"`) is not a
                         // finished answer either: auto-continue it, bounded.
                         if turn_truncated {
+                            short_text_rounds = 0;
                             truncation_count += 1;
                             if turn_text.trim().is_empty() && tool_calls.is_empty() {
                                 consecutive_empty_length += 1;
@@ -1895,6 +1912,31 @@ impl Agent {
                         let reasoning_only =
                             turn_text.trim().is_empty() && !turn_reasoning.trim().is_empty();
                         let empty_turn = turn_text.trim().is_empty() && tool_calls_total == 0;
+                        let visible_chars = turn_text.trim().chars().count();
+                        let short_visible_reply = visible_chars > 0
+                            && visible_chars < NO_PROGRESS_MIN_TEXT
+                            && !zero_tool_impl
+                            && !turn_evidence.has_unrecovered_failure();
+                        if short_visible_reply {
+                            short_text_rounds += 1;
+                        } else {
+                            short_text_rounds = 0;
+                        }
+                        if short_visible_reply && short_text_rounds >= 2 {
+                            // v5.3.1 (B-05): the model already answered with
+                            // visible text and ignored the one nudge. Settle on
+                            // the answer as given; no false "no output" note.
+                            tracing::info!(
+                                steps = steps,
+                                chars = visible_chars,
+                                "short visible answer without [DONE]; settling after one nudge"
+                            );
+                            outcome = TurnOutcome::Settled;
+                            phase = AgentPhase::Settled;
+                            ended_by = "answered".to_string();
+                            claim = Terminal::Done;
+                            break;
+                        }
 
                         nudge_count += 1;
                         outcome = TurnOutcome::Nudged;
@@ -2006,8 +2048,10 @@ impl Agent {
                     let round_tool_call_count = tool_calls.len();
                     let mut response_tool_calls = tool_calls;
                     // v1.0.104 (audit **C-09**): the model acted — the idle budget is
-                    // refreshed.
+                    // refreshed. A real tool call also breaks any run of short
+                    // text-only replies.
                     idle_rounds = 0;
+                    short_text_rounds = 0;
                     // P1.1 (tool-name repair): a
                     // tool name that only differs by case is auto-repaired before
                     // execution. Genuinely unknown names fall through to a helpful
@@ -2493,10 +2537,10 @@ impl Agent {
                         // (tool, args) pair already ran this turn. Only duplicate-only
                         // rounds count as unproductive, so reading NEW files stays
                         // progress.
-                        if recent_calls
+                        let call_was_duplicate = recent_calls
                             .iter()
-                            .any(|c| c.0 == call.name && c.1 == args_json)
-                        {
+                            .any(|c| c.0 == call.name && c.1 == args_json);
+                        if call_was_duplicate {
                             round_duplicate_calls += 1;
                         }
                         recent_calls.push((call.name.clone(), args_json.clone()));
@@ -2938,7 +2982,7 @@ impl Agent {
                             }
                             // v3.0.3 B-01: the row's +N/-M, measured from the journal's
                             // own before-backup and the file on disk now. A new file is
-                            // "新文件" (added = its lines, removed = 0); a pair that
+                            // "new file" (added = its lines, removed = 0); a pair that
                             // cannot be read carries the reason instead of a number
                             // nobody measured.
                             for c in changes.iter_mut() {
@@ -2962,7 +3006,11 @@ impl Agent {
                             // v1.1 (G): the very same diff is this turn's FILE
                             // evidence — a real path, and 0/0 line counts because the
                             // journal snapshot does not carry them.
+                            let files_before = turn_evidence.file_count();
                             turn_evidence.record_journal(&call.name, &changes);
+                            if turn_evidence.file_count() > files_before {
+                                progress_observed = true;
+                            }
                             // v3.0.6 (D-01): one line per mutating call, so a ledger
                             // that recorded NOTHING can be told apart from one that was
                             // never asked. tools/journal scope logs the before side.
@@ -3043,13 +3091,34 @@ impl Agent {
                         }
                         // v1.1 (G): an exec-class call is COMMAND evidence, with the
                         // child's real exit status when it printed one.
-                        turn_evidence.record_command(command_run_for(
+                        let command_run = command_run_for(
                             &call.name,
                             &call.arguments,
                             ok,
                             &result.1,
                             false,
-                        ));
+                        );
+                        if let Some(run) = command_run.as_ref() {
+                            if !run.skipped {
+                                match command_exit_codes.get(&run.command) {
+                                    Some(&prev) if prev != run.exit_code => {
+                                        progress_observed = true;
+                                    }
+                                    Some(_) => {}
+                                    None => {
+                                        progress_observed = true;
+                                    }
+                                }
+                                command_exit_codes.insert(run.command.clone(), run.exit_code);
+                            }
+                        }
+                        turn_evidence.record_command(command_run);
+                        // v5.3.1: a new tool result (not a repeated identical call)
+                        // counts as observable progress; repeated identical failures
+                        // stay out so a doomed loop cannot reset the stall counter.
+                        if ok && !call_was_duplicate && !result.1.trim().is_empty() {
+                            progress_observed = true;
+                        }
                         // v1.0.72 (audit P0-1): a round "changed the workspace" only
                         // when a side-effecting tool actually succeeded.
                         if ok && mutates {
@@ -3441,7 +3510,7 @@ impl Agent {
                 let settled_normally = !cancelled
                     && matches!(
                         ended_by.as_str(),
-                        "marker" | "verdict" | "evidence" | "tool_failure" | "strategy_exhausted"
+                        "marker" | "verdict" | "evidence" | "tool_failure" | "strategy_exhausted" | "answered"
                     );
                 if settled_normally {
                     // Serial `agent/turn-stopping` extension point: no `next`. A
@@ -3635,6 +3704,10 @@ impl Agent {
                 }
             }
         }
+        // v5.3.1: publish the partial transcript BEFORE propagating a loop
+        // error. A provider failure after ten tool calls used to return Err
+        // with the work discarded; the next "continue" saw an empty history.
+        *self.last_turn_transcript.lock() = Some(transcript_messages(messages.clone()));
         loop_result?;
 
         // P25 task 1: log how the loop converged (asserted by tests).
@@ -3755,6 +3828,7 @@ impl Agent {
                 steps,
                 duration_ms: start.elapsed().as_millis() as u64,
                 tool_calls: tool_calls_total,
+                progress: progress_observed,
                 cancelled: true,
                 outcome,
                 usage: last_usage,
@@ -3822,6 +3896,7 @@ impl Agent {
             steps,
             duration_ms: start.elapsed().as_millis() as u64,
             tool_calls: tool_calls_total,
+            progress: progress_observed,
             cancelled: false,
             outcome,
             usage: last_usage,

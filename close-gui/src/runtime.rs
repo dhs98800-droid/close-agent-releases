@@ -36,8 +36,8 @@ fn touch_activity(state: &ServerState) {
 /// v3.0.5 (B-16): the executor model is GLOBAL. The session-bound profile
 /// used to win here, so switching conversations changed the model while the
 /// advisor (which has always been global) stayed put - and in the worst case
-/// the advisor ended up being the worker. The user's words were「设一次，所有
-/// 对话都一样」: one model for the whole app, and the advisor in the same
+/// the advisor ended up being the worker. The user's words were "set it once, and
+/// every conversation is the same": one model for the whole app, and the advisor in the same
 /// scope. The session binding is still in the table (a later, explicit
 /// "this conversation only" action may use it), but it no longer decides
 /// which model runs.
@@ -222,9 +222,35 @@ fn resolve_reasoning_with(
     }
 }
 
-/// P14 task 2: read the configured context window (tokens).
+/// v5.3.1: provider-id -> Config::for_provider view. Runtime ids may carry the
+/// `profile:` prefix (resolve_session_profile returns `profile:<name>`), while
+/// Config::for_provider takes the bare profile name / `user-model` / provider id.
+fn config_for_provider(
+    cfg: &close_core::config::Config,
+    provider_id: &str,
+) -> close_core::config::Config {
+    let id = provider_id.strip_prefix("profile:").unwrap_or(provider_id);
+    cfg.for_provider(id)
+}
+
+/// v5.3.1: context window of the provider that actually serves the turn.
+fn context_window_for_provider(
+    cfg: &close_core::config::Config,
+    provider_id: &str,
+) -> u64 {
+    config_for_provider(cfg, provider_id).context_window()
+}
+
+/// P14 task 2: read the configured context window (tokens), resolved through
+/// Config::for_provider for the active profile (v5.3.1: the top-bar/snapshot
+/// window must match the model actually in use, not only the legacy [model]).
 fn context_window_from_config() -> u64 {
-    close_core::config::Config::load_auto().context_window()
+    let cfg = close_core::config::Config::load_auto();
+    let pid = cfg
+        .active_profile_ref()
+        .map(|p| format!("profile:{}", p.name))
+        .unwrap_or_else(|| "user-model".to_string());
+    context_window_for_provider(&cfg, &pid)
 }
 
 /// P21 task 1: extract the plan path from a `[PLAN_COMPLETE: path]` marker.
@@ -995,6 +1021,18 @@ async fn run_worker(
                 attachments,
                 already_persisted,
             } => {
+                // v5.3.1: a synthetic Cruise continuation is marked by task id.
+                // If Cruise was switched off while the command was queued, or
+                // the conversation is busy again, drop it instead of starting
+                // or steering a turn.
+                let cruise_synthetic = state.take_cruise_pending(&task_id);
+                if cruise_synthetic
+                    && (!state.db.session_cruise(&session_id).unwrap_or(false)
+                        || state.cruise_chain_paused(&session_id))
+                {
+                    tracing::info!(task_id = %task_id, session = %session_id, "cruise continuation dropped: Cruise is off or paused");
+                    continue;
+                }
                 // T1-4: concurrency is per-SESSION. A different conversation
                 // starts immediately; the same conversation steers (FIFO), as
                 // before. This replaces the old global `busy` serialization.
@@ -1002,6 +1040,18 @@ async fn run_worker(
                 let cancel_token = match kernel.begin(&scope) {
                     Some(t) => t,
                     None => {
+                        if cruise_synthetic {
+                            // Never leave a chain marked "running" with no
+                            // round behind it: pause visibly so the user can
+                            // resume once the busy turn has settled.
+                            tracing::info!(task_id = %task_id, session = %session_id, "cruise continuation skipped: session busy");
+                            state.cruise_pause(
+                                &session_id,
+                                "busy",
+                                Some("Cruise paused: the conversation was busy. Resume to continue."),
+                            );
+                            continue;
+                        }
                         // v3.0.6 (I-27): the queue key is the SCOPE the turn
                         // registered under (the session id, or the task id when
                         // the caller named no session). Deriving it from the
@@ -1099,61 +1149,24 @@ async fn run_worker(
                     } else {
                         None
                     };
-                    // P30: context compression at 97% — summarize, save RAG file, reset.
+                    // v5.3.1: at high context pressure NEVER clear the stored
+                    // history. The old block deleted every non-system row and
+                    // replaced it with an 800-char system summary, losing the
+                    // real transcript. The token-budgeted compaction in
+                    // build_history_messages_with_window summarizes the head on
+                    // the next request and persists a compaction checkpoint; the
+                    // append-only history/log keeps every original row.
                     if snap.context_pct >= 97 && window > 0 {
-                        drop(snap);
-                        let hist = state.history_for(&session_id);
-                        if hist.len() > 4 {
-                            let _conversation: String = hist.iter()
-                                .filter(|e| e.role != "system")
-                                .map(|e| format!("[{}]\n{}", e.role, e.content))
-                                .collect::<Vec<_>>()
-                                .join("\n\n");
-                            // Mechanical summary: extract key facts from history.
-                            let mut summary = String::from("# Context compression summary\n\n");
-                            let mut facts = String::new();
-                            for e in &hist {
-                                if e.role == "system" { continue; }
-                                let line = match e.role.as_str() {
-                                    "user" => {
-                                        let first = e.content.lines().next().unwrap_or("");
-                                        let short = if first.chars().count() > 80 {
-                                            first.chars().take(77).collect::<String>() + "..."
-                                        } else { first.to_string() };
-                                        format!("- User: {}", short)
-                                    }
-                                    "assistant" => {
-                                        let first = e.content.lines().next().unwrap_or("");
-                                        let short = if first.chars().count() > 80 {
-                                            first.chars().take(77).collect::<String>() + "..."
-                                        } else { first.to_string() };
-                                        format!("- Assistant: {}", short)
-                                    }
-                                    _ => continue,
-                                };
-                                if facts.chars().count() + line.chars().count() + 4 > 800 { break; }
-                                facts.push_str(&line);
-                                facts.push('\n');
-                            }
-                            summary.push_str(&facts);
-                            summary.push_str(&format!("\n---\n*compressed at: {}*\n*original tokens: {} / {}*\n", crate::now_iso(), tokens, window));
-                            // Save RAG file per session.
-                            let rag_dir = close_core::journal::data_root().join("rag");
-                            let _ = std::fs::create_dir_all(&rag_dir);
-                            let rag_path = rag_dir.join(format!("{}.md", session_id));
-                            if let Err(e) = std::fs::write(&rag_path, &summary) {
-                                tracing::warn!(error = %e, "failed to write RAG file");
-                            }
-                            // Clear history except system messages, inject summary.
-                            state.clear_history_except_system(&session_id);
-                            state.push_history_to(&session_id, "system", format!("[Context compression summary, see rag/{}.md]\n{}", session_id, summary), None);
-                            // Reset context_pct.
-                            let mut snap = state.snapshot.lock();
-                            snap.context_pct = 0;
-                            snap.retained_rounds = 0;
-                            snap.summary_text = Some("Context compressed, RAG saved".into());
-                            tracing::info!(session = %session_id, "context compressed at 97%, RAG saved");
-                        }
+                        tracing::info!(
+                            session = %session_id,
+                            tokens = tokens,
+                            window = window,
+                            rows = hist.len(),
+                            "context above 97%; history kept, next request uses token-budgeted compaction"
+                        );
+                        snap.summary_text = Some(format!(
+                            "active {tokens} tok / {window} (over 97%; history retained, next request compacts older rounds)"
+                        ));
                     }
                 }
                 state.broadcast(AgentEvent::StatusChanged {
@@ -1272,6 +1285,12 @@ async fn run_worker(
                     close_core::process_registry::request_cancel_task(&task);
                     close_core::process_registry::kill_processes_for_task(&task);
                 }
+                // v5.3.1: Stop pauses a live Cruise chain (resumable) instead
+                // of switching the mode off. Done AFTER the cancel tokens are
+                // set: the chain record is a database write, and a turn whose
+                // cleanup holds the write lock must still see the cancel flag
+                // the moment it reads it.
+                state.cruise_pause_on_stop(&session);
                 tracing::info!(session = %session, cancelled = ok, "per-session cancel requested");
                 continue;
             }
@@ -1324,6 +1343,10 @@ async fn run_worker(
                 let running = kernel.running_sessions();
                 for s in &running {
                     kernel.cancel(s);
+                    // v5.3.1: a Stop pauses every live Cruise chain; no
+                    // automatic round starts while paused, and the user can
+                    // resume the conversation they meant to finish.
+                    state.cruise_pause_on_stop(s);
                 }
                 close_core::process_registry::request_cancel();
                 // v1.0.123: Stop is for USER turns. Processes owned by a
@@ -1636,10 +1659,44 @@ fn run_one_task_blocking(
         video_enabled,
         audio_enabled,
     );
+    // v5.3.1: budget, prompt contract and wire follow the provider that was
+    // actually resolved for this turn (Config::for_provider), not the global
+    // [model] snapshot. A profile switch between turns must move every number.
+    let provider_cfg = config_for_provider(&cfg, &provider_id);
+    let wire_api = provider_cfg.effective_wire_api();
+    let context_window = provider_cfg.context_window() as usize;
+    let provider_caps = {
+        let active = provider_cfg.active_profile_ref();
+        let probe_base = active
+            .map(|p| p.base_url.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| provider_cfg.model.as_ref().map(|m| m.base_url.clone()).unwrap_or_default());
+        let probe_model = active
+            .map(|p| p.model.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| provider_cfg.model.as_ref().map(|m| m.model_name.clone()).unwrap_or_default());
+        close_core::capability::cached(&probe_base, &probe_model)
+    };
+    let provider_strategy = close_core::capability::strategy(
+        provider_caps.as_ref(),
+        context_window as u64,
+        provider_cfg.tools.context_thresholds(),
+    );
+    let context_thresholds = provider_strategy.thresholds;
+    let system_prompt = {
+        let m = provider_cfg.model.clone().unwrap_or_default();
+        let base_prompt = close_core::agent::build_system_prompt_for_wire(
+            m.autonomy_level,
+            &cwd,
+            &wire_api,
+        );
+        close_core::capability::shape_prompt(&base_prompt, &provider_strategy)
+    };
+
     // v3.0.5 (B-16): the advisor is resolved AFTER the worker, so the
     // self-review guard compares the two models that really run. When the
     // advisor points at the worker's own model the turn says so out loud
-    // ("顾问＝执行者，已跳过") and skips it - a fake self-review running
+    // ("advisor = executor, skipped") and skips it - a fake self-review running
     // behind the user's back is exactly what this defect was.
     let advisor = match close_core::advisor::resolve(&cfg, &worker_profile) {
         close_core::advisor::AdvisorStart::Ready(a) => Some(a),
@@ -1778,7 +1835,10 @@ fn run_one_task_blocking(
     // temperature, which the GUI used to leave at their defaults). Per-turn
     // resolution below overrides the fields this turn owns.
     let mut ac = AgentConfig::default();
-    ac.apply_config(&cfg);
+    ac.apply_config_for_provider(
+        &cfg,
+        provider_id.strip_prefix("profile:").unwrap_or(&provider_id),
+    );
     ac.max_steps = max_steps;
     ac.provider_id = provider_id.to_string();
     // v1.1 (P0-1/P0-3a): the profile's wire decides the prompt contract
@@ -1923,7 +1983,7 @@ fn run_one_task_blocking(
                     cancel_guard.store(true, Ordering::Relaxed);
                     st.broadcast(AgentEvent::Error {
                         task_id: Some(tid.clone()),
-                        message: "模型开始把工具日志当正文输出（走火入魔），已自动中止本回合".to_string(),
+                        message: "The model started printing tool logs as prose (runaway output); this turn was aborted automatically".to_string(),
                     });
                 }
             }
@@ -2194,7 +2254,7 @@ fn run_one_task_blocking(
             };
             // v3.1.1: persist AND broadcast the error text for a failed call.
             // Both used to be None, so the live card never entered the error
-            // display (output section labelled 输出 + no 建议 section) and a
+            // display (output section labelled Output + no Advice section) and a
             // replayed row had no error either while the CLI replay had one.
             st.finish_history_tool(
                 row,
@@ -2482,14 +2542,14 @@ fn run_one_task_blocking(
     if is_close && !is_close_summary {
         system_prompt.push_str(crate::close_ops::CLOSE_PROMPT);
     }
-    let budget = context_window_from_config();
+    let budget = provider_cfg.context_window();
     // P27: reserve for the model's max output when sizing the usable window
     // (min with a 20k buffer), so 8k/16k local models work.
     let max_output = {
-        let cfg = Config::load_auto();
         // v4.0.4: use the same 0 = unset sentinel as the request mapper so
         // `max_tokens = 0` does not collapse the reserve to one token.
-        cfg.model
+        provider_cfg
+            .model
             .as_ref()
             .and_then(|m| m.request_max_tokens())
             .map(|v| v as u64)
@@ -2619,8 +2679,51 @@ fn run_one_task_blocking(
     // v3.2: the turn's terminal reason and token usage for the event log.
     let turn_end_reason: String;
     let mut turn_end_usage: Option<serde_json::Value> = None;
+    // v5.3.1 (B-14): title generation is deferred until after the kernel and
+    // session turn are closed. It used to run synchronously in the Ok arm
+    // BEFORE kernel.end/state.end_turn, so a slow or hanging title endpoint
+    // kept the whole conversation "running".
+    let mut title_job: Option<(String, String, String)> = None;
+    // v5.3.1: what the settled round showed, for the Cruise decision at the
+    // end of this function (after the turn is closed and the scope is free).
+    // The ending comes from the core classifier and the progress signal is
+    // the turn's own evidence; the GUI adds no heuristics of its own.
+    let cruise_eval: Option<close_core::cruise::CruiseRoundFacts>;
     match outcome {
         Ok(agent_outcome) => {
+            let ending = close_core::cruise::classify_ending(
+                &agent_outcome.terminal,
+                agent_outcome.cancelled,
+                &agent_outcome.answer,
+                &agent_outcome.ended_by,
+            );
+            let files_changed = agent_outcome.evidence.files.len();
+            let commands_run = agent_outcome
+                .evidence
+                .commands
+                .iter()
+                .filter(|c| !c.skipped)
+                .count();
+            // A round closed by a convergence guard or a cap is conservative:
+            // only a real file change or a non-skipped command counts.
+            let mut progress = agent_outcome.progress;
+            if matches!(ending, close_core::cruise::RoundEnding::Unanswered)
+                && matches!(agent_outcome.ended_by.as_str(), "guard" | "cap")
+            {
+                progress = files_changed > 0 || commands_run > 0;
+            }
+            cruise_eval = Some(close_core::cruise::CruiseRoundFacts {
+                ending,
+                pending_work: false,
+                tool_calls: agent_outcome.tool_calls,
+                files_changed,
+                commands_run,
+                tokens: agent_outcome
+                    .total_prompt_tokens
+                    .saturating_add(agent_outcome.total_completion_tokens),
+                duration_ms: agent_outcome.duration_ms,
+                progress,
+            });
             // v3.0 R8-H1: the turn's SETTLED terminal decides the status. A run
             // that settled as Failed (a tool panicked, the provider refused)
             // used to be reported as "completed" here, so the one place a user
@@ -2762,7 +2865,7 @@ fn run_one_task_blocking(
             {
                 let mut snap = state.snapshot.lock();
                 let hist = state.history_for(&session);
-                let window = context_window_from_config();
+                let window = provider_cfg.context_window();
                 let tokens: u64 = hist.iter().map(|e| estimate_tokens(&e.content) as u64).sum();
                 snap.context_pct = if window > 0 {
                     ((tokens as f64 / window as f64).min(1.0) * 100.0) as u32
@@ -2882,7 +2985,7 @@ fn run_one_task_blocking(
             update_session_gist(state, &session, input);
 
             // v3.0 R4-B: the ending is part of the transcript, not only an event.
-            // Refreshing used to erase 本轮 · 失败 and leave just the raw error text.
+            // Refreshing used to erase "this turn · failed" and leave just the raw error text.
             // v3.0 R14-A (K-02): the evidence the verdict was decided on is the
             // same record: it is what makes a `failed` row say WHY it failed
             // instead of carrying the empty stub it used to.
@@ -2894,17 +2997,32 @@ fn run_one_task_blocking(
                 &agent_outcome.evidence,
             );
 
-            // P11 task 3: auto-generate a session title after the first turn.
-            maybe_generate_session_title(
-                state,
-                providers,
-                &provider_id,
-                &session,
-                input,
-                &agent_outcome.answer,
-            );
+            // P11 task 3 / v5.3.1 (B-14): queue the auto-title job; it runs in
+            // the background only after the turn is closed below.
+            title_job = Some((
+                provider_id.clone(),
+                input.to_string(),
+                agent_outcome.answer.clone(),
+            ));
         }
         Err(e) => {
+            // v5.3.1: an error turn ends (and switches off) Cruise unless it
+            // was really a cancel.
+            let was_cancelled = cancel_flag.load(Ordering::Relaxed);
+            cruise_eval = Some(close_core::cruise::CruiseRoundFacts {
+                ending: if was_cancelled {
+                    close_core::cruise::RoundEnding::Stopped
+                } else {
+                    close_core::cruise::RoundEnding::Failed
+                },
+                pending_work: false,
+                tool_calls: 0,
+                files_changed: 0,
+                commands_run: 0,
+                tokens: 0,
+                duration_ms: 0,
+                progress: false,
+            });
             turn_end_reason = if cancel_flag.load(Ordering::Relaxed) {
                 "cancelled".to_string()
             } else {
@@ -3026,10 +3144,112 @@ fn run_one_task_blocking(
     // stop reading as "busy".
     state.end_turn(scope);
 
+    // v5.3.1 (B-14): now that nobody can observe this turn as running, start
+    // the title job in the background. It carries its own strict request
+    // timeout and never delays the worker or the running state again.
+    if let Some((pid, first_input, answer)) = title_job {
+        maybe_generate_session_title(state, providers, &pid, &session, &first_input, &answer);
+    }
+
+    // v5.3.1: Cruise Mode. After the turn is fully settled and the session
+    // scope is free, ask the core state machine (decide_round) what the round
+    // meant and either continue with a queued user message / a neutral
+    // "Continue", or record and announce why the chain paused or finished.
+    if let Some(mut facts) = cruise_eval {
+        let cruise_on = !session.is_empty() && state.db.session_cruise(&session).unwrap_or(false);
+        tracing::info!(
+            session = %session,
+            ending = ?facts.ending,
+            cruise_on,
+            "cruise: round settled"
+        );
+        // A cancelled turn only settles here; the stop gesture already paused
+        // the chain (reason cancelled), so it must not touch a chain the user
+        // may have resumed since. A chain already paused (a control pause or
+        // another window's stop) is left as it is too.
+        if cruise_on
+            && !state.cruise_chain_paused(&session)
+            && !matches!(facts.ending, close_core::cruise::RoundEnding::Stopped)
+        {
+            let todo_open = state.db.last_todo_open(&session).unwrap_or(false);
+            facts.pending_work = close_core::cruise::has_pending_work(&session, todo_open);
+            let limits = crate::state::cruise_limits_now();
+            let result = state.cruise_decide_round(&session, &limits, &facts);
+            tracing::info!(
+                session = %session,
+                state = %result.state.as_wire(),
+                stop = ?result.stop_reason,
+                note = %result.note,
+                "cruise: decision"
+            );
+            match result.decision {
+                close_core::cruise::CruiseDecision::Continue { round } => {
+                    let new_task = uuid::Uuid::new_v4().to_string();
+                    // A user message queued for THIS conversation while the
+                    // round ran takes priority over a synthetic continuation:
+                    // it becomes the next round's input and starts a new chain.
+                    if let Some(entry) = state.pop_steer_message(&session) {
+                        state.cruise_guard_reset(&session);
+                        let sent = state.command_tx.send(AgentCommand::Chat {
+                            task_id: new_task,
+                            session_id: session.clone(),
+                            input: entry.text,
+                            mode,
+                            attachments: entry.attachments,
+                            already_persisted: entry.persisted,
+                        });
+                        if sent.is_err() {
+                            state.cruise_pause(
+                                &session,
+                                "worker_unavailable",
+                                Some("Cruise paused: the runtime worker is unavailable."),
+                            );
+                        }
+                    } else {
+                        state.mark_cruise_pending(&new_task);
+                        let sent = state.command_tx.send(AgentCommand::Chat {
+                            task_id: new_task.clone(),
+                            session_id: session.clone(),
+                            input: close_core::cruise::CRUISE_CONTINUE_PROMPT.to_string(),
+                            mode,
+                            attachments: Vec::new(),
+                            already_persisted: false,
+                        });
+                        if sent.is_ok() {
+                            let st = state.cruise_status(&session);
+                            state.broadcast(AgentEvent::CruiseContinued {
+                                session_id: session.clone(),
+                                task_id: new_task.clone(),
+                                round,
+                                max_rounds: limits.max_rounds,
+                                tokens_used: st.tokens_used,
+                                elapsed_secs: st.elapsed_secs,
+                            });
+                        } else {
+                            state.clear_cruise_pending(&new_task);
+                            state.cruise_pause(
+                                &session,
+                                "worker_unavailable",
+                                Some("Cruise paused: the runtime worker is unavailable."),
+                            );
+                        }
+                    }
+                }
+                close_core::cruise::CruiseDecision::Stop { .. } => {
+                    // decide_round already persisted the idle/paused state,
+                    // the core stop reason and its note; announce it.
+                    state.cruise_announce_round_result(&session, &result);
+                }
+            }
+        }
+    }
+
     // Auto-run a message that was queued for ANOTHER conversation while this
     // task held the single worker. Dispatch it as a new task in its own session
     // instead of leaving it stuck in the queue.
     if let Some(entry) = state.pop_any_steer_message() {
+        // v5.3.1: a real user message starts a new Cruise chain.
+        state.cruise_guard_reset(&entry.session);
         state.set_active_session(entry.session.clone());
         let new_task = uuid::Uuid::new_v4().to_string();
         tracing::info!(session = %entry.session, "auto-running queued steer from another conversation");
@@ -3116,7 +3336,85 @@ fn is_untitled_for_kind(kind: &str, title: &str) -> bool {
     kind == "close" && title.trim().eq_ignore_ascii_case("close")
 }
 
+/// v5.3.1 (B-14): strict deadline for the non-streaming title request.
+/// `provider.chat` has no timeout of its own; a hung endpoint must fall back
+/// to the first-user-message title instead of pinning a background thread.
+const TITLE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// v5.3.1 (B-14): run the title request on a helper thread and wait at most
+/// `timeout`. Returns the trimmed title (12 chars max), or None on error/timeout.
+fn request_title_with_timeout(
+    provider: Arc<dyn close_core::provider::ModelProvider>,
+    chat_req: close_core::provider::ChatRequest,
+    timeout: std::time::Duration,
+) -> Option<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("close-title-req".into())
+        .spawn(move || {
+            let _ = tx.send(provider.chat(chat_req));
+        });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "could not spawn session title request; using fallback");
+        return None;
+    }
+    match rx.recv_timeout(timeout) {
+        Ok(Ok(resp)) => {
+            let t = resp.content.trim().to_string();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.chars().take(12).collect())
+            }
+        }
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "session title request failed; using fallback");
+            None
+        }
+        Err(_) => {
+            tracing::warn!(
+                timeout_ms = timeout.as_millis() as u64,
+                "session title request timed out; using fallback"
+            );
+            None
+        }
+    }
+}
+
+/// v5.3.1 (B-14): schedule the auto-title work on its own thread and return
+/// immediately. Safe to call after the turn is closed; failures only log.
 fn maybe_generate_session_title(
+    state: &Arc<ServerState>,
+    providers: &Arc<ProviderRegistry>,
+    provider_id: &str,
+    session: &str,
+    first_user_input: &str,
+    assistant_answer: &str,
+) {
+    let state = state.clone();
+    let providers = providers.clone();
+    let provider_id = provider_id.to_string();
+    let session = session.to_string();
+    let first_user_input = first_user_input.to_string();
+    let assistant_answer = assistant_answer.to_string();
+    let spawned = std::thread::Builder::new()
+        .name("close-session-title".into())
+        .spawn(move || {
+            generate_session_title_blocking(
+                &state,
+                &providers,
+                &provider_id,
+                &session,
+                &first_user_input,
+                &assistant_answer,
+            );
+        });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "could not spawn session title job; title left unchanged");
+    }
+}
+
+fn generate_session_title_blocking(
     state: &Arc<ServerState>,
     providers: &Arc<ProviderRegistry>,
     provider_id: &str,
@@ -3154,11 +3452,8 @@ fn maybe_generate_session_title(
             reasoning_effort: None,
             vision: Vec::new(),
         };
-        if let Ok(resp) = provider.chat(chat_req) {
-            let t = resp.content.trim().to_string();
-            if !t.is_empty() {
-                title = t.chars().take(12).collect();
-            }
+        if let Some(t) = request_title_with_timeout(provider, chat_req, TITLE_REQUEST_TIMEOUT) {
+            title = t;
         }
     }
 
@@ -3435,6 +3730,9 @@ fn extract_prior_compaction_summary(history: &[&crate::dto::HistoryEntry]) -> Op
                 && !e.content.trim().is_empty()
                 // v5.0.0: [narration] rows are side notes, never a compaction summary.
                 && !e.content.starts_with("[narration]")
+                // v5.3.1 (B-06): persisted turn-outcome rows are UI/audit
+                // records, never conversation context for the next turn.
+                && !e.content.starts_with(crate::outcome_history::MARKER)
         })
         .map(|e| e.content.clone())
 }
@@ -3733,7 +4031,7 @@ fn push_history_entry(messages: &mut Vec<ChatMessage>, entry: &crate::dto::Histo
             // the ASSISTANT message as lines like `[tool] run_shell ok …`.
             // A model reading its own history then imitated that shape in its
             // visible answer, and kept writing tool-log prose until the turn
-            // burned out (the "走火入魔" transcript). Tool results already live
+            // burned out (the "runaway" transcript). Tool results already live
             // in the same turn's tool messages and in the DB; history does not
             // need a model-readable copy of the log.
             let _ = &entry.tool_summary;
@@ -4527,6 +4825,147 @@ mod tests {
     }
 
     #[test]
+    fn turn_outcome_rows_are_not_injected_as_prior_summary() {
+        use crate::dto::HistoryEntry;
+        // v5.3.1 (B-06): every settled GUI turn appends a role=system
+        // [turn-outcome] JSON row. It must never be promoted to
+        // [prior conversation summary] in the next request.
+        let history = vec![
+            HistoryEntry { id: 1, role: "user".into(), content: "remember ORANGE".into(), ts: "t1".into(), tool_summary: None, seq: 1, attachments: Vec::new(), reasoning: None },
+            HistoryEntry { id: 2, role: "assistant".into(), content: "noted".into(), ts: "t2".into(), tool_summary: None, seq: 2, attachments: Vec::new(), reasoning: None },
+            HistoryEntry {
+                id: 3,
+                role: "system".into(),
+                content: r#"[turn-outcome]{"type":"turn_outcome","terminal":"done","evidence":{"files":[],"commands":[],"notes":[]}}"#.into(),
+                ts: "t3".into(),
+                tool_summary: None,
+                seq: 3,
+                attachments: Vec::new(),
+                reasoning: None,
+            },
+        ];
+        let (messages, compaction) = build_history_messages_with_window(
+            "SYS", "", &history, "second question", 128_000, None, 1.0, 4_096,
+        );
+        assert!(compaction.is_none(), "tiny history needs no compaction");
+        let text = messages
+            .iter()
+            .map(|m| m.content.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !text.contains("[prior conversation summary]"),
+            "turn-outcome row must not be injected as prior summary: {text}"
+        );
+        assert!(
+            !text.contains("[turn-outcome]") && !text.contains("turn_outcome"),
+            "internal outcome JSON must not reach the model: {text}"
+        );
+        assert!(text.contains("remember ORANGE"), "real prior turn preserved: {text}");
+        assert_eq!(messages.iter().filter(|m| m.content == "second question").count(), 1);
+    }
+
+    #[test]
+    fn context_window_resolves_through_for_provider_for_profile_ids() {
+        use close_core::config::{Config, ModelConfig, ModelProfile};
+        let mut cfg = Config::default();
+        cfg.model = Some(ModelConfig {
+            active_profile: Some("alpha".into()),
+            context_window: Some(64_000),
+            ..Default::default()
+        });
+        cfg.profiles.push(ModelProfile {
+            name: "alpha".into(),
+            context_window: 100_000,
+            ..Default::default()
+        });
+        cfg.profiles.push(ModelProfile {
+            name: "beta".into(),
+            context_window: 250_000,
+            ..Default::default()
+        });
+        // Runtime provider ids carry the profile: prefix; for_provider takes the
+        // bare name. Both spellings must resolve to the provider's own window.
+        assert_eq!(context_window_for_provider(&cfg, "profile:beta"), 250_000);
+        assert_eq!(context_window_for_provider(&cfg, "beta"), 250_000);
+        assert_eq!(context_window_for_provider(&cfg, "profile:alpha"), 100_000);
+        assert_eq!(context_window_for_provider(&cfg, "user-model"), 64_000);
+    }
+
+    #[test]
+    fn session_title_generation_is_backgrounded_and_timeout_bounded() {
+        use close_core::provider::{ChatRequest, ChatResponse, ModelProvider};
+        struct SlowTitle;
+        impl ModelProvider for SlowTitle {
+            fn id(&self) -> &str {
+                "slow-title"
+            }
+            fn model(&self) -> &str {
+                "slow-title-model"
+            }
+            fn chat(&self, _req: ChatRequest) -> anyhow::Result<ChatResponse> {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                Ok(ChatResponse::text("slow title"))
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("close_title_bg_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::Db::open_at(&dir.join("t.db")).unwrap();
+        let state = Arc::new(crate::state::ServerState::headless(db));
+        state.db.create_session("s-title", "New chat", "t0").unwrap();
+        let providers = Arc::new(ProviderRegistry::new());
+        providers.register(SlowTitle);
+
+        let chat_req = ChatRequest {
+            model: "slow-title-model".into(),
+            messages: vec![ChatMessage::user("title")],
+            tools: vec![],
+            max_tokens: Some(32),
+            temperature: Some(0.3),
+            reasoning: false,
+            reasoning_effort: None,
+            vision: Vec::new(),
+        };
+        // The strict deadline must return None quickly, well before the slow
+        // provider answers.
+        let started = std::time::Instant::now();
+        let got = request_title_with_timeout(
+            providers.get("slow-title").expect("provider"),
+            chat_req,
+            std::time::Duration::from_millis(80),
+        );
+        let elapsed = started.elapsed();
+        assert!(got.is_none(), "timed-out title request must return no title: {got:?}");
+        assert!(
+            elapsed < std::time::Duration::from_millis(300),
+            "title timeout must fire promptly, took {elapsed:?}"
+        );
+
+        // Scheduling the title job must not block the caller (the turn thread
+        // used to await provider.chat here before kernel.end/state.end_turn).
+        let started = std::time::Instant::now();
+        maybe_generate_session_title(&state, &providers, "slow-title", "s-title", "hello", "world");
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_millis(200),
+            "maybe_generate_session_title must return immediately, took {elapsed:?}"
+        );
+
+        let mut title = String::new();
+        for _ in 0..80 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            if let Ok(t) = state.db.session_title("s-title") {
+                title = t;
+            }
+            if title == "slow title" {
+                break;
+            }
+        }
+        assert_eq!(title, "slow title", "background title job completes and renames the session");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn overflow_retry_uses_tighter_window() {
         // force_keep_tokens compacts even when the total is tiny, and uses the
         // tighter budget —proof the overflow-retry path can produce a smaller
@@ -5003,7 +5442,7 @@ mod v103_retract_regression_tests {
         assert!(super::is_untitled_for_kind("close", "close"));
         assert!(super::is_untitled_for_kind("close", "  CLOSE  "));
         // A real name stops the pass, for either kind.
-        assert!(!super::is_untitled_for_kind("close", "重构事件流"));
+        assert!(!super::is_untitled_for_kind("close", "\u{91cd}\u{6784}\u{4e8b}\u{4ef6}\u{6d41}"));
         // A chat the user deliberately renamed to "Close" is a name, not a
         // sentinel: the kind scope is what keeps the two apart.
         assert!(!super::is_untitled_for_kind("chat", "Close"));

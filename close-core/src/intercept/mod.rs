@@ -310,4 +310,8 @@ use judge::run_with_deadline;
 #[cfg(test)]
 mod p0_v311_tests;
 #[cfg(test)]
+mod v531_approval_memory_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod v531_gate_tests;

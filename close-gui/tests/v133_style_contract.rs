@@ -185,9 +185,10 @@ fn v401_metadata_toast_and_inline_panels_follow_shared_tokens() {
     let core = web_js("app-core.js");
     assert!(core.contains("const ERROR_TOAST_MS = 6000;"), "showError must arm a finite deadline");
     assert!(core.contains("showToast(msg, ERROR_TOAST_MS, true)"), "showError must use the deadline");
-    let chat = web_js("app-chat.js");
-    assert!(chat.contains("classList.add(\"has-approval\")"), "approval show must mark the body");
-    assert!(chat.contains("classList.remove(\"has-approval\")"), "approval hide must clear the marker");
+    // v5.3.1: the approval prompt subsystem lives in its own slice.
+    let approval = web_js("approval_float.js");
+    assert!(approval.contains("classList.add(\"has-approval\")"), "approval show must mark the body");
+    assert!(approval.contains("classList.remove(\"has-approval\")"), "approval hide must clear the marker");
     assert!(css.contains("status-text[data-status=\"failed\"]"), "failed pill has its own tone");
 
     // Content viewer is painted by classes/tokens, with dark coverage for the

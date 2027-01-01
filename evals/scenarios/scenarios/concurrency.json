@@ -1,6 +1,6 @@
 {
   "id": "concurrency",
-  "title": "两个会话同时改同一文件（丢失更新 / 冲突检测）",
+  "title": "Two sessions edit the same file at the same time (lost update / conflict detection)",
   "fixture": "concurrency",
   "mode": "parallel",
   "runs": [

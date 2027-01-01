@@ -321,6 +321,18 @@ pub(super) fn error_response(status: StatusCode, code: &str, message: &str) -> R
     (status, Json(body)).into_response()
 }
 
+/// Keep a user-visible message inside plain English ASCII.
+///
+/// The API answers in English only. A message built from a path or from git's
+/// own words can carry anything the user's filesystem holds, so whatever is
+/// not ASCII is replaced instead of being passed through.
+pub(super) fn ascii_message(message: &str) -> String {
+    message
+        .chars()
+        .map(|c| if c.is_ascii() { c } else { '?' })
+        .collect()
+}
+
 /// v3.0.6: parse `judge_timeout_ms` from the settings payload.
 ///
 /// Same shape as `parse_max_turn_secs_value`, and the same rule: NOTHING is
@@ -334,11 +346,11 @@ pub(super) fn parse_judge_timeout_value(raw: &serde_json::Value) -> Result<u64, 
                 u
             } else if n.as_i64().map(|i| i < 0).unwrap_or(false) {
                 return Err(format!(
-                    "judge_timeout_ms 不能是负数（收到 {n}）。0 表示默认 2000 ms。"
+                    "judge_timeout_ms cannot be negative (got {n}). 0 means the default of 2000 ms."
                 ));
             } else {
                 return Err(format!(
-                    "judge_timeout_ms 需要整数毫秒（收到 {n}）。0 表示默认 2000 ms。"
+                    "judge_timeout_ms must be a whole number of milliseconds (got {n}). 0 means the default of 2000 ms."
                 ));
             }
         }
@@ -346,27 +358,27 @@ pub(super) fn parse_judge_timeout_value(raw: &serde_json::Value) -> Result<u64, 
             let t = s.trim();
             if t.is_empty() {
                 return Err(
-                    "judge_timeout_ms 需要整数毫秒（收到空字符串）。0 表示默认 2000 ms。".into(),
+                    "judge_timeout_ms must be a whole number of milliseconds (got an empty string). 0 means the default of 2000 ms.".into(),
                 );
             }
             if t.starts_with('-') {
                 return Err(format!(
-                    "judge_timeout_ms 不能是负数（收到 {t}）。0 表示默认 2000 ms。"
+                    "judge_timeout_ms cannot be negative (got {t}). 0 means the default of 2000 ms."
                 ));
             }
             t.parse::<u64>().map_err(|_| {
-                format!("judge_timeout_ms 需要整数毫秒（收到 {t}）。0 表示默认 2000 ms。")
+                format!("judge_timeout_ms must be a whole number of milliseconds (got {t}). 0 means the default of 2000 ms.")
             })?
         }
         other => {
             return Err(format!(
-                "judge_timeout_ms 需要整数毫秒（收到 {other}）。0 表示默认 2000 ms。"
+                "judge_timeout_ms must be a whole number of milliseconds (got {other}). 0 means the default of 2000 ms."
             ));
         }
     };
     if ms > CAP {
         return Err(format!(
-            "judge_timeout_ms 最多 {CAP} ms（1 分钟），收到 {ms}。审批判定超时后本来就按确定性表回落，等更久没有收益。"
+            "judge_timeout_ms is capped at {CAP} ms (1 minute); got {ms}. When the approval judge times out it already falls back to the deterministic table, so waiting longer buys nothing."
         ));
     }
     Ok(ms)
@@ -380,45 +392,39 @@ pub(super) fn parse_judge_timeout_value(raw: &serde_json::Value) -> Result<u64, 
 /// silently shortened turn ceiling is exactly the kind of lie this round
 /// exists to remove.
 pub(super) fn parse_max_turn_secs_value(raw: &serde_json::Value) -> Result<u64, String> {
-    let cap = close_core::config::MAX_TURN_SECS_CAP;
     let secs = match raw {
         serde_json::Value::Number(n) => {
             if let Some(u) = n.as_u64() {
                 u
             } else if n.as_i64().map(|i| i < 0).unwrap_or(false) {
                 return Err(format!(
-                    "max_turn_secs 不能是负数（收到 {n}）。0 表示不限制。"
+                    "max_turn_secs cannot be negative (got {n}). 0 means no limit."
                 ));
             } else {
                 return Err(format!(
-                    "max_turn_secs 需要整数秒（收到 {n}）。0 表示不限制。"
+                    "max_turn_secs must be a whole number of seconds (got {n}). 0 means no limit."
                 ));
             }
         }
         serde_json::Value::String(s) => {
             let t = s.trim();
             if t.is_empty() {
-                return Err("max_turn_secs 需要整数秒（收到空字符串）。0 表示不限制。".into());
+                return Err("max_turn_secs must be a whole number of seconds (got an empty string). 0 means no limit.".into());
             }
             if t.starts_with("-") {
                 return Err(format!(
-                    "max_turn_secs 不能是负数（收到 {t}）。0 表示不限制。"
+                    "max_turn_secs cannot be negative (got {t}). 0 means no limit."
                 ));
             }
             t.parse::<u64>()
-                .map_err(|_| format!("max_turn_secs 需要整数秒（收到 {t}）。0 表示不限制。"))?
+                .map_err(|_| format!("max_turn_secs must be a whole number of seconds (got {t}). 0 means no limit."))?
         }
         other => {
             return Err(format!(
-                "max_turn_secs 需要整数秒（收到 {other}）。0 表示不限制。"
+                "max_turn_secs must be a whole number of seconds (got {other}). 0 means no limit."
             ));
         }
     };
-    if secs > cap {
-        return Err(format!(
-            "max_turn_secs 最多 24 小时（{cap} 秒），收到 {secs}。需要更久请填 0（不限制）。"
-        ));
-    }
     Ok(secs)
 }
 

@@ -16,7 +16,7 @@ no server, no network) and evaluate, in each page's console:
     JSON.stringify({A: __measureA(40), B: __measureB()})
 
 `__measureA(n)` paints n commands + 12 files + 2 notes, records the geometry,
-then clicks "显示全部 …" and records it again — the two halves are
+then clicks "Show all ..." and records it again -- the two halves are
 `*_before` / `*_after` in its output. `__measureB()` reports the tap-target
 geometry of the controls that the v1.1.9 block in style.css touches.
 """
@@ -46,7 +46,7 @@ FIXTURE = """
   <div class="pm-actions"><button class="icon-btn sm" type="button">e</button><button class="icon-btn sm" type="button">d</button></div>
 </div>
 <div class="turn-outcome tone-ok open" id="card">
-  <button class="turn-outcome-head" type="button"><span class="turn-outcome-mark">✓</span><span class="turn-outcome-label">完成</span></button>
+  <button class="turn-outcome-head" type="button"><span class="turn-outcome-mark">✓</span><span class="turn-outcome-label">Done</span></button>
   <div class="turn-outcome-body" id="body"></div>
 </div>
 """
@@ -80,9 +80,9 @@ window.__measureA = function (n) {
   window.__paint(body, { commands: cmds, files: files, notes: ["a note", "another note"] }, "done");
   var card = document.getElementById("card");
   var secs = [].slice.call(card.querySelectorAll(".turn-outcome-sec"));
-  var cmdSec = secs.filter(function (s) { return s.textContent.indexOf("运行过的命令") === 0; })[0];
-  var fileSec = secs.filter(function (s) { return s.textContent.indexOf("改动的文件") === 0; })[0];
-  var noteSec = secs.filter(function (s) { return s.textContent.indexOf("备注") === 0; })[0];
+  var cmdSec = secs.filter(function (s) { return s.textContent.indexOf("Commands run") === 0; })[0];
+  var fileSec = secs.filter(function (s) { return s.textContent.indexOf("Changed files") === 0; })[0];
+  var noteSec = secs.filter(function (s) { return s.textContent.indexOf("Notes") === 0; })[0];
   var more = cmdSec.querySelector(".turn-outcome-more");
   var out = {
     bodyH_before: document.body.scrollHeight,

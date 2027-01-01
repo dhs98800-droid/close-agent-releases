@@ -119,7 +119,7 @@
     filesDir: "",
     browser: { url: "", kind: "", title: "", history: [], hi: -1, loading: false, ready: false },
     previewPath: "",
-    // v3.0 R7-C: the terminal tab has two views — 终端 and 审查.
+    // v3.0 R7-C: the terminal tab has two views — terminal and review.
     subview: "term",
     termHistory: [],
     delivered: [],
@@ -2187,7 +2187,7 @@
       });
 
     // v3.0 R7-B: the strip draws and binds its own buttons (ws-tabs.js). What
-    // still needs a listener here is the terminal tab's 终端 / 审查 switch.
+    // still needs a listener here is the terminal tab's terminal/review switch.
     Array.prototype.forEach.call(document.querySelectorAll(".ws-seg-btn"), function (b) {
       b.addEventListener("click", function () { setSubView(b.getAttribute("data-subview")); });
     });

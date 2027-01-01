@@ -645,16 +645,16 @@ mod tests {
     #[test]
     fn chinese_head_never_splits_a_character() {
         // 3 bytes per character; a 4-byte head budget must keep exactly one.
-        let text = "一二三四五六七八九十";
+        let text = "\u{4e00}\u{4e8c}\u{4e09}\u{56db}\u{4e94}\u{516d}\u{4e03}\u{516b}\u{4e5d}\u{5341}";
         let out = truncate(text, &ht(4, 4));
-        assert!(out.as_str().starts_with("一"), "kept {:?}", out.as_str());
+        assert!(out.as_str().starts_with("\u{4e00}"), "kept {:?}", out.as_str());
         assert!(!out.as_str().contains('\u{FFFD}'));
         assert_eq!(out.omitted_bytes, text.len() - 3 - 3);
     }
 
     #[test]
     fn chinese_and_ascii_mixture_round_trips_cleanly() {
-        let text = "fn main() {\n    打印一条很长的中文日志用以撑爆预算\n}\n".repeat(20);
+        let text = "fn main() {\n    \u{6253}\u{5370}\u{4e00}\u{6761}\u{5f88}\u{957f}\u{7684}\u{4e2d}\u{6587}\u{65e5}\u{5fd7}\u{7528}\u{4ee5}\u{6491}\u{7206}\u{9884}\u{7b97}\n}\n".repeat(20);
         let out = truncate(&text, &ht(17, 13));
         assert!(out.truncated);
         assert!(!out.as_str().contains('\u{FFFD}'), "no replacement characters");
@@ -680,7 +680,7 @@ mod tests {
     #[test]
     fn every_head_budget_on_multibyte_text_stays_valid() {
         // Exhaustive sweep: a panic here would be a split code point.
-        let text = "混合mixed文本\u{1F680}和emoji\u{1F600}".repeat(40);
+        let text = "\u{6df7}\u{5408}mixed\u{6587}\u{672c}\u{1F680}\u{548c}emoji\u{1F600}".repeat(40);
         for k in 0..=60usize {
             for policy in [
                 TruncationPolicy::new(TruncationMode::HeadTail, k, k, 2 * k),
@@ -891,7 +891,7 @@ mod tests {
 
     #[test]
     fn one_megabyte_body_is_cut_quickly_and_correctly() {
-        let text = "lorem ipsum dolor sit amet 中文日志 \u{1F600}\n".repeat(24_000);
+        let text = "lorem ipsum dolor sit amet \u{4e2d}\u{6587}\u{65e5}\u{5fd7} \u{1F600}\n".repeat(24_000);
         assert!(text.len() > 1_000_000, "fixture must exceed 1 MB (got {})", text.len());
         let start = std::time::Instant::now();
         let out = truncate(&text, &for_tool("run_shell"));
@@ -988,7 +988,7 @@ mod tests {
 
     #[test]
     fn finalize_result_returns_an_under_budget_body_unchanged() {
-        let text = "path: /tmp/中文.txt\nsize: 12\n";
+        let text = "path: /tmp/\u{4e2d}\u{6587}.txt\nsize: 12\n";
         assert_eq!(
             finalize_result("read_file", text.to_string(), false),
             text,
@@ -996,13 +996,13 @@ mod tests {
         );
         // A short failure is untouched too — the error channel only changes
         // WHICH bytes are kept, never adds a marker to a body it fits.
-        let err = "Error: file not found: /tmp/中文.txt\n";
+        let err = "Error: file not found: /tmp/\u{4e2d}\u{6587}.txt\n";
         assert_eq!(finalize_result("read_file", err.to_string(), true), err);
     }
 
     #[test]
     fn finalize_result_cuts_multibyte_text_on_character_boundaries() {
-        let text = "日志开始，这一行会被保留\n".repeat(20_000);
+        let text = "\u{65e5}\u{5fd7}\u{5f00}\u{59cb}\u{ff0c}\u{8fd9}\u{4e00}\u{884c}\u{4f1a}\u{88ab}\u{4fdd}\u{7559}\n".repeat(20_000);
         let out = finalize_result("read_file", text.clone(), false);
         assert!(out.len() < text.len());
         assert!(!out.contains('\u{FFFD}'), "no half code point may survive");

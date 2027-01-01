@@ -401,9 +401,10 @@ pub fn apply(d: &Directive) -> WireThinking {
 ///
 /// v1.1.6: the old matcher was English-only keyword lists. A REAL case shipped
 /// to a user: bigmodel answers `thinking: {"type":"disabled"}` on glm-5.3 with
-/// HTTP 400 body `{"error":{"code":"1210","message":"该模型始终思考，
-/// 不支持关闭思考；请使用 low、high 或 max。"}}` — no English word anywhere, no
-/// retry, error surfaced. Detection now works in two layers:
+/// HTTP 400 body `{"error":{"code":"1210","message":"<Chinese text: the model
+/// always thinks and cannot disable thinking; use low, high or max>"}}` - no
+/// English word anywhere, no retry, error surfaced. Detection now works in two
+/// layers:
 ///
 /// 1. PROTOCOL layer (authoritative, language-independent): a JSON body whose
 ///    `error.code` is a known thinking-rejection code, or whose structured
@@ -455,17 +456,17 @@ pub fn is_thinking_rejected(body: &str) -> bool {
         if has_error_shape {
             // zh: the exact bigmodel phrasing plus generic forms.
             let zh = [
-                "不支持关闭思考",
-                "不支持思考",
-                "思考参数",
-                "始终思考",
-                "无法关闭",
-                "不支持该参数",
-                "未知字段",
-                "不支持的参数",
-                "无效参数",
-                "参数错误",
-                "请使用 low、high 或 max",
+                "\u{4e0d}\u{652f}\u{6301}\u{5173}\u{95ed}\u{601d}\u{8003}",
+                "\u{4e0d}\u{652f}\u{6301}\u{601d}\u{8003}",
+                "\u{601d}\u{8003}\u{53c2}\u{6570}",
+                "\u{59cb}\u{7ec8}\u{601d}\u{8003}",
+                "\u{65e0}\u{6cd5}\u{5173}\u{95ed}",
+                "\u{4e0d}\u{652f}\u{6301}\u{8be5}\u{53c2}\u{6570}",
+                "\u{672a}\u{77e5}\u{5b57}\u{6bb5}",
+                "\u{4e0d}\u{652f}\u{6301}\u{7684}\u{53c2}\u{6570}",
+                "\u{65e0}\u{6548}\u{53c2}\u{6570}",
+                "\u{53c2}\u{6570}\u{9519}\u{8bef}",
+                "\u{8bf7}\u{4f7f}\u{7528} low\u{3001}high \u{6216} max",
             ];
             let en = [
                 "unknown field",
@@ -489,16 +490,16 @@ pub fn is_thinking_rejected(body: &str) -> bool {
 
     // ---- Layer 2: plain-text bodies (non-JSON) ----
     let b = body.to_lowercase();
-    // v1.1.6: a zh-only body ("错误：不支持关闭思考") mentions no English field
-    // name, so the zh rejection phrases are checked FIRST, before the mentions
-    // gate. An English body still needs the mentions gate to avoid swallowing
-    // unrelated 400s.
+    // v1.1.6: a zh-only body (a Chinese message such as "cannot disable
+    // thinking") mentions no English field name, so the zh rejection phrases
+    // are checked FIRST, before the mentions gate. An English body still needs
+    // the mentions gate to avoid swallowing unrelated 400s.
     let zh_reject = [
-        "不支持关闭思考",
-        "不支持思考",
-        "思考参数",
-        "始终思考",
-        "思考开关",
+        "\u{4e0d}\u{652f}\u{6301}\u{5173}\u{95ed}\u{601d}\u{8003}",
+        "\u{4e0d}\u{652f}\u{6301}\u{601d}\u{8003}",
+        "\u{601d}\u{8003}\u{53c2}\u{6570}",
+        "\u{59cb}\u{7ec8}\u{601d}\u{8003}",
+        "\u{601d}\u{8003}\u{5f00}\u{5173}",
     ];
     if zh_reject.iter().any(|k| body.contains(k)) {
         return true;
@@ -518,7 +519,7 @@ pub fn is_thinking_rejected(body: &str) -> bool {
     if !mentions {
         return false;
     }
-    let zh = ["未知字段", "不支持的参数", "无效参数", "参数错误"];
+    let zh = ["\u{672a}\u{77e5}\u{5b57}\u{6bb5}", "\u{4e0d}\u{652f}\u{6301}\u{7684}\u{53c2}\u{6570}", "\u{65e0}\u{6548}\u{53c2}\u{6570}", "\u{53c2}\u{6570}\u{9519}\u{8bef}"];
     if zh.iter().any(|k| body.contains(k)) {
         return true;
     }

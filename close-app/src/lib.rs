@@ -56,9 +56,9 @@ fn on_last_window_closed(app: &tauri::AppHandle, port: u16, token: &str) {
     let running = turn_running(port, token);
     if running {
         let choice = rfd::MessageDialog::new()
-            .set_title("仍有任务在跑")
+            .set_title("A task is still running")
             .set_description(
-                "关闭窗口会结束 Close Agent 这个进程，正在跑的任务会中断。\n\n仍要退出吗？",
+                "Closing the window ends the Close Agent process and interrupts any running task.\n\nQuit anyway?",
             )
             .set_buttons(rfd::MessageButtons::OkCancel)
             .show();
@@ -506,7 +506,7 @@ fn show_fatal(msg: &str, detail: &str) {
     }
     let text = fatal_dialog_text(msg, detail);
     let _ = rfd::MessageDialog::new()
-        .set_title("Close Agent 启动失败")
+        .set_title("Close Agent failed to start")
         .set_description(text.as_str())
         .set_buttons(rfd::MessageButtons::Ok)
         .show();
@@ -581,7 +581,7 @@ mod close_window {
             super::window_title(),
             format!("Close Agent · {}", env!("CARGO_PKG_VERSION"))
         );
-        assert!(!super::window_title().contains("预览"));
+        assert!(!super::window_title().contains("\u{9884}\u{89c8}"));
     }
 
     #[test]
@@ -604,8 +604,8 @@ mod close_window {
     #[test]
     fn drag_bridge_script_keeps_windows_and_unicode_paths_intact() {
         let paths = vec![
-            std::path::PathBuf::from(r#"C:\Users\澍黎\a "quoted".txt"#),
-            std::path::PathBuf::from("/tmp/中文/笔记.md"),
+            std::path::PathBuf::from("C:\\Users\\\u{6f8d}\u{9ece}\\a \"quoted\".txt"),
+            std::path::PathBuf::from("/tmp/\u{4e2d}\u{6587}/\u{7b14}\u{8bb0}.md"),
         ];
         let js = super::drag_bridge_script("drop", Some(&paths));
         assert!(js.contains("\"drop\""), "phase must be a quoted JS string: {js}");

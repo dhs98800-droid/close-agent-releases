@@ -36,7 +36,7 @@ impl ModelProvider for TruncatingProvider {
     fn chat(&self, _req: ChatRequest) -> anyhow::Result<ChatResponse> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(ChatResponse {
-            content: "第一段写完了，第二段".to_string(),
+            content: "\u{7b2c}\u{4e00}\u{6bb5}\u{5199}\u{5b8c}\u{4e86}\u{ff0c}\u{7b2c}\u{4e8c}\u{6bb5}".to_string(),
             tool_calls: Vec::new(),
             usage: None,
             stop_reason: Some(StopReason::Length),
@@ -69,7 +69,7 @@ fn a_truncated_turn_is_never_done_and_says_so() {
         sink.lock().unwrap().push(json.to_string());
     });
 
-    let outcome = agent.run("把这份报告写完").expect("the turn must run");
+    let outcome = agent.run("\u{628a}\u{8fd9}\u{4efd}\u{62a5}\u{544a}\u{5199}\u{5b8c}").expect("the turn must run");
 
     // (1) The cut reply was NOT accepted: the loop asked again, bounded, instead
     // of settling on the fragment. Five calls = the first answer plus the four

@@ -120,10 +120,10 @@ fn the_sweep_gets_under_the_ceiling_and_says_what_it_deleted() {
     assert!(root.join("logs").join("close-app.log").exists(), "the live log is never deleted");
     // The sentence says how much and what.
     let summary = report.summary();
-    assert!(summary.contains("数据目录清理"), "{summary}");
-    assert!(summary.contains("上限"), "{summary}");
-    assert!(summary.contains("撤销快照"), "{summary}");
-    assert!(summary.contains("最早删掉的是"), "{summary}");
+    assert!(summary.contains("Data directory cleanup"), "{summary}");
+    assert!(summary.contains("limit"), "{summary}");
+    assert!(summary.contains("undo snapshots"), "{summary}");
+    assert!(summary.contains("oldest deleted:"), "{summary}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -154,12 +154,12 @@ fn a_journal_older_than_its_keep_window_goes_even_under_the_ceiling() {
 fn the_cleanup_is_reportable_as_an_event() {
     let ev = close_gui::events::AgentEvent::Maintenance {
         kind: "storage".to_string(),
-        message: "删了 3 项".to_string(),
+        message: "\u{5220}\u{4e86} 3 \u{9879}".to_string(),
     };
     let json = serde_json::to_value(&ev).unwrap();
     assert_eq!(json["type"], "maintenance");
     assert_eq!(json["kind"], "storage");
-    assert_eq!(json["message"], "删了 3 项");
+    assert_eq!(json["message"], "\u{5220}\u{4e86} 3 \u{9879}");
 }
 /// The spec's own number: fill to 1.2 x the ceiling, sweep, land under it.
 #[test]

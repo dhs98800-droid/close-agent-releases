@@ -34,9 +34,9 @@ jobs:
           cd "$ROOT"
           python3 scripts/platform-audit.py .
           python3 scripts/workflow-audit.py .
-          python3 scripts/i18n-docs-check.py .
+          python3 scripts/english-only-check.py .
           python3 scripts/tests/test_workflow_audit.py
-          python3 scripts/tests/test_i18n_docs_check.py
+          python3 scripts/tests/test_english_only_check.py
           python3 scripts/local-only-audit.py .
           python3 scripts/tests/test_local_only_audit.py
           python3 benchmarks/run.py --self-test

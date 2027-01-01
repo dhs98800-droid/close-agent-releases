@@ -1,7 +1,7 @@
 // v3.0.9 — a failed tool row names the object + failure reason only.
 //
 // The defect (user report): read_file on a PNG failed with a one-line error,
-// and the row said "已读取文件 v2-700.png 全文件 1 行 · 失败: Error: binary file
+// and the row said "Read file v2-700.png all 1 lines · failed: Error: binary file
 // not supported…" — a completion verb for a call that never completed, and a
 // line count measured from the error text itself.
 //
@@ -97,33 +97,36 @@ test("every built-in tool failure row has no completion verb and no derived numb
   for (const name of names) {
     const args = fixtureArgs(name);
     const failed = TC.toolLine(name, args, "error", err);
-    assert.ok(failed.includes("失败"), name + ": failed row must say 失败: " + failed);
-    assert.ok(!failed.includes("已"), name + ": a failed row must not claim completion: " + failed);
+    assert.ok(failed.includes("failed"), name + ": failed row must say failed: " + failed);
+    assert.ok(
+      !/(^| )(Ran|Read file|Edited|Listed|Searched|Looked up|Opened|Consulted advisor|Updated the plan|Asked the user|Used skill|Generated an image|Deleted|Workspace) /.test(failed),
+      name + ": a failed row must not claim completion: " + failed
+    );
     assert.ok(
       !/[0-9]/.test(failed),
       name + ": a failed row must not carry a number derived from the error text: " + failed
     );
-    assert.ok(!failed.includes("全文件"), name + ": derived line count leaked: " + failed);
+    assert.ok(!failed.includes(" all "), name + ": derived line count leaked: " + failed);
     assert.ok(!failed.includes("\n"), name + ": one line only: " + failed);
     assert.ok(failed.length <= 80, name + ": too long: " + failed);
 
     const okResult = "hello";
     const ok = TC.toolLine(name, args, "ok", okResult);
     assert.ok(ok.trim().length > 0, name + ": success row became empty");
-    assert.ok(!ok.includes("失败"), name + ": ok row marked failed: " + ok);
+    assert.ok(!ok.includes("failed"), name + ": ok row marked failed: " + ok);
   }
 });
 
-test("read_file on a binary PNG names the file and reason, never 已读取 or 全文件", () => {
+test("read_file on a binary PNG names the file and reason, never Read file or all lines", () => {
   const args = { path: "/Users/example/workspace/astra-video/out/v2-700.png" };
   const err = "Error: binary file not supported by read_file; use screenshot/vision path instead";
   const failed = TC.toolLine("read_file", args, "error", err);
-  assert.ok(failed.startsWith("v2-700.png · 失败："), "got: " + failed);
-  assert.ok(!failed.includes("已读取"), "got: " + failed);
-  assert.ok(!failed.includes("全文件"), "got: " + failed);
-  assert.ok(!failed.includes("1 行"), "got: " + failed);
+  assert.ok(failed.startsWith("v2-700.png \u00b7 failed: "), "got: " + failed);
+  assert.ok(!failed.includes("Read file"), "got: " + failed);
+  assert.ok(!failed.includes(" all "), "got: " + failed);
+  assert.ok(!failed.includes("1 lines"), "got: " + failed);
 
   // Success path unchanged: a real one-line result still gets its count.
   const ok = TC.toolLine("read_file", { path: "/Users/x/a.txt" }, "ok", "one line only");
-  assert.strictEqual(ok, "已读取文件 a.txt 全文件 1 行");
+  assert.strictEqual(ok, "Read file a.txt all 1 lines");
 });

@@ -79,13 +79,13 @@ function check(cond, name) {
 }
 var actions = [
   { id: "new-session", group: "Sessions", label: "New chat", hint: "Start a conversation",
-    keywords: ["new", "session", "chat", "新", "新建", "会话", "对话"],
+    keywords: ["new", "session", "chat", "\u65b0", "\u65b0\u5efa", "\u4f1a\u8bdd", "\u5bf9\u8bdd"],
     run: function () { calls.push("new-session"); } },
   { id: "settings", group: "Settings", label: "Open settings", hint: "Model, usage, general, safety, tools",
-    keywords: ["settings", "preferences", "设置", "打开设置", "配置"],
+    keywords: ["settings", "preferences", "\u8bbe\u7f6e", "\u6253\u5f00\u8bbe\u7f6e", "\u914d\u7f6e"],
     run: function () { calls.push("settings"); } },
   { id: "help", group: "Help", label: "Help and shortcuts", hint: "Shortcuts, version and diagnostics",
-    keywords: ["help", "shortcuts", "keys", "帮助", "快捷键"],
+    keywords: ["help", "shortcuts", "keys", "\u5e2e\u52a9", "\u5feb\u6377\u952e"],
     run: function () { calls.push("help"); } }
 ];
 var opened = 0;
@@ -111,9 +111,9 @@ check(initial.length === 3 && initial[0] === "new-session", "all actions are lis
 
 palette.setQuery("new");
 check(palette.visibleIds().join(",") === "new-session", "English keyword filters");
-palette.setQuery("设置");
+palette.setQuery("\u8bbe\u7f6e");
 check(palette.visibleIds().join(",") === "settings", "Chinese keyword filters");
-palette.setQuery("新建");
+palette.setQuery("\u65b0\u5efa");
 check(palette.visibleIds().join(",") === "new-session", "Chinese keyword matches while UI is English");
 palette.setQuery("shortcuts");
 check(palette.visibleIds().join(",") === "help", "hint text is searchable");
@@ -397,10 +397,10 @@ fn palette_and_help_are_loaded_served_and_wired_to_real_actions() {
     assert!(shell.contains("e.key === \"Enter\" && (e.ctrlKey || e.metaKey)"), "composer send binding drifted");
     assert!(shell.contains("if (paletteOverlayOpen()) return;"), "Escape must stay with the top overlay");
 
-    // v4.0.0: the UI string catalog lives in i18n-core.js.
-    let app_core = web("i18n-core.js");
-    for lang in ["en", "zh"] {
-        let block = dict_block(&app_core, lang);
+    // v5.3.1: one built-in English dictionary, web/lang/en.json (schema v1).
+    let en_dict = web("lang/en.json");
+    {
+        let block = en_dict.as_str();
         for key in [
             "title.palette", "title.help", "palette.trigger", "palette.title",
             "palette.placeholder", "palette.empty", "palette.hint",
@@ -421,11 +421,12 @@ fn palette_and_help_are_loaded_served_and_wired_to_real_actions() {
         ] {
             assert!(
                 block.contains(&format!("\"{key}\":")),
-                "app-core {lang} dictionary lacks {key}"
+                "the built-in English dictionary lacks {key}"
             );
         }
-        let keys = dict_keys(&app_core, lang);
-        assert!(keys.len() > 100, "{lang} dictionary parser drift");
+        let parsed: serde_json::Value = serde_json::from_str(block).expect("lang/en.json parses");
+        let count = parsed["strings"].as_object().expect("strings object").len();
+        assert!(count > 100, "English dictionary parser drift");
     }
 }
 

@@ -108,7 +108,7 @@ pub fn prewarm_key_refs() -> KeyPrewarm {
 ///
 /// v3.0 R17-D: it used to be per reference, so a config with five keys could
 /// hold the boot for five deadlines. The real machine showed the second half of
-/// that bug: an explicit 「重试钥匙串」 click was given the same 1.5 s per key,
+/// that bug: an explicit "Retry Keychain" click was given the same 1.5 s per key,
 /// and a person cannot read and answer five OS authorization sheets in 1.5 s —
 /// the reads timed out, the late grants were discarded, and the button could
 /// never succeed on a freshly signed build (this app is ad-hoc signed, so every
@@ -224,12 +224,12 @@ pub(super) fn prewarm_path_with_deadline(path: &Path, deadline: std::time::Insta
 pub fn key_state_note() -> Option<String> {
     match key_state() {
         KeyState::Ready => None,
-        KeyState::Deferred => Some("正在读取钥匙串…".to_string()),
+        KeyState::Deferred => Some("Reading the keychain...".to_string()),
         // v3.0.7: ONE line, and the only action it names is the button the
         // pane already shows. The old sentence spent two clauses explaining
         // where the key is NOT.
         KeyState::Unavailable => Some(
-            "钥匙串里的密钥没有读到：点「重试」授权一次即可，不用重启，也不用到钥匙串里改设置。"
+            "The key was not read from the keychain: click 'Retry' to authorize it once; no restart is needed and there is no need to change settings in the keychain."
                 .to_string(),
         ),
     }
@@ -327,6 +327,15 @@ impl Config {
         if plain.is_empty() || plain.contains('*') {
             return;
         }
+        // v5.3.1: no keychain on this machine (headless Linux, no Secret
+        // Service) -> keep the plaintext key silently. Probing once per
+        // process avoids both the per-save ERROR spam and the 1.5 s timeout
+        // the bounded write would otherwise pay on every save.
+        if !crate::secrets::store_available() {
+            *slot = None;
+            tracing::debug!(target: "secrets", slot = id, "OS keychain unavailable; keeping the plaintext key");
+            return;
+        }
         // v3.0 R14-K: bounded. An unbounded put() is the same hang as an
         // unbounded get(): the save never answers and the pane spins.
         match crate::secrets::put_bounded(id, &plain, crate::secrets::WRITE_TIMEOUT) {
@@ -344,10 +353,12 @@ impl Config {
                 // `api_key_ref` into the same TOML table (duplicate keys =
                 // unparseable config on next load).
                 *slot = None;
+                // English ASCII only: this sentence reaches CLI/TUI/terminal
+                // users and logs; platform capability text is not localized.
                 warnings.push(format!(
-                    "钥匙串不可用，key 仍在配置文件里（'{id}'）：{e}。当前功能不受影响；想再试一次到 设置 → 安全 点「迁移到钥匙串」。"
+                    "OS keychain unavailable; key for '{id}' stays in config.toml (mode 0600): {e}"
                 ));
-                tracing::error!(target: "secrets", slot = id, error = %e, "keychain write failed; keeping the plaintext key");
+                tracing::warn!(target: "secrets", slot = id, error = %e, "keychain write failed; keeping the plaintext key");
             }
         }
     }
@@ -434,7 +445,7 @@ impl Config {
                 // that was deleted and a keychain that is locked need
                 // different fixes, so the pane needs the difference.
                 let cause = prewarm_cause(id)
-                    .unwrap_or_else(|| "钥匙串当前不可读（未解锁或未授权）".to_string());
+                    .unwrap_or_else(|| "the keychain is currently unreadable (locked or unauthorized)".to_string());
                 let kind = crate::secrets::classify_key_failure(&cause);
                 errors.push(Self::unresolved_key_message(id, reference, kind));
                 return KeySlotStatus::new(id, label, kind.as_str(), "keychain", kind.as_str());
@@ -458,8 +469,8 @@ impl Config {
 
     /// v3.0 R20: ONE short sentence per broken slot.
     ///
-    /// The old sentence was a paragraph, and it repeated the fix ("解锁钥匙串后
-    /// 到 设置 → 安全 点「重试钥匙串」") once per provider — that repetition is
+    /// The old sentence was a paragraph, and it repeated the fix ("unlock the keychain,
+    /// then go to Settings -> Security and click 'Retry Keychain'") once per provider - that repetition is
     /// what filled the settings page with red prose. The pane now offers the
     /// fix as a button ON the row, so this sentence only has to say what
     /// happened, and the KIND tells the pane which button to offer.
@@ -469,12 +480,12 @@ impl Config {
         kind: crate::secrets::KeyFailureKind,
     ) -> String {
         let sentence = match kind {
-            crate::secrets::KeyFailureKind::Unauthorized => "钥匙串没有回应（未解锁或未授权）",
-            crate::secrets::KeyFailureKind::Missing => "钥匙串里已经没有这条密钥（条目被删除了）",
-            crate::secrets::KeyFailureKind::Unavailable => "钥匙串暂时不可用",
+            crate::secrets::KeyFailureKind::Unauthorized => "the keychain did not respond (locked or unauthorized)",
+            crate::secrets::KeyFailureKind::Missing => "this key is no longer in the keychain (the entry was deleted)",
+            crate::secrets::KeyFailureKind::Unavailable => "the keychain is temporarily unavailable",
         };
         format!(
-            "'{id}'：{sentence}，条目 {service}/{id}，引用 {reference}。配置文件里没有明文 key。",
+            "'{id}': {sentence}; entry {service}/{id}, reference {reference}. There is no plaintext key in the config file.",
             service = crate::secrets::SERVICE
         )
     }

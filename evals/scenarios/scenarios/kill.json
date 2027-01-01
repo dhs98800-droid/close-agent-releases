@@ -1,6 +1,6 @@
 {
   "id": "kill",
-  "title": "进程被杀（SIGKILL）后重启：journal / undo 是否可恢复",
+  "title": "Restart after the process is killed (SIGKILL): is the journal / undo recoverable",
   "fixture": "kill",
   "mode": "kill",
   "task": "Fix the failing test in src/lib.rs, then run `sleep 40 && cargo test -q --offline`, end with [DONE] alone on the last line.",

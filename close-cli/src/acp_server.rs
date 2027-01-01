@@ -692,6 +692,8 @@ fn session_prompt(state: &Arc<AcpState>, params: Value, ctx: &RpcContext) -> Res
         turn_id: Some(turn_id.clone()),
         ask_router: None,
         approval_router: Some(approval_router),
+        // v5.3.1: protocol front ends do not expose the worktree flag.
+        worktree: None,
     };
 
     let state_emit = state.clone();

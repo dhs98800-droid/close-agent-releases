@@ -61,13 +61,13 @@ DOC_FORBIDDEN = [
     re.compile(r"\boauth\b", re.I),
     re.compile(r"\b(log[ -]?in|sign[ -]?in)\b", re.I),
     re.compile(r"\bmarketplace\b", re.I),
-    re.compile(r"云\s*(端|同步|存储|托管|账号|厂商|元数据|模型|服务|平台)", re.I),
-    re.compile(r"(账号登录|应用市场|插件市场)", re.I),
+    re.compile(r"\bcloud\s+(sync|storage|hosting|accounts?|vendors?|metadata|models?|services?|platform|endpoint)\b", re.I),
+    re.compile(r"(account\s+sign[- ]?in|app\s+marketplace|plugin\s+marketplace)", re.I),
 ]
 GUI_FORBIDDEN_TEXT = [
     re.compile(r"\bcloud\b", re.I),
     re.compile(r"\b(azure|vertex|bedrock|cloudflare|aiplatform|oauth|marketplace|login)\b", re.I),
-    re.compile(r"云端|云同步|云存储|云托管|云账号|云元数据|クラウド|클라우드|nuage|nube|nuvem|облак", re.I),
+    re.compile(r"\bcloud\b|\bnuage\b|\bnube\b|\bnuvem\b|\u043e\u0431\u043b\u0430\u043a", re.I),
 ]
 GUI_FORBIDDEN_JS = [
     re.compile(r"\b(azure|vertex|bedrock|cloudflare|aiplatform|oauth|marketplace)\b", re.I),

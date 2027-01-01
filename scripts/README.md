@@ -1,25 +1,25 @@
-# scripts/ — 自動化腳本（專管「抓資源、打包、產 lock」）
+# scripts/ -- automation scripts (fetch resources, package, produce locks)
 
-> 上層導覽：`../AGENT_ATLAS.md`　建置入口在根目錄 `build.sh` / `build.ps1`
+> Top-level map: `../AGENT_ATLAS.md`; build entry points live at the repo root: `build.sh` / `build.ps1`
 
-| 腳本 | 作用 |
+| Script | What it does |
 |---|---|
-| `fetch-runtime-resources.sh` / `.ps1` | 依 `build/runtime-manifest.toml` 把 `url:`/`dir:` 來源（Python / WebView2 等）抓進快取；`source = "bundled"` 的 `close-cli`/`close-mcp` 是建置自己產的，這步跳過（原始碼包內資源是空佔位，沒有這步建不起來；1.0.120 起沒有 Ollama 可抓） |
-| `generate-runtime-lock.py` | 產生／更新 `build/runtime-lock/<target>.json`（URL + SHA256 釘死） |
-| `build-macos-dmg.sh` | macOS：對 `build.sh`/`cargo tauri build` 產出的 `.app` 做 deep ad-hoc 重簽 → `ditto` 打包 → 設卷圖示 → `hdiutil` 出 DMG（資源由 `tauri.conf.json` 的 `bundle.resources` 決定，本腳本不 stage 二進位） |
-| `map-check.py` | `AGENT_ATLAS.md` 與真實目錄樹／workspace 成員／工具表的對帳；地圖漂移即退出非 0 |
-| `build-windows-cross.sh` | 在 macOS/Linux 交叉編譯 `x86_64-pc-windows-msvc`（需要 clang-cl / lld-link / llvm-lib / llvm-rc） |
-| `package-source.sh` | 產生中立原始碼 ZIP（剝掉個人路徑與平台二進位，資源換成 0 位元組佔位 + README） |
+| `fetch-runtime-resources.sh` / `.ps1` | Fetch `url:`/`dir:` sources (Python, WebView2, ...) into the cache according to `build/runtime-manifest.toml`; `close-cli`/`close-mcp` with `source = "bundled"` are produced by the build itself and skipped here (resources in the source package are empty placeholders, so the build only works with this step; since 1.0.120 there is no Ollama to fetch) |
+| `generate-runtime-lock.py` | Generate/update `build/runtime-lock/<target>.json` (URL + SHA256 pinned) |
+| `build-macos-dmg.sh` | macOS: deep ad-hoc re-sign the `.app` produced by `build.sh`/`cargo tauri build` -> `ditto` package -> set volume icon -> `hdiutil` DMG (resources come from `bundle.resources` in `tauri.conf.json`; this script does not stage binaries) |
+| `map-check.py` | Reconcile `AGENT_ATLAS.md` against the real directory tree, workspace members and tool table; map drift exits non-zero |
+| `build-windows-cross.sh` | Cross-compile `x86_64-pc-windows-msvc` on macOS/Linux (needs clang-cl / lld-link / llvm-lib / llvm-rc) |
+| `package-source.sh` | Produce the neutral source ZIP (strip personal paths and platform binaries, replace resources with 0-byte placeholders + README) |
 
-## 校驗門（CI 的 `static-gates` job 也跑，不需要編譯器與網路）
+## Gates (also run by the CI `static-gates` job; no compiler or network needed)
 
-| 腳本 | 作用 | 何時變紅 |
+| Script | What it does | When it turns red |
 |---|---|---|
-| `platform-audit.py` | 掃平台獨有 API 有沒有 `cfg` 守衛 | 有一處直接用 `std::os::unix` / `libc::` 等而沒守衛 |
-| `doc-claims.py` | 文件口径 vs 代码：沙箱與 `close-core/Cargo.toml` 的預設 feature、隨包資源與 `runtime-manifest.toml`/`resources/`/`bundle.resources`、安裝頁裡的版本號 | 文件寫的和代碼不一致（把口徑改回錯誤寫法就會紅；單測見 `tests/test_doc_claims.py`） |
-| `verify-source-package.py` | 中立原始碼包的兩道 gate（macOS-only cfg 成對、無單一平台沙箱機制）＋ 個人路徑／二進位外洩 | 套件帶了不該帶的東西，或 allowlist 條目失效 |
+| `platform-audit.py` | Scan platform-only APIs for a `cfg` guard | Any direct use of `std::os::unix` / `libc::` etc. without a guard |
+| `doc-claims.py` | Document claims vs code: sandbox and default features in `close-core/Cargo.toml`, bundled resources vs `runtime-manifest.toml`/`resources`/`bundle.resources`, version numbers on the install page | A document contradicts the code (writing the wrong claim back turns it red; unit tests in `tests/test_doc_claims.py`) |
+| `verify-source-package.py` | Two gates on the neutral source package (macOS-only cfg pairs, no single-platform sandbox mechanism) + leaked personal paths / binaries | The package carries something it must not, or an allowlist entry goes stale |
 
-## 注意
+## Notes
 
-- 在 macOS **做不出 NSIS 安裝包**（缺 makensis/wine），只能出 portable ZIP；正式安裝包要在 Windows 跑 `build.ps1`。
-- 交叉編譯只驗證了 PE 結構與資源，**沒在 Windows 真機跑過**。
+- macOS **cannot build the NSIS installer** (no makensis/wine); it only produces the portable ZIP. The real installer must be built on Windows with `build.ps1`.
+- Cross-compilation only verifies PE structure and resources; it **has not been run on a real Windows machine**.

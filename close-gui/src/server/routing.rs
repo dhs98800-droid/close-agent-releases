@@ -42,6 +42,16 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/healthz", get(api_healthz))
         .route("/readyz", get(api_readyz))
         .route("/api/web/info", get(api_web_info))
+        // v5.3.1: the user-replaceable language dictionary (schema v1). The
+        // built-in language is English; these routes let a user export the
+        // English catalogue, import a dictionary of their own language, enable
+        // it, and go back to English. See docs/i18n.md.
+        .route("/api/i18n/status", get(api_i18n_status))
+        .route("/api/i18n/bootstrap", get(api_i18n_bootstrap))
+        .route("/api/i18n/export", get(api_i18n_export))
+        .route("/api/i18n/import", post(api_i18n_import))
+        .route("/api/i18n/activate", post(api_i18n_activate))
+        .route("/api/i18n/reset", post(api_i18n_reset))
         // One dynamic route serves the registry above; static API routes still
         // take precedence. Unknown names remain protected by `api_auth`.
         .route("/{asset}", get(serve_embedded_asset))
@@ -85,6 +95,11 @@ pub fn router(state: Arc<ServerState>) -> Router {
             axum::routing::delete(api_session_delete).patch(api_session_rename),
         )
         .route("/api/sessions/{id}/cancel", post(api_session_cancel))
+        // v5.3.1: per-session Cruise Mode state + toggle.
+        .route(
+            "/api/sessions/{id}/cruise",
+            get(api_session_cruise_get).post(api_session_cruise_post),
+        )
         // v1.3.0: archive (soft delete) + title search.
         .route("/api/sessions/{id}/fork", post(api_session_fork))
         // v3.2: session event log, telemetry, replay and recovery endpoints.
@@ -194,6 +209,18 @@ pub fn router(state: Arc<ServerState>) -> Router {
         // v4.1.0: installed skill packs + routing metadata (skills panel / API).
         .route("/api/skills", get(api_skills_list))
         .route("/api/subagents", get(api_subagents))
+        // v5.3.1: the session worktree and the sub-agent handles of THIS
+        // process. A session may enter a worktree of its own workspace and
+        // leave it again; nothing here ever merges anything.
+        .route("/api/worktree", get(api_worktree_get))
+        .route("/api/worktree/enter", post(api_worktree_enter))
+        .route("/api/worktree/exit", post(api_worktree_exit))
+        // v5.3.1: the children this process is running, and the three things
+        // a user can do with them: steer, wait, stop.
+        .route("/api/agents", get(api_agents_list))
+        .route("/api/agents/send", post(api_agents_send))
+        .route("/api/agents/wait", post(api_agents_wait))
+        .route("/api/agents/interrupt", post(api_agents_interrupt))
         // v3.0.3 R27: the records that name no conversation get their own
         // surface; asking for them is explicit, and clearing is a user action.
         .route("/api/subagents/unknown", get(api_subagents_unknown))

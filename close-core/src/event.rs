@@ -365,7 +365,7 @@ mod loop_event_tests {
     }
 
     /// v3.0.6: the fallback event names the tool, the table's answer and the
-    /// deadline that was missed, so the row can say「按确定性表」instead of
+    /// deadline that was missed, so the row can say "per the deterministic table" instead of
     /// looking like a model judgement.
     #[test]
     fn a_judge_fallback_event_carries_the_table_decision() {

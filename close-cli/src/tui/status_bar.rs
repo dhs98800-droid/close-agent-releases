@@ -28,6 +28,31 @@ pub fn mode_word(plan: bool) -> &'static str {
     }
 }
 
+/// v5.3.1: the mode word on the status line with Cruise Mode folded in.
+///
+/// While Cruise is on, the word is `cruise`: that is the mode the user is
+/// in, and the plan/build word would hide it. With Cruise off nothing
+/// changes - the status line keeps the words it always had.
+#[allow(dead_code)]
+pub fn mode_word_for(plan: bool, cruise: bool) -> &'static str {
+    mode_word_for_state(plan, cruise, false)
+}
+
+/// v5.3.1: the mode word with a paused Cruise chain folded in. A paused chain
+/// keeps the mode on but waits for the user, so the footer says so while the
+/// reason lives in the transcript and /cruise status.
+pub fn mode_word_for_state(plan: bool, cruise: bool, paused: bool) -> &'static str {
+    if cruise {
+        if paused {
+            "cruise paused"
+        } else {
+            "cruise"
+        }
+    } else {
+        mode_word(plan)
+    }
+}
+
 /// The status line's tail, as plain text.
 ///
 /// This is the exact string the status bar has always carried: a leading

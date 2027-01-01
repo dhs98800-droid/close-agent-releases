@@ -3,7 +3,7 @@
 //! The keychain error was a paragraph per provider, printed into a red box.
 //! Six broken models filled the settings page and the user could not use
 //! it. The replacement is ONE component (`web/error_list.js`): a summary
-//! line, the rows behind 「查看」, a reason written once for the whole list,
+//! line, the rows behind "View", a reason written once for the whole list,
 //! a height cap, and only the most recent error set.
 //!
 //! What is pinned here is the WORDS. The rendered text of a list with 1, 6

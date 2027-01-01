@@ -9,9 +9,15 @@
 //!     (`cargo run -p close-core --example gen_tool_text`), and a test fails if
 //!     the committed copy ever differs from the table;
 //!   * `close-cli` reads it through this module, so `render.rs` carries no
-//!     Chinese literal of its own;
+//!     text literal of its own;
 //!   * a test in `close-gui/tests` renders the same fixture on both sides and
 //!     compares the lines byte for byte.
+//!
+//! The table holds exactly one built-in language: English. It is not a
+//! localisation registry — a request for any other locale falls back to the
+//! English entry, so the GUI and the CLI always print the same sentence.
+//! Changing the interface language is done through the user-replaceable
+//! dictionary described in `docs/i18n.md`, not through this table.
 //!
 //! A missing key is a programming error, not a runtime condition: `text`
 //! returns the key itself so a test fails loudly instead of the user reading a
@@ -24,20 +30,32 @@ use serde_json::Value;
 /// The table as shipped. `include_str!` so a release binary cannot be missing it.
 pub const RAW: &str = include_str!("../data/tool-text.json");
 
+/// The one locale the table ships. A request for any other locale falls back
+/// to it, so the GUI and the CLI always print the same sentence.
+pub const DEFAULT_LOCALE: &str = "en";
+
 /// Parsed once. Parsing at most once per process keeps a row render cheap.
 pub struct Table {
     root: Value,
 }
 
 impl Table {
-    /// The raw template for `lang` + `key`, or `None` when the table has no
-    /// such entry.
+    /// The raw template for `key`, or `None` when the table has no such entry.
+    ///
+    /// The `lang` argument names the wanted locale. The table ships one
+    /// built-in locale only, so any other locale falls back to the English
+    /// entry; the argument stays in the signature so the existing call sites
+    /// keep working.
     pub fn template(&self, lang: &str, key: &str) -> Option<&str> {
-        self.root.get(lang)?.get(key)?.as_str()
+        self.root
+            .get(lang)
+            .or_else(|| self.root.get(DEFAULT_LOCALE))
+            .and_then(|t| t.get(key))
+            .and_then(|v| v.as_str())
     }
 
     /// Fill `{name}` placeholders. An unknown placeholder stays visible so a
-    /// missing variable cannot silently produce `已编辑  +3 -0`.
+    /// missing variable cannot silently produce an empty sentence.
     pub fn fill(template: &str, vars: &[(&str, &str)]) -> String {
         let mut out = String::with_capacity(template.len() + 16);
         let mut rest = template;
@@ -93,14 +111,14 @@ pub fn table() -> &'static Table {
     parsed()
 }
 
-/// A Chinese template, filled.
-pub fn zh(key: &str, vars: &[(&str, &str)]) -> String {
-    table().text("zh", key, vars)
+/// An English template, filled.
+pub fn en(key: &str, vars: &[(&str, &str)]) -> String {
+    table().text(DEFAULT_LOCALE, key, vars)
 }
 
-/// A Chinese template with no placeholders.
-pub fn zh_raw(key: &str) -> &'static str {
-    table().template("zh", key).unwrap_or("")
+/// An English template with no placeholders.
+pub fn en_raw(key: &str) -> &'static str {
+    table().template(DEFAULT_LOCALE, key).unwrap_or("")
 }
 
 /// The generated JavaScript module. The payload between the markers is the
@@ -121,54 +139,66 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_line_template_of_both_languages_exists() {
-        for lang in ["zh", "en"] {
-            for key in [
-                "line.think",
-                "line.run",
-                "line.read.plain",
-                "line.read.range",
-                "line.read.whole",
-                "line.edit",
-                "line.search",
-                "line.task",
-                "line.spawn",
-                "line.advisor",
-                "line.todo",
-                "line.ask",
-                "line.image",
-                "line.delete",
-                "line.workspace",
-                "line.unknown",
-                "line.failed",
-                "line.agent.start",
-                "line.agent.done",
-                "sum.think",
-                "sum.run",
-                "sum.read",
-                "sum.write",
-                "sum.search",
-                "sum.other",
-                "sum.join",
-                "turn.total",
-                "rate",
-                "dur.min",
-                "dur.sec",
-                "detail.exit",
-            ] {
-                assert!(
-                    table().template(lang, key).is_some(),
-                    "{lang} is missing {key}"
-                );
-            }
+    fn every_line_template_of_the_english_table_exists() {
+        for key in [
+            "line.think",
+            "line.run",
+            "line.read.plain",
+            "line.read.range",
+            "line.read.whole",
+            "line.edit",
+            "line.search",
+            "line.task",
+            "line.spawn",
+            "line.advisor",
+            "line.todo",
+            "line.ask",
+            "line.image",
+            "line.delete",
+            "line.workspace",
+            "line.unknown",
+            "line.failed",
+            "line.agent.start",
+            "line.agent.done",
+            "sum.think",
+            "sum.run",
+            "sum.read",
+            "sum.write",
+            "sum.search",
+            "sum.other",
+            "sum.join",
+            "turn.total",
+            "rate",
+            "dur.min",
+            "dur.sec",
+            "detail.exit",
+        ] {
+            assert!(
+                table().template(DEFAULT_LOCALE, key).is_some(),
+                "the English table is missing {key}"
+            );
         }
     }
 
     #[test]
+    fn an_unknown_locale_falls_back_to_the_english_table() {
+        // The table ships one locale only. A request for any other locale must
+        // still produce the English sentence, never an empty row.
+        assert_eq!(
+            table().template("xx", "line.run"),
+            table().template(DEFAULT_LOCALE, "line.run")
+        );
+        assert_eq!(
+            table().text("xx", "line.run", &[("cmd", "git status")]),
+            table().text(DEFAULT_LOCALE, "line.run", &[("cmd", "git status")])
+        );
+    }
+
+    #[test]
     fn a_placeholder_is_filled_and_an_unknown_one_stays_visible() {
-        assert_eq!(zh("sum.run", &[("n", "3")]), "执行 3 条命令");
-        assert_eq!(zh("line.run", &[("cmd", "git status")]), "已执行 git status");
-        assert_eq!(zh("line.edit", &[("name", "a.rs")]), "已编辑 a.rs {count}");
+        assert_eq!(en("sum.run", &[("n", "3")]), "ran 3 commands");
+        assert_eq!(en("line.run", &[("cmd", "git status")]), "Ran git status");
+        assert_eq!(en("line.edit", &[("name", "a.rs")]), "Edited a.rs {count}");
     }
 
     #[test]

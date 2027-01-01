@@ -122,6 +122,11 @@ jobs:
           python3 scripts/tests/test_runtime_dest.py
           python3 scripts/check-pin.py --self-test
 
+      # v5.3.1: cross-build artifacts are checked for the right machine type and
+      # packaged deterministically when SOURCE_DATE_EPOCH is set.
+      - name: Cross-platform packaging tooling tests
+        run: python3 scripts/tests/test_cross_packaging.py
+
       # v3.0.6 (BLD-004): the lock files are generated, and a stale lock is how
       # seven targets came to advertise one macOS digest. --verify compares every
       # lock with the manifest and exits 1 on drift.
@@ -141,11 +146,11 @@ jobs:
       - name: Workflow audit self-tests
         run: python3 scripts/tests/test_workflow_audit.py
 
-      - name: Bilingual documentation pairing (en / zh / i18n.yaml)
-        run: python3 scripts/i18n-docs-check.py .
+      - name: English-only gate (no second language in the tree)
+        run: python3 scripts/english-only-check.py .
 
-      - name: Documentation pairing gate self-tests
-        run: python3 scripts/tests/test_i18n_docs_check.py
+      - name: English-only gate self-tests
+        run: python3 scripts/tests/test_english_only_check.py
 
       - name: Local-only audit (no cloud accounts/sync/exclusive providers)
         run: python3 scripts/local-only-audit.py .

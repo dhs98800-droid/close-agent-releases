@@ -15,7 +15,7 @@ fn call(id: &str, path: &str) -> ModelToolCall {
 fn transcript(rounds: usize, body: usize) -> Vec<ChatMessage> {
     let mut msgs = vec![
         ChatMessage::system("SYS: archive the docs"),
-        ChatMessage::user("归档 docs，必须保留映射"),
+        ChatMessage::user("Archive docs; must keep the mapping"),
     ];
     for i in 0..rounds {
         let id = format!("c{i}");
@@ -89,21 +89,21 @@ fn a_round_that_removes_messages_always_leaves_a_checkpoint() {
 /// Relevant Files) disappeared and the text ended in an ellipsis.
 #[test]
 fn a_full_ledger_does_not_clip_the_checkpoint_tail_away() {
-    let mut msgs = vec![ChatMessage::system("SYS"), ChatMessage::user("归档 docs")];
+    let mut msgs = vec![ChatMessage::system("SYS"), ChatMessage::user("Archive docs")];
     // Long enough that the assembled checkpoint EXCEEDS CHECKPOINT_MAX_CHARS.
     // With shorter text BOTH builds fitted the slot, so the test never
     // reached the trimming path it exists to guard and stayed green on the
     // unfixed tree — a vacuous regression test.
     for i in 0..12 {
         msgs.push(ChatMessage::user(format!(
-            "决定 {i}: 必须保留映射表，不要改动归档目录，理由：{}",
-            "说明".repeat(80)
+            "Decision {i}: must keep the mapping table, do not touch the archive directory, reason: {}",
+            "explanation".repeat(80)
         )));
     }
     for i in 0..16 {
         let id = format!("f{i}");
         msgs.push(ChatMessage::assistant_with_tools(
-            format!("读取 module_{i}.rs，记下端点"),
+            format!("Read module_{i}.rs and note the endpoints"),
             vec![call(&id, &format!("/repo/src/module_{i}.rs"))],
         ));
         msgs.push(ChatMessage::tool(
@@ -113,7 +113,7 @@ fn a_full_ledger_does_not_clip_the_checkpoint_tail_away() {
         ));
     }
     for i in 0..6 {
-        msgs.push(ChatMessage::user(format!("第 {i} 个问题还需要确认吗？")));
+        msgs.push(ChatMessage::user(format!("Question {i} still needs confirmation?")));
     }
     let idx: Vec<usize> = (0..msgs.len()).collect();
     let text = checkpoint_summary(&msgs, &idx);
@@ -164,19 +164,19 @@ fn a_full_ledger_does_not_clip_the_checkpoint_tail_away() {
 #[test]
 fn a_long_model_fold_keeps_must_keep_and_the_ledger() {
     let checkpoint = ModelCheckpoint {
-        done: "完成".repeat(600),
-        conclusion: "结论".repeat(600),
-        next: "下一步".repeat(600),
+        done: "done".repeat(600),
+        conclusion: "conclusion".repeat(600),
+        next: "next steps".repeat(600),
         must_keep: vec![
-            "/repo/src/secret.rs 不要改这一行".to_string(),
-            "迁移必须保持映射表".to_string(),
+            "/repo/src/secret.rs do not change this line".to_string(),
+            "migration must keep the mapping table".to_string(),
         ],
     };
     let mut ledger = DecisionLedger::default();
     for i in 0..12 {
         ledger
             .decisions
-            .push(format!("决定 {i}: 必须保留映射表 {}", "理由".repeat(40)));
+            .push(format!("Decided {i}: must keep the mapping table {}", "reason".repeat(40)));
     }
     ledger.files.push("/repo/src/main.rs".to_string());
     let text = model_checkpoint_text(&checkpoint, &ledger, 40);
@@ -186,7 +186,7 @@ fn a_long_model_fold_keeps_must_keep_and_the_ledger() {
         text.chars().count()
     );
     assert!(
-        text.contains("不要改这一行"),
+        text.contains("do not change this line"),
         "must_keep was clipped away:\n{text}"
     );
     let labels = checkpoint_sections(&text);

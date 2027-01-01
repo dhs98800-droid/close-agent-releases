@@ -1,6 +1,6 @@
 {
   "id": "dep-upgrade",
-  "title": "升级依赖（path 依赖 0.2 的破坏性改名）并修编译错误",
+  "title": "Upgrade a dependency (a breaking rename in the 0.2 path dependency) and fix the compile errors",
   "fixture": "dep-upgrade",
   "mode": "single",
   "task": "The workspace pins `mathx` to 0.1 but the local mathx is 0.2, which renamed `add` to `sum`. Upgrade the requirement, fix the call site, make `cargo test -q --offline` pass, end with [DONE] alone on the last line.",

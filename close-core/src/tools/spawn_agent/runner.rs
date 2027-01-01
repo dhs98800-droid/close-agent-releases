@@ -61,10 +61,11 @@ impl Tool for SpawnAgentTool {
 
         let depth = DEPTH.with(|d| d.get());
         if depth >= MAX_DEPTH {
-            // v3.0.10: this used to be `Ok(...)`, i.e. a call that spawned
-            // NOTHING reported `success: true` to the model and on the tool row
-            // ("已派发 1 个子代理" for a batch that never started). A refusal is
-            // a failed call; the wording is unchanged, only its status.
+            // v3.0.10: this used to be Ok(...), i.e. a call that spawned
+            // NOTHING reported success: true to the model and on the tool row
+            // (the old localized "1 sub-agent dispatched" row for a batch that
+            // never started). A refusal is a failed call; the wording is
+            // unchanged, only its status.
             return Err(anyhow::anyhow!(
                 "spawn_agent: depth limit ({MAX_DEPTH}) reached, cannot spawn deeper"
             ));
@@ -693,6 +694,13 @@ pub(super) fn run_sub_agent_inner_scoped(
     // CA-002: cooperative cancellation flag owned by the spawning parent.
     if let Some(flag) = cancel {
         agent = agent.with_cancel(flag);
+    }
+    // v5.3.1: the child runs with the inbox its HANDLE points at, so a
+    // message the parent sends while the child is running is picked up at the
+    // child's next step boundary (the run loop claims the next-step queue
+    // there).
+    if let Some(entry) = crate::subagent_registry::find_by_task_id(&task_id) {
+        agent = agent.with_inbox(entry.inbox);
     }
 
     // Save the parent task before running the sub-agent: agent.run() sets the

@@ -113,6 +113,71 @@ pub fn clear_cache_for_tests() {
     *cache().lock().unwrap_or_else(|e| e.into_inner()) = JudgeCache::default();
 }
 
+/// The table's answer for a call whose judge missed the deadline.
+///
+/// Kept per (tool, canonical arguments, cwd, sandbox tier) so the SAME call
+/// does not pay the deadline twice: an endpoint that cannot answer
+/// `judge_timeout_ms` cannot answer it for the second identical call either,
+/// and the table has already produced the answer the first time.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct TimeoutFallback {
+    pub verdict: crate::fallback::FallbackVerdict,
+    pub category: &'static str,
+}
+
+/// Process-wide store for the remembered timeout answers.
+fn timeout_fallbacks() -> &'static Mutex<HashMap<String, TimeoutFallback>> {
+    static CELL: OnceLock<Mutex<HashMap<String, TimeoutFallback>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The remembered timeout answer for this call, if there is one.
+pub(super) fn timeout_fallback_get(
+    tool: &str,
+    args: &Value,
+    cwd: &str,
+    sandbox: &str,
+) -> Option<TimeoutFallback> {
+    let key = cache_key(tool, args, cwd, sandbox);
+    timeout_fallbacks()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .copied()
+}
+
+/// Remember the table's answer for a call the judge did not answer.
+pub(super) fn timeout_fallback_put(
+    tool: &str,
+    args: &Value,
+    cwd: &str,
+    sandbox: &str,
+    verdict: crate::fallback::FallbackVerdict,
+    category: &'static str,
+) {
+    let key = cache_key(tool, args, cwd, sandbox);
+    let mut map = timeout_fallbacks().lock().unwrap_or_else(|e| e.into_inner());
+    // Bounded like the verdict cache: a long task must not grow this map
+    // without limit.
+    const CAP: usize = 256;
+    if map.len() >= CAP && !map.contains_key(&key) {
+        map.clear();
+    }
+    map.insert(
+        key,
+        TimeoutFallback { verdict, category },
+    );
+}
+
+/// Test hook: forget every remembered timeout answer.
+#[doc(hidden)]
+pub fn clear_timeout_fallbacks_for_tests() {
+    timeout_fallbacks()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
 impl Judgement {
     pub fn high(reason: &str) -> Self {
         Self {

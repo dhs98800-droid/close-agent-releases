@@ -1,7 +1,7 @@
 //! v3.0 R8-F1: the canvas, driven through the REAL canvas.js.
 //!
-//! The judged points, as code: place 3 cards → 3 cards; "添加到对话" hands the
-//! card's path to the composer; "一键清空" → 0 cards; and a reopen (a reload
+//! The judged points, as code: place 3 cards → 3 cards; "Add to chat" hands the
+//! card's path to the composer; "Clear all" → 0 cards; and a reopen (a reload
 //! reading the same saved blob) still shows 0. Plus the two motions the pane
 //! exists for: the tool switch and a marquee that only selects what it covers.
 //!
@@ -85,9 +85,9 @@ print("afterReload=" + host2.querySelectorAll(".cv-card").length);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], "cards=3", "three placed cards are three cards");
     assert_eq!(lines[1], "saved=3", "the grid is persisted as it is placed");
-    assert_eq!(lines[2], "added=/ws/one.md", "添加到对话 hands over the card's path");
-    assert_eq!(lines[3], "afterRemove=2", "移出画布 removes exactly one card");
-    assert_eq!(lines[4], "afterClear=0", "一键清空 leaves no cards");
+    assert_eq!(lines[2], "added=/ws/one.md", "Add to chat hands over the card's path");
+    assert_eq!(lines[3], "afterRemove=2", "Remove from canvas removes exactly one card");
+    assert_eq!(lines[4], "afterClear=0", "Clear all leaves no cards");
     assert_eq!(lines[5], "savedAfterClear=0", "the empty grid is what gets saved");
     assert_eq!(lines[6], "gridLeft=0");
     assert_eq!(lines[7], "afterReload=0", "a reload still shows zero: the clear was real");

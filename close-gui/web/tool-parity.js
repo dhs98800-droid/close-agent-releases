@@ -75,7 +75,7 @@
       return;
     }
     card.classList.remove("hidden");
-    var headText = (typeof t === "function") ? t("parity.presented", { n: files.length }) : ("已交付 " + files.length + " 个文件");
+    var headText = (typeof t === "function") ? t("parity.presented", { n: files.length }) : ("Delivered " + files.length + " file(s)");
     var html = '<div class="present-deliverables-head"><span>' + esc(headText) + '</span></div>';
     files.forEach(function (f) {
       var name = esc(baseName(f.path));

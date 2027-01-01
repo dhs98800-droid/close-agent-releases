@@ -308,7 +308,7 @@ fn chinese_memory_is_truncated_on_a_character_boundary() {
     let (dir, store) = memory_fixture();
     let cwd = dir.to_string_lossy().to_string();
     // 21 chars per repeat x 80 = 1,680 chars: well past the 800-char cap.
-    let long = "这是一个很长的中文记忆条目，用来测试截断".repeat(80);
+    let long = "\u{8fd9}\u{662f}\u{4e00}\u{4e2a}\u{5f88}\u{957f}\u{7684}\u{4e2d}\u{6587}\u{8bb0}\u{5fc6}\u{6761}\u{76ee}\u{ff0c}\u{7528}\u{6765}\u{6d4b}\u{8bd5}\u{622a}\u{65ad}".repeat(80);
     remember(store.as_ref(), &cwd, "zh", &long);
     let section = project_memory_section_with(&cwd, store.as_ref());
     std::fs::remove_dir_all(&dir).ok();

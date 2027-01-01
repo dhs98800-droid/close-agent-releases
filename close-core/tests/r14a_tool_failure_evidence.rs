@@ -3,7 +3,7 @@
 //! The defect this file pins: the evidence record had two channels only, files
 //! and commands. A refused write produces neither, so a turn whose single act
 //! was a failure looked exactly like a pure answer and was reported `Done` —
-//! a green "完成" over an empty evidence panel, while the tool card in the same
+//! a green "Done" over an empty evidence panel, while the tool card in the same
 //! conversation said `status=error`.
 //!
 //! Every rule here is a REVERSE-verifiable one: delete the `failures` channel or
@@ -86,7 +86,7 @@ fn a_turn_whose_only_outcome_is_a_failed_write_is_not_done() {
 }
 
 /// The failure judgement runs BEFORE `no_side_effects` — the exact short-circuit
-/// that produced the false "完成". Both channels empty is still a pure answer
+/// that produced the false "Done". Both channels empty is still a pure answer
 /// only when nothing was attempted.
 #[test]
 fn empty_files_and_commands_are_not_enough_to_be_done_when_a_tool_failed() {

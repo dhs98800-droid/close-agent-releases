@@ -76,7 +76,7 @@
   }
 
   // v3.0 R7 §C7: the finished list opens on ten rows and grows ten at a time.
-  // The footer says how many are LEFT (computed), because "再显示 37 个" for a
+  // The footer says how many are LEFT (computed), because "show 37 more" for a
   // page of ten would be a number nobody measured.
   var FINISHED_PAGE = 10;
   var finishedShown = FINISHED_PAGE;
@@ -131,7 +131,7 @@
         html += "</div>";
       });
       if (done.length) {
-        // 已完成: ten rows, then one footer that adds ten more and says how
+        // Done: ten rows, then one footer that adds ten more and says how
         // many are still hidden. §C7 is judged on this list.
         var shown = done.slice(0, finishedShown);
         html += '<div class="wb-agents-sub">' + esc(tt("wb.agents.done", "Completed")) + " " + done.length + "</div>";

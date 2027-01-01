@@ -126,10 +126,10 @@ impl OpenAIProvider {
         // params: do not burn another request probing it.
         if thinking_marked_rejected(&self.config.base_url, &self.config.model) {
             let wire = self.wire_for_dialect(&Self::without_thinking(req), true, "none");
-            return self.open_stream_reader(url, &wire).map(|r| (r, wire));
+            return self.open_stream_reader_retrying(url, &wire).map(|r| (r, wire));
         }
         let wire = self.wire_for(req, true);
-        match self.open_stream_reader(url, &wire) {
+        match self.open_stream_reader_retrying(url, &wire) {
             // v1.1.6: the rejection matcher is protocol-layer first (error.code
             // 1210, JSON field names) and multilingual, and it now fires on ANY
             // 4xx — bigmodel's 400, FastAPI's 422 {"detail":[{"loc":["body",
@@ -146,7 +146,7 @@ impl OpenAIProvider {
                 mark_thinking_rejected(&self.config.base_url, &self.config.model);
                 let retry_req = Self::without_thinking(req);
                 let retry_wire = self.wire_for_dialect(&retry_req, true, "none");
-                self.open_stream_reader(url, &retry_wire)
+                self.open_stream_reader_retrying(url, &retry_wire)
                     .map(|r| (r, retry_wire))
             }
             Err(e) => Err(e),
@@ -246,11 +246,56 @@ impl OpenAIProvider {
             open_tx,
         );
         match open_rx.recv_timeout(std::time::Duration::from_secs(
-            self.config.timeout_secs.max(30),
+            self.stream_open_timeout_secs(),
         )) {
             Ok(Ok(())) => Ok(ChannelReader::from_receiver(rx)),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(StreamOpenError::Transport("stream open timed out".into())),
+        }
+    }
+
+    /// How long one streaming open may wait. Starts from the provider's
+    /// configured timeout (never below 30 s), and CLOSE_STREAM_OPEN_TIMEOUT_SECS
+    /// lets a weak-network deployment raise it without editing config.toml.
+    pub(super) fn stream_open_timeout_secs(&self) -> u64 {
+        let base = self.config.timeout_secs.max(30);
+        std::env::var("CLOSE_STREAM_OPEN_TIMEOUT_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|v| *v >= 5)
+            .map(|v| v.max(base))
+            .unwrap_or(base)
+    }
+
+    /// v5.3.1: open a stream, retrying ONCE on a transport timeout/connect
+    /// failure with a short backoff before the caller degrades to chat().
+    /// On a weak link a single 30 s TCP stall used to throw away streaming for
+    /// the whole request; one retry recovers most of those without touching
+    /// the caller's fallback contract.
+    pub(super) fn open_stream_reader_retrying(
+        &self,
+        url: &str,
+        wire: &WireRequest,
+    ) -> Result<ChannelReader, StreamOpenError> {
+        match self.open_stream_reader(url, wire) {
+            Ok(r) => Ok(r),
+            Err(StreamOpenError::Transport(msg))
+                if is_retryable_stream_transport(&msg)
+                    && !crate::process_registry::is_cancel_requested_here() =>
+            {
+                tracing::warn!(
+                    reason = "stream_open_retry",
+                    error = %msg,
+                    backoff_ms = 400_u64,
+                    "stream open failed; retrying once"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                if crate::process_registry::is_cancel_requested_here() {
+                    return Err(StreamOpenError::Transport("cancelled by user (Stop)".into()));
+                }
+                self.open_stream_reader(url, wire)
+            }
+            Err(e) => Err(e),
         }
     }
 
@@ -338,6 +383,35 @@ impl OpenAIProvider {
             }
         }
     }
+}
+
+/// Is this stream-open transport error the kind a single retry can fix?
+///
+/// v5.3.1: this is a DENYLIST, not an allowlist. The only caller is the
+/// send-phase of the stream open (`rb.send().await`), so every message that
+/// reaches this point is a transport failure of one kind or another: timeout,
+/// connect failure, reset, EOF before headers, a socket the server closed
+/// without a response ("connection closed before message completed",
+/// "incomplete message"), or a DNS hiccup. Trying to enumerate the vendor
+/// phrasings of those failed in practice — the sandbox's exact failure (server
+/// accepts, reads the request, closes with no response) surfaced under a
+/// phrasing no allowlist entry matched, the retry never fired, and the caller
+/// degraded to chat() on a link where one retry would have restored streaming.
+/// So: retry by default, and refuse only the errors a retry cannot help.
+fn is_retryable_stream_transport(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    if m.is_empty()
+        || m.contains("cancelled")
+        || m.contains("canceled")
+        || m.contains("serialize")
+        || m.contains("builder")
+        || m.contains("invalid")
+    {
+        return false;
+    }
+    // A client/runtime construction failure ("runtime: ...", "client: ...") is
+    // configuration, not the network; a retry would fail the same way.
+    !(m.starts_with("runtime:") || m.starts_with("client:"))
 }
 
 impl ModelProvider for OpenAIProvider {

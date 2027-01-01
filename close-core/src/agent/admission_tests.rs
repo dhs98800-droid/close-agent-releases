@@ -51,7 +51,7 @@ fn a_compaction_round_shrinks_and_folds() {
 fn the_folded_round_carries_a_complete_checkpoint() {
     let mut msgs = vec![
         ChatMessage::system("system"),
-        ChatMessage::user("把 docs 归档，必须保留映射"),
+        ChatMessage::user("Archive the docs; the mapping must be kept"),
     ];
     for i in 0..60 {
         msgs.push(ChatMessage::assistant(format!("step {i}")));

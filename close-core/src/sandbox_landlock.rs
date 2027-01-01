@@ -136,6 +136,26 @@ impl LandlockPlan {
     }
 }
 
+/// Rights that are meaningful for a non-directory inode.
+///
+/// Linux Landlock rejects a rule on a regular file / device with EINVAL when
+/// the allowed mask carries directory-only rights (MAKE_*, REMOVE_*, READ_DIR,
+/// REFER). /dev/null is in every plan's writable list, so handing it the full
+/// handled mask made every Linux workspace-write command die before exec with
+/// `add_rule failed for /dev/null (errno 22)`. File entries get the file-only
+/// subset; directories keep the full mask.
+pub fn entry_access(access: u64, is_dir: bool) -> u64 {
+    if is_dir {
+        access
+    } else {
+        access
+            & (ACCESS_FS_EXECUTE
+                | ACCESS_FS_WRITE_FILE
+                | ACCESS_FS_READ_FILE
+                | ACCESS_FS_TRUNCATE)
+    }
+}
+
 /// Probe the host kernel's Landlock ABI. 0 means unsupported.
 pub fn host_abi() -> i32 {
     #[cfg(target_os = "linux")]
@@ -174,7 +194,7 @@ fn landlock_abi_linux() -> i32 {
 #[cfg(target_os = "linux")]
 pub struct PreparedLandlock {
     handled: u64,
-    entries: Vec<(std::ffi::CString, u64)>,
+    entries: Vec<(std::ffi::CString, u64, bool)>,
     partial: bool,
 }
 
@@ -187,12 +207,14 @@ impl PreparedLandlock {
         for path in &plan.read_only {
             let c = std::ffi::CString::new(path.to_string_lossy().as_bytes())
                 .map_err(|_| format!("{}path contains a NUL byte: {}", FAILURE_PREFIX, path.display()))?;
-            entries.push((c, ro));
+            let is_dir = std::fs::metadata(path).map(|m| m.is_dir()).unwrap_or(true);
+            entries.push((c, entry_access(ro, is_dir), is_dir));
         }
         for path in &plan.read_write {
             let c = std::ffi::CString::new(path.to_string_lossy().as_bytes())
                 .map_err(|_| format!("{}path contains a NUL byte: {}", FAILURE_PREFIX, path.display()))?;
-            entries.push((c, rw));
+            let is_dir = std::fs::metadata(path).map(|m| m.is_dir()).unwrap_or(true);
+            entries.push((c, entry_access(rw, is_dir), is_dir));
         }
         Ok(Self { handled: plan.handled, entries, partial: plan.partial })
     }
@@ -233,7 +255,7 @@ impl PreparedLandlock {
             ));
         }
         let ruleset_fd = fd as i32;
-        for (path, access) in &self.entries {
+        for (path, access, _is_dir) in &self.entries {
             let path_fd = libc::open(path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC);
             if path_fd < 0 {
                 let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
@@ -253,17 +275,22 @@ impl PreparedLandlock {
                 &rule as *const PathBeneathAttr,
                 0u32,
             );
-            let close_err = {
-                libc::close(path_fd);
+            // Capture the failing errno BEFORE close(): a successful close
+            // leaves errno untouched on Linux, but a failing one overwrites it
+            // and would report the wrong cause.
+            let rule_err = if rc < 0 {
                 std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+            } else {
+                0
             };
+            libc::close(path_fd);
             if rc < 0 {
                 libc::close(ruleset_fd);
                 return Err(format!(
                     "{}add_rule failed for {} (errno {})",
                     FAILURE_PREFIX,
                     path.to_string_lossy(),
-                    close_err
+                    rule_err
                 ));
             }
         }
@@ -400,6 +427,41 @@ mod tests {
         assert_eq!(plan.read_write_access(), plan.handled);
         assert!(plan_allows_write(&plan, Path::new("/dev/null")));
         assert!(!plan_allows_write(&plan, Path::new("/tmp/x")));
+    }
+
+    #[test]
+    fn file_entries_never_carry_directory_only_rights() {
+        // Linux Landlock rejects add_rule on /dev/null with EINVAL when the
+        // mask includes directory-only bits; the sandbox used to die with
+        // exit 125 before every workspace-write command.
+        let handled = handled_mask_for_abi(4);
+        let as_dir = entry_access(handled, true);
+        let as_file = entry_access(handled, false);
+        assert_eq!(as_dir, handled);
+        assert_eq!(
+            as_file,
+            ACCESS_FS_EXECUTE | ACCESS_FS_WRITE_FILE | ACCESS_FS_READ_FILE | ACCESS_FS_TRUNCATE
+        );
+        for dir_only in [
+            ACCESS_FS_READ_DIR,
+            ACCESS_FS_REMOVE_DIR,
+            ACCESS_FS_REMOVE_FILE,
+            ACCESS_FS_MAKE_DIR,
+            ACCESS_FS_MAKE_REG,
+            ACCESS_FS_MAKE_CHAR,
+            ACCESS_FS_MAKE_SOCK,
+            ACCESS_FS_MAKE_FIFO,
+            ACCESS_FS_MAKE_BLOCK,
+            ACCESS_FS_MAKE_SYM,
+            ACCESS_FS_REFER,
+        ] {
+            assert_eq!(as_file & dir_only, 0, "file mask leaked a directory right: {dir_only:#x}");
+        }
+        // An ABI 1 mask has no TRUNCATE bit; entry_access must not invent one.
+        assert_eq!(
+            entry_access(handled_mask_for_abi(1), false),
+            ACCESS_FS_EXECUTE | ACCESS_FS_WRITE_FILE | ACCESS_FS_READ_FILE
+        );
     }
 
     #[test]

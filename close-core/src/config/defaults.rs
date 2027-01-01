@@ -102,6 +102,13 @@ pub(super) fn default_true() -> bool {
     true
 }
 
+/// v5.3.1: the smallest tool output (in bytes) that is archived locally.
+/// 16 KiB: below that the text is cheaper to keep in the conversation than to
+/// write to disk and read back.
+pub(super) fn default_tool_output_archive_min_bytes() -> u64 {
+    16_384
+}
+
 pub(super) fn default_temp() -> f64 {
     0.1
 }
@@ -177,6 +184,21 @@ pub(super) fn default_tool_queue_wait() -> u64 {
 /// v3.0 R9-H3-3: the per-turn wall clock, in seconds (30 minutes).
 pub(super) fn default_max_turn_secs() -> u64 {
     30 * 60
+}
+
+/// v5.3.1 Cruise Mode: default automatic continuation rounds per chain.
+pub(super) fn default_cruise_max_rounds() -> u32 {
+    crate::cruise::CRUISE_MAX_CONTINUATIONS
+}
+
+/// v5.3.1 Cruise Mode: default consecutive no-progress rounds.
+pub(super) fn default_cruise_max_stalls() -> u32 {
+    crate::cruise::CRUISE_MAX_STALLS
+}
+
+/// v5.3.1 Cruise Mode: default prompt + completion token budget per chain.
+pub(super) fn default_cruise_token_budget() -> u64 {
+    crate::cruise::CRUISE_TOKEN_BUDGET
 }
 
 /// v3.0 R10-B: the per-call tool timeout, in seconds (2 minutes).

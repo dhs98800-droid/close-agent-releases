@@ -78,6 +78,53 @@ impl Store {
         self.db.active_plan(session_id).ok().flatten()
     }
 
+    /// v5.3.1: Cruise Mode flag persisted on the shared session row.
+    pub fn session_cruise(&self, session_id: &str) -> bool {
+        self.db.session_cruise(session_id).unwrap_or(false)
+    }
+
+    pub fn set_session_cruise(&self, session_id: &str, on: bool) -> Result<()> {
+        self.db.set_session_cruise(session_id, on)?;
+        Ok(())
+    }
+
+    /// v5.3.1: the persisted Cruise chain record (state, counters, last note).
+    /// It lives in the shared SQLite cruise_chains table, so a chain paused in
+    /// the desktop app is the same record the terminal reopens.
+    pub fn cruise_chain(&self, session_id: &str) -> Option<close_core::cruise::CruiseChainRecord> {
+        if session_id.is_empty() {
+            return None;
+        }
+        self.db
+            .cruise_chain(session_id)
+            .ok()
+            .flatten()
+            .map(cruise_record_from_row)
+    }
+
+    /// v5.3.1: write the chain record for one conversation.
+    pub fn save_cruise_chain(
+        &self,
+        session_id: &str,
+        record: &close_core::cruise::CruiseChainRecord,
+    ) -> Result<()> {
+        if session_id.is_empty() {
+            return Ok(());
+        }
+        self.db
+            .set_cruise_chain(session_id, &cruise_row_from_record(record))?;
+        Ok(())
+    }
+
+    /// v5.3.1: forget the chain record (Cruise switched off).
+    pub fn clear_cruise_chain(&self, session_id: &str) -> Result<()> {
+        if session_id.is_empty() {
+            return Ok(());
+        }
+        self.db.clear_cruise_chain(session_id)?;
+        Ok(())
+    }
+
     pub fn rename(&self, session_id: &str, title: &str) -> Result<()> {
         let ts = chrono::Utc::now().to_rfc3339();
         self.db.rename_session(session_id, title, &ts)
@@ -85,6 +132,14 @@ impl Store {
 
     pub fn delete(&self, session_id: &str) -> Result<()> {
         self.db.delete_session(session_id)
+    }
+    /// Archive or unarchive one conversation.
+    ///
+    /// v5.3.1: the desktop app archives a conversation and can bring it back;
+    /// the terminal could only delete one. Both write the same column of the
+    /// same row, so the two front ends see the same state.
+    pub fn set_archived(&self, session_id: &str, archived: bool) -> Result<()> {
+        self.db.set_session_archived(session_id, archived)
     }
 
     // ---- v3.1.1 (G07): real backends for the expanded slash commands ----
@@ -230,7 +285,7 @@ mod tests {
 
     #[test]
     fn the_title_is_cut_by_characters_not_bytes() {
-        let long = "把 squircle 的滚动条宽度统一一下然后重新打包四件套，再顺手把文档整理一下";
+        let long = "\u{628a} squircle \u{7684}\u{6eda}\u{52a8}\u{6761}\u{5bbd}\u{5ea6}\u{7edf}\u{4e00}\u{4e00}\u{4e0b}\u{7136}\u{540e}\u{91cd}\u{65b0}\u{6253}\u{5305}\u{56db}\u{4ef6}\u{5957}\u{ff0c}\u{518d}\u{987a}\u{624b}\u{628a}\u{6587}\u{6863}\u{6574}\u{7406}\u{4e00}\u{4e0b}";
         let t = title_for(long);
         assert!(t.chars().count() <= 31, "got {t:?}");
         assert!(t.ends_with('…'));
@@ -269,6 +324,183 @@ mod v431_reasoning_rows {
             ],
             "reasoning-only rows are display segments, not chat turns"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// v5.3.1: Cruise chain persistence (state, counters, last note).
+//
+// The session on/off flag lives on the shared sessions table and the chain
+// record lives in the same close.db cruise_chains table the desktop app
+// writes. One conversation therefore has ONE paused/running record, counters
+// and reason no matter which front end opened it last. There is no second
+// JSON store under the data root.
+// ---------------------------------------------------------------------------
+
+use close_core::cruise::{CruiseChainRecord, CruiseChainState, CruiseGuard, CruiseStopReason};
+use close_gui::db::CruiseChainRow;
+
+/// Convert a persisted row into the core chain record.
+///
+/// GUI-only environment codes (worker_unavailable, busy, turned_off) are not
+/// core stop reasons: the state and counters still travel, the code falls back
+/// to None while the English note is preserved.
+fn cruise_record_from_row(row: CruiseChainRow) -> CruiseChainRecord {
+    let state = match row.state.as_str() {
+        "running" => CruiseChainState::Running,
+        "paused" => CruiseChainState::Paused,
+        _ => CruiseChainState::Idle,
+    };
+    let stop_reason = row.stop_code.as_deref().and_then(|code| {
+        serde_json::from_value::<CruiseStopReason>(serde_json::Value::String(code.to_string())).ok()
+    });
+    CruiseChainRecord {
+        state,
+        stop_reason,
+        guard: CruiseGuard {
+            continuations: row.round,
+            stalls: row.stalls,
+            tokens_used: row.tokens_used,
+            elapsed_ms: row.elapsed_ms,
+        },
+        note: row.stop_message.unwrap_or_default(),
+    }
+}
+
+/// Convert the core chain record into the persisted row.
+fn cruise_row_from_record(record: &CruiseChainRecord) -> CruiseChainRow {
+    CruiseChainRow {
+        state: record.state.as_wire().to_string(),
+        stop_code: record.stop_reason.map(|r| r.as_wire().to_string()),
+        stop_message: if record.note.trim().is_empty() {
+            None
+        } else {
+            Some(record.note.clone())
+        },
+        round: record.guard.continuations,
+        stalls: record.guard.stalls,
+        tokens_used: record.guard.tokens_used,
+        elapsed_ms: record.guard.elapsed_ms,
+    }
+}
+
+/// Load the persisted chain record for a conversation, if any. Opens the
+/// shared database for callers that do not hold a Store (the worker).
+pub fn load_cruise_chain(session_id: &str) -> Option<CruiseChainRecord> {
+    if session_id.is_empty() {
+        return None;
+    }
+    let db = Db::open().ok()?;
+    db.cruise_chain(session_id).ok().flatten().map(cruise_record_from_row)
+}
+
+/// Persist the chain record for a conversation into the shared database.
+pub fn save_cruise_chain(session_id: &str, record: &CruiseChainRecord) -> Result<()> {
+    if session_id.is_empty() {
+        return Ok(());
+    }
+    let db = Db::open()?;
+    db.set_cruise_chain(session_id, &cruise_row_from_record(record))?;
+    Ok(())
+}
+
+/// Remove the chain record for a conversation (Cruise switched off).
+pub fn clear_cruise_chain(session_id: &str) -> Result<()> {
+    if session_id.is_empty() {
+        return Ok(());
+    }
+    let db = Db::open()?;
+    db.clear_cruise_chain(session_id)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod v531_cruise_store_tests {
+    use super::*;
+    use close_core::cruise::{CruiseChainRecord, CruiseChainState, CruiseStopReason};
+
+    #[test]
+    fn a_chain_record_round_trips_through_the_store() {
+        let _lock = crate::tui::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let dir = std::env::temp_dir().join(format!(
+            "close-tui-cruise-store-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let prev = std::env::var_os("CLOSE_CODE_DATA_DIR");
+        std::env::set_var("CLOSE_CODE_DATA_DIR", &dir);
+        let session = "session/with spaces";
+        assert!(load_cruise_chain(session).is_none(), "nothing stored yet");
+        let mut rec = CruiseChainRecord::default();
+        rec.state = CruiseChainState::Paused;
+        rec.stop_reason = Some(CruiseStopReason::AwaitingUser);
+        rec.guard.continuations = 3;
+        rec.guard.tokens_used = 4242;
+        rec.guard.elapsed_ms = 9000;
+        rec.note = "Cruise paused: the model ended its turn and is waiting for you.".into();
+        save_cruise_chain(session, &rec).expect("save");
+        assert_eq!(load_cruise_chain(session), Some(rec.clone()));
+        // The record lives in the shared SQLite table the desktop app reads.
+        let db = Db::open().expect("shared db");
+        let row = db
+            .cruise_chain(session)
+            .expect("query row")
+            .expect("row in cruise_chains");
+        assert_eq!(row.state, "paused");
+        assert_eq!(row.stop_code.as_deref(), Some("awaiting_user"));
+        assert_eq!(row.round, 3);
+        assert_eq!(row.tokens_used, 4242);
+        assert_eq!(row.elapsed_ms, 9000);
+        // A row written by the desktop runtime (GUI stop codes included) is
+        // read back as the same chain with its counters and reason.
+        let gui_row = CruiseChainRow {
+            state: "paused".into(),
+            stop_code: Some("no_progress".into()),
+            stop_message: Some("Cruise paused: no progress for 3 consecutive rounds.".into()),
+            round: 2,
+            stalls: 3,
+            tokens_used: 77,
+            elapsed_ms: 500,
+        };
+        db.set_cruise_chain(session, &gui_row).expect("seed gui row");
+        let back = load_cruise_chain(session).expect("gui row loads");
+        assert_eq!(back.state, CruiseChainState::Paused);
+        assert_eq!(back.stop_reason, Some(CruiseStopReason::NoProgress));
+        assert_eq!(back.guard.continuations, 2);
+        assert_eq!(back.guard.stalls, 3);
+        assert_eq!(back.guard.tokens_used, 77);
+        assert_eq!(back.guard.elapsed_ms, 500);
+        assert!(back.note.contains("no progress"));
+        // The GUI environment codes stay readable as a paused chain note.
+        let env_row = CruiseChainRow {
+            state: "paused".into(),
+            stop_code: Some("busy".into()),
+            stop_message: Some("Cruise paused: the conversation was busy. Resume to continue.".into()),
+            ..CruiseChainRow::default()
+        };
+        db.set_cruise_chain(session, &env_row).expect("seed env row");
+        let env = load_cruise_chain(session).expect("env row loads");
+        assert_eq!(env.state, CruiseChainState::Paused);
+        assert_eq!(env.stop_reason, None, "environment code is not a core reason");
+        assert!(env.note.contains("busy"));
+        // Restore the core record for the clear check below.
+        save_cruise_chain(session, &rec).expect("save again");
+        // A second conversation keeps its own record.
+        assert!(load_cruise_chain("other").is_none());
+        clear_cruise_chain(session).expect("clear");
+        assert!(load_cruise_chain(session).is_none());
+        clear_cruise_chain(session).expect("clear is idempotent");
+        match prev {
+            Some(v) => std::env::set_var("CLOSE_CODE_DATA_DIR", v),
+            None => std::env::remove_var("CLOSE_CODE_DATA_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

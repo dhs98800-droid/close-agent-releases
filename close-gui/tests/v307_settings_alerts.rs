@@ -16,7 +16,7 @@
 //!     sentence, so the banner could never be shorter than the reason.
 //!
 //! The default state the pane must show is: one line + one action, details
-//! folded behind 详情.
+//! folded behind Details.
 
 use std::path::PathBuf;
 
@@ -124,11 +124,11 @@ fn no_css_rule_puts_two_banners_in_the_same_grid_cell() {
 fn a_keychain_failure_does_not_become_the_config_banner() {
     let cfg = core_src("config.rs");
     assert!(
-        !cfg.contains("钥匙串未能交回"),
+        !cfg.contains("the keychain could not hand back"),
         "the joined wall sentence must not be written into last_load_error again"
     );
     assert!(
-        !cfg.contains("failures.join(\"；\")"),
+        !cfg.contains("failures.join(\"; \")"),
         "the per-slot English reasons must never be joined into one heading"
     );
     assert!(
@@ -152,17 +152,21 @@ fn the_config_banner_is_a_line_plus_a_disclosure() {
     );
     assert!(
         f.contains("errlist-detail") && f.contains("pre.textContent = raw"),
-        "the raw reason belongs in a monospace block behind 详情: {f}"
+        "the raw reason belongs in a monospace block behind Details: {f}"
     );
     assert!(
         f.contains("\"hidden\"") || f.contains("hidden\""),
         "the details start folded: the default state is one line: {f}"
     );
     // And the summary line the keychain list shows names the action.
-    // v4.0.0: the UI string catalog lives in i18n-core.js.
-    let core = web("i18n-core.js");
+    // The GUI ships one English dictionary; the line lives in it.
+    let raw = web("lang/en.json");
+    let dict: serde_json::Value = serde_json::from_str(&raw).expect("en.json parses");
     assert!(
-        core.contains("点「重试」授权一次即可"),
+        dict["strings"]
+            .get("set.keyring.summary")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s.contains("click Retry to authorize once")),
         "the one line must name the one action, not the mechanism"
     );
 }

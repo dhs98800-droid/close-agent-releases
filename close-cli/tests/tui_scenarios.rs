@@ -203,7 +203,7 @@ fn transcript(f: &[String]) -> Vec<String> {
 
 /// The rows of the conversations overlay only: its header through its key
 /// legend. A status line below the footer may legitimately mention a deleted
-/// title ("Deleted '会话乙'"), and that is not a row of the list.
+/// title ("Deleted 'session B'"), and that is not a row of the list.
 fn overlay_rows(f: &[String]) -> Vec<String> {
     let start = f
         .iter()
@@ -245,7 +245,7 @@ fn must_not_contain(f: &[String], needle: &str) {
 fn seed_turns(h: &mut Harness, turns: usize) {
     for i in 0..turns {
         h.events
-            .send(AgentEvent::Delta(format!("第 {i} 条回复：这里是模型说的话")))
+            .send(AgentEvent::Delta(format!("\u{7b2c} {i} \u{6761}\u{56de}\u{590d}\u{ff1a}\u{8fd9}\u{91cc}\u{662f}\u{6a21}\u{578b}\u{8bf4}\u{7684}\u{8bdd}")))
             .expect("event channel");
         h.events
             .send(AgentEvent::Done {
@@ -296,7 +296,7 @@ fn opening_and_closing_an_overlay_keeps_the_history_and_the_scroll() {
     h.app.attach_store(temp_store(&dir));
     {
         let store = h.app.store.as_ref().expect("store");
-        for title in ["会话甲", "会话乙"] {
+        for title in ["\u{4f1a}\u{8bdd}\u{7532}", "\u{4f1a}\u{8bdd}\u{4e59}"] {
             store.create(title).expect("create");
         }
     }
@@ -316,12 +316,12 @@ fn opening_and_closing_an_overlay_keeps_the_history_and_the_scroll() {
     // --- inline search ----------------------------------------------------
     press(&mut h.app, '/');
     assert_eq!(h.app.mode, Mode::Filter);
-    for c in "第 4".chars() {
+    for c in "\u{7b2c} 4".chars() {
         press(&mut h.app, c);
     }
     let narrowed = frame(&mut h.app);
-    must_contain(&narrowed, "第 4 条回复");
-    must_not_contain(&narrowed, "第 1 条回复");
+    must_contain(&narrowed, "\u{7b2c} 4 \u{6761}\u{56de}\u{590d}");
+    must_not_contain(&narrowed, "\u{7b2c} 1 \u{6761}\u{56de}\u{590d}");
     press_code(&mut h.app, KeyCode::Esc);
     assert_eq!(h.app.mode, Mode::Normal);
     assert!(h.app.filter.is_empty(), "esc drops the query");
@@ -336,7 +336,7 @@ fn opening_and_closing_an_overlay_keeps_the_history_and_the_scroll() {
     // --- conversations ----------------------------------------------------
     press(&mut h.app, 's');
     assert_eq!(h.app.mode, Mode::Sessions);
-    must_contain(&frame(&mut h.app), "会话甲");
+    must_contain(&frame(&mut h.app), "\u{4f1a}\u{8bdd}\u{7532}");
     must_contain(&frame(&mut h.app), "Conversations");
     press_code(&mut h.app, KeyCode::Esc);
     assert_eq!(h.app.mode, Mode::Normal);
@@ -373,8 +373,8 @@ fn esc_closes_an_overlay_without_reflowing_the_screen() {
         let store = h.app.store.as_ref().expect("store");
         // Two rows, so opening the list cannot legitimately write a status line
         // ("No conversations yet ...") that the pre-overlay frame did not have.
-        store.create("会话甲").expect("create");
-        store.create("会话乙").expect("create");
+        store.create("\u{4f1a}\u{8bdd}\u{7532}").expect("create");
+        store.create("\u{4f1a}\u{8bdd}\u{4e59}").expect("create");
     }
     seed_turns(&mut h, 12);
     scroll_away_from_the_tail(&mut h);
@@ -509,6 +509,7 @@ fn card(tool: &str, summary: &str) -> ApprovalView {
         args_summary: summary.into(),
         preview: close_core::confirm::ConfirmPreview::default(),
         risk_class: Some("write".into()),
+        risk_explanation: close_core::safety::risk_explanation("write").to_string(),
         expires_at: now + 600,
         expires_at_iso: "".into(),
     }
@@ -539,20 +540,22 @@ fn raise_card(view: ApprovalView) -> (ApprovalView, std::thread::JoinHandle<Deci
 /// The blocked caller is real: approval::request parks a thread on a channel,
 /// exactly as the tool thread does, and the test asserts the decision that
 /// thread received. The receipt is the product's own sentence for a denial
-/// (已拒绝 · 已通知模型, the same string the app's i18n uses), not the name of
+/// ("Denied · the model has been told", the same string the app's i18n uses), not the name of
 /// a Rust enum — `Deny` must not appear anywhere on the screen.
 #[test]
 fn approval_is_keyboard_selectable_and_a_denial_reads_as_a_sentence() {
     let mut h = harness();
 
     // ---- deny with n ----
-    let (shown, waiter) = raise_card(card("write_file", "写入 /etc/hosts（覆盖）"));
+    let (shown, waiter) = raise_card(card("write_file", "\u{5199}\u{5165} /etc/hosts\u{ff08}\u{8986}\u{76d6}\u{ff09}"));
     h.app.apply_event(AgentEvent::Approval(Box::new(shown)));
     assert_eq!(h.app.mode, Mode::Approval);
     let asked = frame(&mut h.app);
     must_contain(&asked, "Approval needed");
     must_contain(&asked, "write_file");
-    must_contain(&asked, "y approve · n deny");
+    // v5.3.1 (T07): the card now advertises the remembered choice too.
+    must_contain(&asked, "Enter/y approve");
+    must_contain(&asked, "n/Esc deny");
 
     press(&mut h.app, 'n');
     let decision = waiter.join().expect("the waiting call returns");
@@ -571,7 +574,7 @@ fn approval_is_keyboard_selectable_and_a_denial_reads_as_a_sentence() {
     snapshot("05-approval-denied", &refused);
 
     // ---- approve with y ----
-    let (shown, waiter) = raise_card(card("write_file", "写入 /etc/hosts（覆盖）"));
+    let (shown, waiter) = raise_card(card("write_file", "\u{5199}\u{5165} /etc/hosts\u{ff08}\u{8986}\u{76d6}\u{ff09}"));
     h.app.apply_event(AgentEvent::Approval(Box::new(shown)));
     press(&mut h.app, 'y');
     assert_eq!(waiter.join().expect("waiter"), Decision::Approve);
@@ -587,7 +590,7 @@ fn approval_is_keyboard_selectable_and_a_denial_reads_as_a_sentence() {
 #[test]
 fn escape_on_an_approval_card_denies_and_tells_the_model() {
     let mut h = harness();
-    let (shown, waiter) = raise_card(card("run_shell", "执行 rm -rf /tmp/close-r17"));
+    let (shown, waiter) = raise_card(card("run_shell", "\u{6267}\u{884c} rm -rf /tmp/close-r17"));
     h.app.apply_event(AgentEvent::Approval(Box::new(shown)));
     assert_eq!(h.app.mode, Mode::Approval);
     press_code(&mut h.app, KeyCode::Esc);
@@ -610,7 +613,7 @@ fn ctrl_c_cancels_the_running_turn_and_a_second_press_quits() {
     let mut h = harness();
     h.events.send(AgentEvent::Thinking).expect("event");
     h.events
-        .send(AgentEvent::Delta("正在写文件…".into()))
+        .send(AgentEvent::Delta("\u{6b63}\u{5728}\u{5199}\u{6587}\u{4ef6}\u{2026}".into()))
         .expect("event");
     h.pump();
     let busy = frame(&mut h.app);
@@ -646,7 +649,7 @@ fn ctrl_c_cancels_the_running_turn_and_a_second_press_quits() {
     );
     let final_frame = frame(&mut h.app);
     must_contain(&final_frame, "Stopped");
-    must_not_contain(&final_frame, "已停止");
+    must_not_contain(&final_frame, "\u{5df2}\u{505c}\u{6b62}");
     snapshot("06-interrupt", &final_frame);
 
     press_ctrl(&mut h.app, 'c');
@@ -696,7 +699,7 @@ fn a_write_outside_the_workspace_is_refused_with_a_readable_reason() {
         "{refusal}"
     );
 
-    // What the user sees: the failed row (path + 失败) and the reason, verbatim.
+    // What the user sees: the failed row (path + "failed") and the reason, verbatim.
     h.events
         .send(AgentEvent::ToolCall("write_file".into(), args.to_string(), false, 3, None))
         .expect("event");
@@ -736,8 +739,8 @@ fn quitting_leaves_no_overlay_no_parked_card_and_a_durable_session() {
     };
     app.attach_store(Store::open_at(&db).expect("store"));
 
-    app.submit_with("请记下这句话");
-    app.apply_event(AgentEvent::Delta("已经记下了。".into()));
+    app.submit_with("\u{8bf7}\u{8bb0}\u{4e0b}\u{8fd9}\u{53e5}\u{8bdd}");
+    app.apply_event(AgentEvent::Delta("\u{5df2}\u{7ecf}\u{8bb0}\u{4e0b}\u{4e86}\u{3002}".into()));
     app.apply_event(AgentEvent::Done {
         answer: String::new(),
         steps: 1,
@@ -761,7 +764,7 @@ fn quitting_leaves_no_overlay_no_parked_card_and_a_durable_session() {
     );
 
     let last = frame(&mut app);
-    must_contain(&last, "已经记下了。");
+    must_contain(&last, "\u{5df2}\u{7ecf}\u{8bb0}\u{4e0b}\u{4e86}\u{3002}");
     must_contain(&last, "s sessions");
     must_not_contain(&last, "Approval needed");
     must_not_contain(&last, "Conversations");
@@ -776,9 +779,9 @@ fn quitting_leaves_no_overlay_no_parked_card_and_a_durable_session() {
     let rows = reopened.messages(&session);
     assert_eq!(rows.len(), 2, "the user turn and the answer are both stored");
     assert_eq!(rows[0].role, "user");
-    assert_eq!(rows[0].content, "请记下这句话");
+    assert_eq!(rows[0].content, "\u{8bf7}\u{8bb0}\u{4e0b}\u{8fd9}\u{53e5}\u{8bdd}");
     assert_eq!(rows[1].role, "assistant");
-    assert_eq!(rows[1].content, "已经记下了。");
+    assert_eq!(rows[1].content, "\u{5df2}\u{7ecf}\u{8bb0}\u{4e0b}\u{4e86}\u{3002}");
 }
 
 /// 9. The deleted view stack stays deleted.

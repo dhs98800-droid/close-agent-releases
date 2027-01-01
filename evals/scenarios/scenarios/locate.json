@@ -1,6 +1,6 @@
 {
   "id": "locate",
-  "title": "需要先读代码定位的 bug（跨 5 个模块）",
+  "title": "A bug that must be located by reading the code first (across 5 modules)",
   "fixture": "locate",
   "mode": "single",
   "task": "One test fails: two cache keys that should differ are equal. The cause is not in the test. Fix the source, run `cargo test -q --offline`, end with [DONE] alone on the last line.",

@@ -130,8 +130,8 @@ async fn the_judge_deadline_round_trips_and_reaches_the_next_turn() {
 
     // 4. readable refusals, and NOTHING is clamped or stored.
     for (body, needle) in [
-        (r#"{"judge_timeout_ms":-5}"#, "负数"),
-        (r#"{"judge_timeout_ms":"abc"}"#, "整数"),
+        (r#"{"judge_timeout_ms":-5}"#, "negative"),
+        (r#"{"judge_timeout_ms":"abc"}"#, "whole number"),
         (r#"{"judge_timeout_ms":60001}"#, "60"),
     ] {
         let (st, payload) = post_json(&app, "/api/settings", body, &token).await;
@@ -170,9 +170,8 @@ fn the_pane_has_a_judge_timeout_field() {
         "the pane must send the payload key the server validates"
     );
     let core = std::fs::read_to_string(root.join("app-core.js")).expect("app-core.js");
-    // v4.0.0: the label lives in the string catalog (i18n-core.js); the
-    // binding stays in app-core.js.
-    let strings = std::fs::read_to_string(root.join("i18n-core.js")).expect("i18n-core.js");
+    // The label lives in the English catalogue; the binding stays in app-core.js.
+    let strings = std::fs::read_to_string(root.join("lang/en.json")).expect("lang/en.json");
     assert!(
         core.contains("set-judge-timeout") && strings.contains("set.judge.timeout"),
         "the field needs a binding and a label"

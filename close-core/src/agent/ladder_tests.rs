@@ -14,7 +14,7 @@ fn call(id: &str, name: &str) -> ModelToolCall {
 fn paired_transcript(rounds: usize, body: usize) -> Vec<ChatMessage> {
     let mut msgs = vec![
         ChatMessage::system("SYS: archive the docs"),
-        ChatMessage::user("归档 docs，必须保留映射"),
+        ChatMessage::user("\u{5f52}\u{6863} docs\u{ff0c}\u{5fc5}\u{987b}\u{4fdd}\u{7559}\u{6620}\u{5c04}"),
     ];
     for i in 0..rounds {
         let id = format!("c{i}");

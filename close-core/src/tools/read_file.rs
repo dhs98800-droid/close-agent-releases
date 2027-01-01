@@ -786,6 +786,6 @@ mod v312_p2c_tests {
     fn p2_56_nul_free_binary_payloads_are_refused() {
         assert!(is_binary(b"BZh91AY&SY"));
         assert!(is_binary(&[0x01u8; 64]));
-        assert!(!is_binary("plain utf-8 文本 with 中文".as_bytes()));
+        assert!(!is_binary("plain utf-8 \u{6587}\u{672c} with \u{4e2d}\u{6587}".as_bytes()));
     }
 }

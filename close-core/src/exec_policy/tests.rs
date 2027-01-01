@@ -545,21 +545,21 @@ fn error_messages_name_the_problem() {
 
 #[test]
 fn unicode_path_is_preserved() {
-    let segment = one("echo /tmp/数据/文件.txt");
-    assert_eq!(segment.args, vec!["/tmp/数据/文件.txt"]);
+    let segment = one("echo /tmp/\u{6570}\u{636e}/\u{6587}\u{4ef6}.txt");
+    assert_eq!(segment.args, vec!["/tmp/\u{6570}\u{636e}/\u{6587}\u{4ef6}.txt"]);
 }
 
 #[test]
 fn unicode_quoted_argument_is_preserved() {
-    let segment = one("cat \"/tmp/文件 名.txt\"");
+    let segment = one("cat \"/tmp/\u{6587}\u{4ef6} \u{540d}.txt\"");
     assert_eq!(segment.program, "cat");
-    assert_eq!(segment.args, vec!["/tmp/文件 名.txt"]);
+    assert_eq!(segment.args, vec!["/tmp/\u{6587}\u{4ef6} \u{540d}.txt"]);
 }
 
 #[test]
 fn unicode_program_is_not_mistaken_for_a_wrapper() {
-    let segment = one("镜 test");
-    assert_eq!(segment.program, "镜");
+    let segment = one("\u{955c} test");
+    assert_eq!(segment.program, "\u{955c}");
     assert!(segment.wrappers.is_empty());
 }
 

@@ -38,12 +38,10 @@ access and can land security patches through the private path in
 - Private channels exist only for security reports, conduct reports and other
   sensitive material. A summary is published to the community after redacting
   names, secrets and exploit details.
-- GitHub is the canonical home for source, issues, discussions, releases and
-  the public weekly digest. Other channels point back to GitHub; technical
-  questions and answers must land in GitHub Issues or Discussions, not only in
-  a chat group.
-- Automated triage may deduplicate and label issues in the background, but it
-  must produce a public weekly report.
+- GitHub is the canonical home for source, issues, discussions and releases.
+  Other channels point back to GitHub; technical questions and answers must
+  land in GitHub Issues or Discussions, not only in a chat group.
+- Automated triage may deduplicate and label issues in the background.
 
 ## Licensing and contributions
 
@@ -56,19 +54,7 @@ different terms in the future, without requiring copyright assignment.
 During the initial release phase the project primarily collects issue reports
 and bug feedback and does not actively recruit code contributions.
 
-## Release lines and cadence
-
-Releases run on two lines:
-
-- **Fast line (weekly)**: rolling / pre-release tags, CLI or source tag only,
-  without the three-platform installers.
-- **Stable line (biweekly or monthly)**: full tag with three-platform assets
-  and a changelog.
-
-The weekly rhythm is: feedback collection Monday through Thursday; changes on
-Thursday evening; automated regression plus a small number of human smoke tests
-on Friday; release on Sunday evening only when everything is green. Release
-decisions are not made on Sunday evening.
+## Supported series
 
 Only the latest series receives fixes. Older series are not maintained with
 backports except for critical security fixes at the BDFL's discretion, recorded

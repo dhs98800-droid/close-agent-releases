@@ -59,7 +59,8 @@ fn atelier_entry_replaces_every_close_mode_entry_point() {
     let ia = web("sidebar-ia.js");
     let tools = web("app-tools.js");
     let sessions = web("app-sessions.js");
-    let core = web("i18n-core.js");
+    let core = web("lang/en.json");
+    let dict: serde_json::Value = serde_json::from_str(&core).expect("en.json parses");
     let missions = web("close-missions.js");
 
     // The sidebar entry is Atelier and opens the mission workspace.
@@ -85,19 +86,17 @@ fn atelier_entry_replaces_every_close_mode_entry_point() {
     assert!(sessions.contains("CloseMissions.open"), "old list opener lands on Atelier");
     assert!(!sessions.contains("SidebarIA.openClose"), "old list opener does not create Close conversations");
 
-    // Every user-visible Close-mode label now says Atelier in both dictionaries.
-    for (key, en, zh) in [
-        ("side.close", "Atelier", "Atelier"),
-        ("side.close.sub", "Local autonomy · missions", "本地自治 · 任务"),
-        ("side.new.close", "Atelier", "Atelier"),
-        ("side.new.close.sub", "Contracts · proof · ledger", "契约 · 证据 · 账本"),
-        ("close.title", "Atelier", "Atelier"),
-        ("side.close.new", "New Atelier session", "新建 Atelier 会话"),
+    // Every user-visible Close-mode label now says Atelier in the English catalogue.
+    for (key, en) in [
+        ("side.close", "Atelier"),
+        ("side.close.sub", "Local autonomy \u{b7} missions"),
+        ("side.new.close", "Atelier"),
+        ("side.new.close.sub", "Contracts \u{b7} proof \u{b7} ledger"),
+        ("close.title", "Atelier"),
+        ("side.close.new", "New Atelier session"),
     ] {
-        let needle_en = format!("\"{key}\": \"{en}\",");
-        let needle_zh = format!("\"{key}\": \"{zh}\",");
-        assert!(core.contains(&needle_en), "en label missing for {key}: {needle_en}");
-        assert!(core.contains(&needle_zh), "zh label missing for {key}: {needle_zh}");
+        let actual = dict["strings"].get(key).and_then(|v| v.as_str()).unwrap_or("");
+        assert_eq!(actual, en, "en label wrong for {key}");
     }
     for stale in [
         "\"side.close\": \"Close list\"",

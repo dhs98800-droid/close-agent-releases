@@ -1,6 +1,6 @@
 {
   "id": "rename",
-  "title": "跨 5 个调用点的重构改名（apply_patch 多文件原子）",
+  "title": "A refactor rename across 5 call sites (atomic multi-file apply_patch)",
   "fixture": "rename",
   "mode": "single",
   "task": "Rename module `calc` to `arithmetic` everywhere (module file, declaration, three call sites). Behaviour must not change. Run `cargo test -q --offline`, end with [DONE] alone on the last line.",

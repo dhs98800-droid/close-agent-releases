@@ -58,7 +58,7 @@ fn seed(db: &Db) {
         ("s2", "Beta", "2026-01-02T00:00:00Z"),
         ("s3", "Gamma", "2026-01-03T00:00:00Z"),
         ("s4", "Delta", "2026-01-04T00:00:00Z"),
-        ("s5", "中文 会话", "2026-01-05T00:00:00Z"),
+        ("s5", "\u{4e2d}\u{6587} \u{4f1a}\u{8bdd}", "2026-01-05T00:00:00Z"),
         ("s6", "50% off", "2026-01-06T00:00:00Z"),
         ("s7", "under_score", "2026-01-07T00:00:00Z"),
     ] {
@@ -188,7 +188,7 @@ fn search_finds_a_chinese_title() {
     let (_dir, db) = tmp_db();
     seed(&db);
     let opts = SessionListOpts {
-        search: Some("会话".to_string()),
+        search: Some("\u{4f1a}\u{8bdd}".to_string()),
         ..page(1, 20)
     };
     let (rows, total) = ids(&db, &opts);
@@ -303,7 +303,7 @@ fn sort_title_is_alphabetical() {
             "Delta",
             "Gamma",
             "under_score",
-            "中文 会话",
+            "\u{4e2d}\u{6587} \u{4f1a}\u{8bdd}",
         ]
     );
 }

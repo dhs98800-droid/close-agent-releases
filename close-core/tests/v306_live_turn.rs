@@ -24,7 +24,7 @@ use close_core::tool::ToolRegistry;
 use serde_json::{json, Value};
 
 /// The fact that must survive the fold, in the model's own words.
-const FACT: &str = "配置存 SQLite，端口 5432，不要用 JSON 文件";
+const FACT: &str = "\u{914d}\u{7f6e}\u{5b58} SQLite\u{ff0c}\u{7aef}\u{53e3} 5432\u{ff0c}\u{4e0d}\u{8981}\u{7528} JSON \u{6587}\u{4ef6}";
 
 struct Fake {
     base: String,

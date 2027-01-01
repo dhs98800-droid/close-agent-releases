@@ -25,7 +25,7 @@ struct Case {
 
 /// The fixtures every tool class shares. Results are deliberately absent: the
 /// CLI row does not receive a payload (a persisted call keeps args and status
-/// only), so a count that needs one reads 未知 on BOTH sides — which is exactly
+/// only), so a count that needs one reads "unknown" on BOTH sides -- which is exactly
 /// the kind of agreement this test exists to prove.
 const CASES: &[Case] = &[
     Case { name: "run_shell", args: r#"{"command":"cargo test --workspace"}"# },
@@ -38,10 +38,10 @@ const CASES: &[Case] = &[
     Case { name: "find_references", args: r#"{"name":"parse"}"# },
     Case { name: "web_search", args: r#"{"query":"rust async runtime"}"# },
     Case { name: "fetch_page", args: r#"{"url":"https://example.com/docs/page"}"# },
-    Case { name: "spawn_agent", args: r#"{"task":"检查依赖里有没有已知漏洞"}"# },
+    Case { name: "spawn_agent", args: r#"{"task":"\u68c0\u67e5\u4f9d\u8d56\u91cc\u6709\u6ca1\u6709\u5df2\u77e5\u6f0f\u6d1e"}"# },
     Case { name: "consult_advisor", args: r#"{"model":"gpt-6.2-sol"}"# },
     Case { name: "todo_write", args: r#"{"todos":[{"t":1},{"t":2},{"t":3},{"t":4},{"t":5}]}"# },
-    Case { name: "ask_user", args: r#"{"question":"要覆盖旧文件吗？"}"# },
+    Case { name: "ask_user", args: r#"{"question":"\u8981\u8986\u76d6\u65e7\u6587\u4ef6\u5417\uff1f"}"# },
     Case { name: "tool_help", args: r#"{"name":"run_shell"}"# },
     Case { name: "use_skill", args: r#"{"name":"pdf"}"# },
     Case { name: "view_task", args: r#"{"id":"t-42"}"# },
@@ -49,27 +49,27 @@ const CASES: &[Case] = &[
     Case { name: "delete_file", args: r#"{"path":"/tmp/old.txt"}"# },
     Case { name: "workspace_open", args: r#"{"action":"open","target":"http://127.0.0.1"}"# },
     // v4.0.0: the 4.0 tool families (automation, memory, fork/delegate, context) share one row table too.
-    Case { name: "schedule_create", args: r#"{"title":"每日清理旧日志","prompt":"清理","timing":{"kind":"daily","time":"09:00","time_zone":"UTC"}}"# },
+    Case { name: "schedule_create", args: r#"{"title":"\u6bcf\u65e5\u6e05\u7406\u65e7\u65e5\u5fd7","prompt":"\u6e05\u7406","timing":{"kind":"daily","time":"09:00","time_zone":"UTC"}}"# },
     Case { name: "schedule_list", args: r#"{}"# },
     Case { name: "schedule_view", args: r#"{"id":"sch-1"}"# },
     Case { name: "schedule_edit", args: r#"{"id":"sch-1","action":"pause"}"# },
     Case { name: "get_goal", args: r#"{}"# },
-    Case { name: "create_goal", args: r#"{"objective":"完成 4.0.0 交付"}"# },
+    Case { name: "create_goal", args: r#"{"objective":"\u5b8c\u6210 4.0.0 \u4ea4\u4ed8"}"# },
     Case { name: "update_goal", args: r#"{"goal_id":"g-1","revision":2,"action":"pause"}"# },
-    Case { name: "team_task_create", args: r#"{"subject":"补齐文档","description":"写清口径"}"# },
+    Case { name: "team_task_create", args: r#"{"subject":"\u8865\u9f50\u6587\u6863","description":"\u5199\u6e05\u53e3\u5f84"}"# },
     Case { name: "team_task_list", args: r#"{}"# },
     Case { name: "team_task_get", args: r#"{"task_id":"t-1"}"# },
     Case { name: "team_task_update", args: r#"{"task_id":"t-1","expected_revision":1,"action":"claim"}"# },
     Case { name: "workflow", args: r#"{"definition":"release-check"}"# },
-    Case { name: "ralph", args: r#"{"objective":"把测试修绿"}"# },
-    Case { name: "memory_write", args: r#"{"text":"CI 用 cargo nextest","id":"ci","scope":"project"}"# },
+    Case { name: "ralph", args: r#"{"objective":"\u628a\u6d4b\u8bd5\u4fee\u7eff"}"# },
+    Case { name: "memory_write", args: r#"{"text":"CI \u7528 cargo nextest","id":"ci","scope":"project"}"# },
     Case { name: "memory_search", args: r#"{"query":"nextest"}"# },
     Case { name: "memory_list", args: r#"{}"# },
     Case { name: "memory_delete", args: r#"{"id":"ci"}"# },
-    Case { name: "fork_agent", args: r#"{"task":"检查依赖漏洞"}"# },
-    Case { name: "delegate_external_agent", args: r#"{"provider":"stream-json","task":"审查这个补丁"}"# },
+    Case { name: "fork_agent", args: r#"{"task":"\u68c0\u67e5\u4f9d\u8d56\u6f0f\u6d1e"}"# },
+    Case { name: "delegate_external_agent", args: r#"{"provider":"stream-json","task":"\u5ba1\u67e5\u8fd9\u4e2a\u8865\u4e01"}"# },
     Case { name: "context_budget", args: r#"{}"# },
-    Case { name: "context_checkpoint", args: r#"{"summary":"阶段性检查点"}"# },
+    Case { name: "context_checkpoint", args: r#"{"summary":"\u9636\u6bb5\u6027\u68c0\u67e5\u70b9"}"# },
     Case { name: "new_context_window", args: r#"{}"# },
 ];
 
@@ -152,8 +152,8 @@ fn cli_and_gui_print_the_same_row() {
 /// With `{}` (and with `{"args":[…]}`, which is not a key either front end
 /// prints) the two builders agree that the parameters are unavailable. What
 /// they did NOT agree on was the verdict: the GUI's row said
-/// "工具 · 参数不可用 · 失败" while the CLI, which looks at `ok` alone, said
-/// "工具 · 参数不可用". One call, two verdicts — and because CASES has no
+/// "Tool - parameters unavailable - failed" while the CLI, which looks at `ok` alone, said
+/// "Tool - parameters unavailable". One call, two verdicts -- and because CASES has no
 /// noParams fixture, nothing here noticed. The verdict now comes from the
 /// terminal status on both sides; only the GUI adds the tool's name (B-16),
 /// which the terminal row gets from the table instead.
@@ -195,10 +195,10 @@ print(out.join('\n'));
     for (i, (name, args)) in fixtures.iter().enumerate() {
         let cli = close_cli::tool_row::tool_row_text(name, args, true, None);
         for (side, row) in [("gui", &gui[i]), ("cli", &cli)] {
-            // v3.0.11: a SUCCESSFUL call never says 参数不可用.
+            // v3.0.11: a SUCCESSFUL call never says parameters unavailable.
             assert!(
                 !row.contains("parameters unavailable"),
-                "{side} {name}: a successful call must never say 参数不可用: {row:?}"
+                "{side} {name}: a successful call must never say parameters unavailable: {row:?}"
             );
             assert!(
                 row.contains(" done"),
@@ -210,7 +210,7 @@ print(out.join('\n'));
             );
         }
         // v3.0.10: BOTH sides name the tool. The GUI has since B-16; the
-        // terminal used to print the class word (已执行 / 工具), which named no
+        // terminal used to print the class word (Ran / Tool), which named no
         // call at all. The tail still comes from the shared table, so the
         // verdict and the wording have one source.
         assert!(gui[i].contains(name), "gui {name}: lost the tool name: {:?}", gui[i]);
@@ -231,10 +231,10 @@ fn the_terminal_glyph_matches_the_row_class() {
     assert_eq!(close_cli::tool_row::row_icon("spawn_agent"), "◆");
 }
 
-/// A failed call says 失败 on both sides, and neither puts a `·` in the row.
+/// A failed call says failed on both sides, and neither puts a `·` in the row.
 ///
 /// v3.0.9: a failed row names only the object + the failure reason; it no
-/// longer opens with the completion verb 已执行 (the call did not execute).
+/// longer opens with the completion verb Ran (the call did not execute).
 #[test]
 fn a_failed_row_reads_the_same_on_both_sides() {
     let table = web("tool_text.js");
@@ -255,8 +255,8 @@ var currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('run_s
 }
 
 /// v3.1.1: a failed exec call (non-zero exit) plus a long output carrying a
-/// truncation amount must still print only "对象 · 失败：退出码 N" on BOTH
-/// sides — never "已执行", never a line/byte count from the result.
+/// truncation amount must still print only "object · failed: exit code N" on BOTH
+/// sides -- never "Ran", never a line/byte count from the result.
 #[test]
 fn a_failed_exec_row_shows_the_exit_code_and_no_output_amount_on_both_sides() {
     let table = web("tool_text.js");
@@ -281,7 +281,7 @@ var currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('run_s
 }
 
 /// v3.1.1: a failed read whose RESULT text contains several lines (and could
-/// look like a line count) must never say 全文件 N 行 on either side.
+/// look like a line count) must never say "all N lines" on either side.
 #[test]
 fn a_failed_read_with_a_multi_line_result_never_prints_a_line_count_on_both_sides() {
     let table = web("tool_text.js");
@@ -404,7 +404,7 @@ print(out.join(String.fromCharCode(10)));
         );
         assert_eq!(gui_ok, cli_ok, "{name}: GUI and CLI disagree on the ok row");
         for (side, row) in [("gui", gui_err), ("cli", cli_err.as_str())] {
-            assert!(row.contains("failed"), "{side} {name}: failed row must say 失败: {row:?}");
+            assert!(row.contains("failed"), "{side} {name}: failed row must say failed: {row:?}");
             assert!(
                 !row.contains(" done") && !row.contains("Edited ") && !row.contains("Read file ") && !row.contains("Ran "),
                 "{side} {name}: a failed row must not claim completion: {row:?}"
@@ -427,7 +427,7 @@ print(out.join(String.fromCharCode(10)));
     }
 
     // The real regression: read_file on a PNG, rejected as binary. The old row
-    // counted the one-line error as "全文件 1 行" and said 已读取文件.
+    // counted the one-line error as "all 1 lines" and said Read file.
     let png_args = r#"{"path":"/Users/example/workspace/astra-video/out/v2-700.png"}"#;
     let png_err = "Error: binary file not supported by read_file; use screenshot/vision path instead";
     let gui = common::eval(&format!(
@@ -447,7 +447,7 @@ var currentLang = 'en';\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('read_
 }
 
 /// v3.0.9 success path unchanged: the same read_file with a real one-line
-/// result still says 已读取文件 … 全文件 1 行 on both sides.
+/// result still says Read file ... all 1 lines on both sides.
 #[test]
 fn read_file_success_row_still_counts_its_result() {
     let table = web("tool_text.js");
@@ -634,10 +634,10 @@ print(out.join(String.fromCharCode(10)));
             "{name}: an unreadable argument object is not a failed call: gui {:?} cli {cli:?}",
             gui[i]
         );
-        // v3.0.11: a successful call never says 参数不可用 on either side.
+        // v3.0.11: a successful call never says parameters unavailable on either side.
         assert!(
             !gui[i].contains("parameters unavailable") && !cli.contains("parameters unavailable"),
-            "{name}: success must never say 参数不可用: gui {:?} cli {cli:?}",
+            "{name}: success must never say parameters unavailable: gui {:?} cli {cli:?}",
             gui[i]
         );
     }
@@ -742,14 +742,14 @@ fn the_rate_sentence_has_one_source() {
         let from_table = close_core::tool_text::table().text(lang, "rate", &[("n", "304")]);
         assert_eq!(from_table, "304 token/s", "{lang}: the table's rate sentence");
     }
-    // v4.0.0: the UI string catalog lives in i18n-core.js after the nine-locale split.
-    let core = web("i18n-core.js");
+    // The built-in UI catalogue is the English dictionary under lang/en.json.
+    let core = web("lang/en.json");
     let hits: Vec<&str> = core
         .lines()
         .map(|l| l.trim())
         .filter(|l| l.starts_with("\"metrics.rate\""))
         .collect();
-    assert_eq!(hits.len(), 2, "one per language: {hits:?}");
+    assert_eq!(hits.len(), 1, "one entry in the English catalogue: {hits:?}");
     for line in hits {
         assert!(
             line.contains("\"{n} token/s\""),
@@ -787,7 +787,7 @@ fn screenshot_preview_complete() -> String {
 
 fn screenshot_preview_truncated() -> String {
     serde_json::json!({
-        "preview": r#"{"append":true,"content":"/* ======== 世界数据 ======== */\nconst W=120,H=90,…"#
+        "preview": r#"{"append":true,"content":"/* ======== \u4e16\u754c\u6570\u636e ======== */\nconst W=120,H=90,\u2026"#
     })
     .to_string()
 }
@@ -796,7 +796,7 @@ const SCREENSHOT_RESULT: &str =
     "wrote 18046 bytes to /Users/me/Desktop/theo-town-web.html (appended)";
 
 /// The user's exact 3.0.10 screenshot case: GUI and CLI both name the file and
-/// neither says 参数不可用.
+/// neither says parameters unavailable.
 #[test]
 fn v311_screenshot_preview_renders_the_same_row_on_both_sides() {
     let args = screenshot_preview_complete();
@@ -804,7 +804,7 @@ fn v311_screenshot_preview_renders_the_same_row_on_both_sides() {
     let gui = one_gui_line("write_file", &args, "ok", &format!("{SCREENSHOT_RESULT:?}"));
     assert_eq!(gui, cli, "one call, two sentences");
     assert!(gui.contains("theo-town-web.html"), "lost the file name: {gui:?}");
-    assert!(!gui.contains("parameters unavailable"), "success must never say 参数不可用: {gui:?}");
+    assert!(!gui.contains("parameters unavailable"), "success must never say parameters unavailable: {gui:?}");
     assert!(gui.starts_with("Edited "), "{gui:?}");
 }
 
@@ -817,7 +817,7 @@ fn v311_unparseable_preview_success_takes_result_name_only_on_both_sides() {
     let gui = one_gui_line("write_file", &args, "ok", &format!("{SCREENSHOT_RESULT:?}"));
     assert_eq!(gui, cli, "one call, two sentences");
     assert!(gui.contains("theo-town-web.html"), "lost the result file name: {gui:?}");
-    assert!(!gui.contains("parameters unavailable"), "success must never say 参数不可用: {gui:?}");
+    assert!(!gui.contains("parameters unavailable"), "success must never say parameters unavailable: {gui:?}");
     assert!(!gui.contains("18046"), "no number is taken from the result: {gui:?}");
     assert_eq!(gui, "Edited theo-town-web.html ? ?");
 }

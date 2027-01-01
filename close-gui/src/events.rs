@@ -26,7 +26,7 @@ pub struct FileChangeDto {
     pub added: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<usize>,
-    /// v3.0.3 B-01: true when the call CREATED the file ("新文件").
+    /// v3.0.3 B-01: true when the call CREATED the file ("new file").
     #[serde(default)]
     pub new_file: bool,
     /// v3.0.3 B-01: why the counts are absent, shown in the expanded pane.
@@ -88,7 +88,7 @@ pub enum AgentEvent {
     /// why. The old code turned every reason into a silent None, so a turn
     /// that was supposed to be reviewed looked reviewed when it was not. The
     /// important case is "the advisor points at the worker's own model": the
-    /// user is told「顾问＝执行者，已跳过」instead of a fake self-review
+    /// user is told "advisor = executor, skipped" instead of a fake self-review
     /// running behind their back.
     AdvisorSkipped {
         task_id: Option<String>,
@@ -314,6 +314,70 @@ pub enum AgentEvent {
     },
     Cancelled {
         task_id: String,
+    },
+    /// v5.3.1: a session's Cruise Mode flag changed (REST toggle, a stop
+    /// gesture, or a guardrail switching it off). Every window syncs its
+    /// Cruise control from this event.
+    CruiseStateChanged {
+        session_id: String,
+        enabled: bool,
+        /// v5.3.1: the phase after the change: "off" | "on" | "paused".
+        /// ("cruising" travels on CruiseContinued.)
+        #[serde(default)]
+        phase: String,
+        /// Why the chain paused or switched off (English ASCII sentence).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        /// v5.3.1: stable machine-readable code for the change. Core wire
+        /// names: "completed", "awaiting_user", "blocked", "cancelled",
+        /// "failed", "max_continuations", "no_progress", "token_budget",
+        /// "time_limit", "interrupted". GUI environment codes:
+        /// "worker_unavailable", "busy", "turned_off", "new_task".
+        /// Lets the UI pick a localizable line instead of echoing prose.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason_code: Option<String>,
+        /// v5.3.1: rounds of the chain when the change happened.
+        #[serde(default)]
+        round: u32,
+        /// v5.3.1: guard usage carried by the event so a window that missed
+        /// the REST read still shows progress.
+        #[serde(default)]
+        tokens_used: u64,
+        #[serde(default)]
+        elapsed_secs: u64,
+    },
+    /// v5.3.1: Cruise Mode started another automatic round for this session.
+    CruiseContinued {
+        session_id: String,
+        task_id: String,
+        round: u32,
+        /// v5.3.1: current guardrail ceiling (0 = no fixed round limit).
+        #[serde(default)]
+        max_rounds: u32,
+        /// v5.3.1: prompt + completion tokens used so far in this chain.
+        #[serde(default)]
+        tokens_used: u64,
+        /// v5.3.1: wall-clock seconds spent in the chain so far.
+        #[serde(default)]
+        elapsed_secs: u64,
+    },
+    /// v5.3.1: the current Cruise chain ended because the model finished the
+    /// task (no open work left). Cruise stays on as a session mode, but no
+    /// round is running - the UI must not keep showing the chain as live.
+    CruiseCompleted {
+        session_id: String,
+        round: u32,
+        /// v5.3.1: one English sentence explaining the completion.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        /// v5.3.1: core wire stop reason ("completed").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop_reason: Option<String>,
+        /// v5.3.1: guard usage of the finished chain.
+        #[serde(default)]
+        tokens_used: u64,
+        #[serde(default)]
+        elapsed_secs: u64,
     },
     /// Post-task audit summary (task 6). Emitted when a task completes and the
     /// agent made file changes. In `full` autonomy mode this is the ONLY

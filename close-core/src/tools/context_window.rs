@@ -45,7 +45,7 @@ pub type NewWindow = Arc<dyn Fn(String) -> anyhow::Result<String> + Send + Sync>
 /// v3.0.6 M1 — a STRUCTURED checkpoint the MODEL writes at a subtask boundary.
 ///
 /// This is the shape AgentFold (arXiv:2510.24699 §3.3) calls a folding
-/// directive: `{"range": [k, t-1], "summary": σ}`, where the summary text σ is
+/// directive: `{"range": [k, t-1], "summary": sigma}`, where the summary text sigma is
 /// chosen by the agent itself rather than by a rule. HiAgent
 /// (arXiv:2408.09559, abstract + §3.2) does the same at a SUBGOAL boundary:
 /// when a subgoal is complete, its action-observation pairs are replaced by one
@@ -358,10 +358,10 @@ mod off_runtime_bridge_tests {
 
     fn args() -> ToolArgs {
         serde_json::json!({
-            "done": "归档 docs",
-            "conclusion": "映射表保留",
-            "next": "跑测试",
-            "must_keep": ["/repo/src/a.rs 不要改"]
+            "done": "\u{5f52}\u{6863} docs",
+            "conclusion": "\u{6620}\u{5c04}\u{8868}\u{4fdd}\u{7559}",
+            "next": "\u{8dd1}\u{6d4b}\u{8bd5}",
+            "must_keep": ["/repo/src/a.rs \u{4e0d}\u{8981}\u{6539}"]
         })
     }
 
@@ -403,7 +403,7 @@ mod off_runtime_bridge_tests {
             *body_thread, publisher,
             "the body ran on the publisher thread, so this proves nothing about off_runtime"
         );
-        assert_eq!(checkpoint.done, "归档 docs");
+        assert_eq!(checkpoint.done, "\u{5f52}\u{6863} docs");
 
         // What the loop turns that into: the folded message must be a real
         // checkpoint with the section protocol, not the four raw fields.

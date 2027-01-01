@@ -1,6 +1,6 @@
 {
   "id": "alias-edit",
-  "title": "隐藏工具别名：edit_file 被改名成 apply_patch 但参数不转换",
+  "title": "Hidden tool alias: edit_file is renamed to apply_patch but its arguments are not converted",
   "fixture": "fix-test",
   "mode": "single",
   "task": "Fix the failing test. End with [DONE] alone on the last line.",

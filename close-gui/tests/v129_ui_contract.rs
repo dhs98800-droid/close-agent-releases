@@ -25,34 +25,21 @@ fn web(name: &str) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("cannot read {}: {e}", p.display()))
 }
 
-/// Parse one dictionary out of app.js. Keys are the only thing that matters;
-/// values are prose and may contain anything.
-fn dict_keys(app: &str, lang: &str) -> BTreeSet<String> {
-    let header = format!("  {lang}: {{");
-    let mut lines = app.lines();
-    assert!(
-        lines.any(|l| l == header),
-        "app.js lost its `{lang}` dictionary header"
-    );
-    let mut keys = BTreeSet::new();
-    for line in lines {
-        let t = line.trim();
-        if t == "}," || t == "}" {
-            break;
-        }
-        if !t.starts_with('"') {
-            continue;
-        }
-        let close = match t[1..].find('"') {
-            Some(i) => i + 1,
-            None => continue,
-        };
-        if !t[close + 1..].trim_start().starts_with(':') {
-            continue;
-        }
-        keys.insert(t[1..close].to_string());
-    }
-    assert!(keys.len() > 100, "{lang} dictionary looks empty ({})", keys.len());
+/// The built-in English dictionary (schema v1). Keys only: values are prose.
+fn dict_keys(_app: &str, _lang: &str) -> BTreeSet<String> {
+    dict_keys_from_path(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("web/lang/en.json"))
+}
+
+fn dict_keys_from_path(path: &std::path::Path) -> BTreeSet<String> {
+    let raw = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("lang/en.json parses");
+    let keys: BTreeSet<String> = parsed["strings"]
+        .as_object()
+        .expect("strings object")
+        .keys()
+        .cloned()
+        .collect();
+    assert!(keys.len() > 100, "English dictionary looks empty ({})", keys.len());
     keys
 }
 
@@ -80,24 +67,21 @@ fn literal_t_keys(src: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_two_dictionaries_have_identical_keys() {
-    let app = close_gui::server::app_js_source();
-    let en = dict_keys(&app, "en");
-    let zh = dict_keys(&app, "zh");
-    let missing: Vec<_> = en.difference(&zh).collect();
-    let extra: Vec<_> = zh.difference(&en).collect();
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "EN-only {missing:?} / ZH-only {extra:?} — a one-sided key falls back to the other language"
-    );
+fn the_english_dictionary_is_the_only_built_in_catalogue() {
+    let en = dict_keys("", "en");
+    assert!(en.len() > 100, "English dictionary looks empty");
+    let manifest = web("../i18n.manifest.json");
+    assert!(manifest.contains("\"en\""), "manifest declares the English locale");
+    for loc in ["zh", "de", "es", "fr", "ja", "ko", "pt", "ru"] {
+        let overlay = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("web").join(format!("i18n-{loc}.js"));
+        assert!(!overlay.exists(), "built-in locale overlay i18n-{loc}.js must not ship");
+    }
 }
 
 #[test]
-fn every_static_i18n_key_exists_in_both_dictionaries() {
+fn every_static_i18n_key_exists_in_the_english_dictionary() {
     let html = web("index.html");
-    let app = close_gui::server::app_js_source();
-    let en = dict_keys(&app, "en");
-    let zh = dict_keys(&app, "zh");
+    let en = dict_keys("", "en");
     let mut checked = 0usize;
     for attr in [
         "data-i18n=\"",
@@ -114,8 +98,7 @@ fn every_static_i18n_key_exists_in_both_dictionaries() {
             if key.is_empty() {
                 continue;
             }
-            assert!(en.contains(key), "index.html: {key} missing from EN");
-            assert!(zh.contains(key), "index.html: {key} missing from ZH");
+            assert!(en.contains(key), "index.html: {key} missing from the English dictionary");
             checked += 1;
         }
     }
@@ -123,37 +106,28 @@ fn every_static_i18n_key_exists_in_both_dictionaries() {
 }
 
 #[test]
-fn every_literal_t_call_has_both_translations() {
-    let app = close_gui::server::app_js_source();
-    let en = dict_keys(&app, "en");
-    let zh = dict_keys(&app, "zh");
+fn every_literal_t_call_has_an_english_translation() {
+    let en = dict_keys("", "en");
     let mut checked = 0usize;
     for file in ["app.js", "tool_card.js", "workspace.js", "todo-panel.js", "subagent_group.js"] {
         for key in literal_t_keys(&web(file)) {
-            // Dynamic families (t("effort." + x)) and the generic probe are not
-            // literal keys.
             if key.ends_with('.') || !key.contains('.') {
                 continue;
             }
-            assert!(en.contains(&key), "{file}: t(\"{key}\") missing from EN");
-            assert!(zh.contains(&key), "{file}: t(\"{key}\") missing from ZH");
+            assert!(en.contains(&key), "{file}: t(\"{key}\") missing from the English dictionary");
             checked += 1;
         }
     }
-    // Measured on 1.0.129: 288 literal keys. The floor is a sanity guard against
-    // a silently broken scanner, not a target.
     assert!(checked > 250, "the sweep must see the real call sites, saw {checked}");
 }
 
-/// The exact strings that used to stay English in a Chinese UI. Each one is
-/// now behind data-i18n; pinning the *pair* means "wired but untranslated"
-/// cannot pass either.
+/// The exact strings that used to stay English in a Chinese UI are now behind
+/// data-i18n and present in the English dictionary.
 #[test]
 fn the_old_hardcoded_english_is_wired_through_i18n() {
     let html = web("index.html");
     let app = close_gui::server::app_js_source();
-    let en = dict_keys(&app, "en");
-    let zh = dict_keys(&app, "zh");
+    let en = dict_keys("", "en");
     for (marker, key) in [
         ("data-i18n=\"session.batch\"", "session.batch"),
         ("data-i18n=\"session.deleteSelected\"", "session.deleteSelected"),
@@ -166,11 +140,8 @@ fn the_old_hardcoded_english_is_wired_through_i18n() {
         ("data-i18n-placeholder=\"set.ph.cwd\"", "set.ph.cwd"),
     ] {
         assert!(html.contains(marker), "index.html is missing {marker}");
-        assert!(en.contains(key), "{key} missing from EN");
-        assert!(zh.contains(key), "{key} missing from ZH");
+        assert!(en.contains(key), "{key} missing from the English dictionary");
     }
-    // These were rendered raw (the key did not exist anywhere), so the panel
-    // showed the literal text `ws.retry`.
     for key in [
         "ws.retry",
         "ws.preview.source",
@@ -178,8 +149,7 @@ fn the_old_hardcoded_english_is_wired_through_i18n() {
         "ws.preview.broken",
         "ws.deliver.trimmed",
     ] {
-        assert!(en.contains(key), "{key} missing from EN");
-        assert!(zh.contains(key), "{key} missing from ZH");
+        assert!(en.contains(key), "{key} missing from the English dictionary");
     }
     assert!(
         app.contains("typeof vars === \"string\""),
@@ -187,7 +157,7 @@ fn the_old_hardcoded_english_is_wired_through_i18n() {
     );
     assert!(
         app.contains("documentElement.setAttribute(\"lang\""),
-        "the document language must follow the UI language, not stay pinned to en"
+        "the document language attribute is set by the client"
     );
 }
 
@@ -265,8 +235,8 @@ fn dynamic_tooltips_and_the_hanging_chip_are_localised() {
     ] {
         assert!(app.contains(needle), "{what} is not localised: {needle}");
     }
-    assert!(todo.contains("t(\"todo.fab.title\""), "todo FAB tooltip is not localised");
-    assert!(todo.contains("t(\"todo.collapse\""), "todo collapse tooltip is not localised");
+    assert!(todo.contains("safeLabel(\"todo.fab.title\""), "todo FAB tooltip is not localised");
+    assert!(todo.contains("safeLabel(\"todo.collapse\""), "todo collapse tooltip is not localised");
     for (file, text, dead) in [
         ("app.js", &app, "x.title = \"Remove\";"),
         ("app.js", &app, "pinMark.title = \"Pinned\";"),

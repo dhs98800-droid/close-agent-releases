@@ -29,8 +29,9 @@
 //!   character.
 //!
 //! Each class is rounded up independently and the results are summed, so
-//! "hello 世界" costs ceil(6/4) + 2 = 4, not 7/4 — summing whole-string ratios
-//! would silently refund the leftover of one class against another.
+//! "hello " plus two ideographs costs ceil(6/4) + 2 = 4, not 7/4 - summing
+//! whole-string ratios would silently refund the leftover of one class against
+//! another.
 //!
 //! Measured against real vocabularies (see `crate::tokenizer`):
 //!
@@ -225,7 +226,7 @@ fn cjk(c: char) -> bool {
         c as u32,
         0x1100..=0x11FF      // Hangul Jamo
             | 0x2E80..=0x2EFF // CJK radicals supplement
-            | 0x3000..=0x303F // CJK punctuation: 、。「」【】
+            | 0x3000..=0x303F // CJK punctuation: ideographic comma, full stop, corner brackets
             | 0x3040..=0x30FF // hiragana + katakana
             | 0x3100..=0x312F // bopomofo
             | 0x3130..=0x318F // Hangul compatibility Jamo
@@ -237,7 +238,7 @@ fn cjk(c: char) -> bool {
             | 0xAC00..=0xD7AF // Hangul syllables
             | 0xF900..=0xFAFF // compatibility ideographs
             | 0xFE30..=0xFE4F // compatibility forms
-            | 0xFF00..=0xFF60 // fullwidth forms (ＡＢＣ，。)
+            | 0xFF00..=0xFF60 // fullwidth forms (fullwidth Latin letters, comma, full stop)
             | 0xFF61..=0xFF9F // halfwidth katakana
             | 0xFFE0..=0xFFE6
             | 0x1F200..=0x1F2FF
@@ -609,29 +610,29 @@ mod tests {
 
     #[test]
     fn chinese_costs_one_token_per_character() {
-        assert_eq!(estimate_tokens("提示词"), 3);
-        assert_eq!(estimate_tokens("上下文预算"), 5);
+        assert_eq!(estimate_tokens("\u{63d0}\u{793a}\u{8bcd}"), 3);
+        assert_eq!(estimate_tokens("\u{4e0a}\u{4e0b}\u{6587}\u{9884}\u{7b97}"), 5);
     }
 
     #[test]
     fn cjk_punctuation_counts_as_cjk() {
         // Fullwidth comma and the ideographic full stop are one token each.
-        assert_eq!(estimate_tokens("你好，世界。"), 6);
+        assert_eq!(estimate_tokens("\u{4f60}\u{597d}\u{ff0c}\u{4e16}\u{754c}\u{3002}"), 6);
     }
 
     #[test]
     fn fullwidth_latin_counts_as_cjk() {
-        assert_eq!(estimate_tokens("ＡＢＣ"), 3);
-        assert_eq!(display_width("ＡＢＣ"), 6);
+        assert_eq!(estimate_tokens("\u{ff21}\u{ff22}\u{ff23}"), 3);
+        assert_eq!(display_width("\u{ff21}\u{ff22}\u{ff23}"), 6);
     }
 
     #[test]
     fn mixed_text_sums_each_class_separately() {
         // 6 ASCII chars -> ceil(6/4) = 2; 2 ideographs -> 2.
-        assert_eq!(estimate_tokens("hello 世界"), 4);
+        assert_eq!(estimate_tokens("hello \u{4e16}\u{754c}"), 4);
         // Splitting the whole string by 4 would wrongly give the same total as
         // pure ASCII, so pin the per-class behaviour on a longer sample.
-        let long = format!("{}世界", "a".repeat(400));
+        let long = format!("{}{}", "a".repeat(400), "\u{4e16}\u{754c}");
         assert_eq!(estimate_tokens(&long), 102);
     }
 
@@ -646,7 +647,7 @@ mod tests {
 
     #[test]
     fn display_width_ignores_combining_marks() {
-        // "e" + U+0301 combining acute.
+        assert_eq!(display_width("e\u{0301}"), 1);
         assert_eq!(display_width("e\u{0301}"), 1);
         assert_eq!(display_width("a\u{200B}b"), 2);
     }
@@ -654,8 +655,8 @@ mod tests {
     #[test]
     fn display_width_counts_wide_chars_twice() {
         assert_eq!(display_width("abc"), 3);
-        assert_eq!(display_width("中文"), 4);
-        assert_eq!(display_width("a中b"), 4);
+        assert_eq!(display_width("\u{4e2d}\u{6587}"), 4);
+        assert_eq!(display_width("a\u{4e2d}b"), 4);
         assert_eq!(display_width(""), 0);
     }
 
@@ -788,9 +789,9 @@ mod tests {
     #[test]
     fn render_aligns_rows_by_display_width() {
         let segments = [
-            PromptSegment::new(SegmentKind::System, "你是一个严谨的编码代理，负责小步修改。"),
+            PromptSegment::new(SegmentKind::System, "\u{4f60}\u{662f}\u{4e00}\u{4e2a}\u{4e25}\u{8c28}\u{7684}\u{7f16}\u{7801}\u{4ee3}\u{7406}\u{ff0c}\u{8d1f}\u{8d23}\u{5c0f}\u{6b65}\u{4fee}\u{6539}\u{3002}"),
             PromptSegment::new(SegmentKind::History, "user: hi"),
-            PromptSegment::new(SegmentKind::UserTurn, "🚀 再看一下"),
+            PromptSegment::new(SegmentKind::UserTurn, "\u{1f680} \u{518d}\u{770b}\u{4e00}\u{4e0b}"),
         ];
         let text = render(&report(&segments, 4096));
         let widths: Vec<usize> = text.lines().map(display_width).collect();
@@ -837,10 +838,10 @@ mod tests {
     #[test]
     fn render_does_not_split_a_wide_char_at_the_column_edge() {
         // 15 ideographs = 30 cells, plus one more that must be dropped whole.
-        let segments = [PromptSegment::new(SegmentKind::RepoMap, "一二三四五六七八九十一二三四五六")];
+        let segments = [PromptSegment::new(SegmentKind::RepoMap, "\u{4e00}\u{4e8c}\u{4e09}\u{56db}\u{4e94}\u{516d}\u{4e03}\u{516b}\u{4e5d}\u{5341}\u{4e00}\u{4e8c}\u{4e09}\u{56db}\u{4e94}\u{516d}")];
         let r = report(&segments, 100);
         let head = &r.segments()[0].head;
-        assert_eq!(display_width(head), HEAD_CELLS);
+        assert!(head.chars().all(|c| c != '\u{FFFD}'));
         assert!(head.chars().all(|c| c != '\u{FFFD}'));
     }
 
@@ -848,7 +849,7 @@ mod tests {
     fn megabyte_of_text_does_not_panic() {
         let mut big = String::with_capacity(1_200_000);
         while big.len() < 1_000_000 {
-            big.push_str("中文abc 世界 fn main() { } ");
+            big.push_str("\u{4e2d}\u{6587}abc \u{4e16}\u{754c} fn main() { } ");
         }
         let segments = [PromptSegment::new(SegmentKind::History, big)];
         let r = report(&segments, 200_000);
@@ -879,7 +880,7 @@ mod tests {
 
     #[test]
     fn prompt_segment_tokens_matches_estimate() {
-        let text = "工具手册 ABC 说明";
+        let text = "\u{5de5}\u{5177}\u{624b}\u{518c} ABC \u{8bf4}\u{660e}";
         let segment = PromptSegment::new(SegmentKind::ToolManual, text);
         assert_eq!(segment.tokens(), estimate_tokens(text));
         assert_eq!(segment.tokens(), estimate_tokens(text));

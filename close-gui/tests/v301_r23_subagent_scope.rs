@@ -164,7 +164,7 @@ async fn a_call_without_a_session_is_empty_and_says_why() {
     assert_eq!(empty["items"].as_array().unwrap().len(), 0, "{empty}");
 }
 
-/// 已完成 outlives the live store through subagents.jsonl, so the recorded
+/// Finished outlives the live store through subagents.jsonl, so the recorded
 /// list is scoped by the same conversation.
 #[tokio::test]
 async fn the_recorded_history_is_scoped_too() {

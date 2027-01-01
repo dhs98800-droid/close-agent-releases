@@ -172,53 +172,53 @@ impl SkillTurnPlan {
 /// a Chinese request meets an English SKILL.md description/trigger list. User
 /// packs can also declare their own Chinese triggers directly.
 const BILINGUAL_ALIASES: &[(&str, &[&str])] = &[
-    ("审查", &["review"]),
-    ("评审", &["review"]),
-    ("代码审查", &["review", "code"]),
-    ("代码评审", &["review", "code"]),
-    ("检查代码", &["review", "code"]),
-    ("审查代码", &["review", "code"]),
-    ("文档", &["document"]),
-    ("表格", &["spreadsheet", "excel"]),
-    ("电子表格", &["spreadsheet", "excel"]),
-    ("幻灯片", &["presentation", "slides"]),
-    ("演示文稿", &["presentation", "slides"]),
-    ("演示", &["presentation", "slides"]),
-    ("转换", &["convert"]),
-    ("转成", &["convert"]),
-    ("导出", &["convert", "export"]),
-    ("渲染", &["render"]),
-    ("重算", &["recalculate"]),
-    ("工作簿", &["workbook", "spreadsheet"]),
-    ("办公", &["office"]),
-    ("项目", &["project"]),
-    ("脚手架", &["scaffold", "forge", "project"]),
-    ("搭建", &["scaffold", "forge", "create"]),
-    ("初始化", &["init", "scaffold"]),
-    ("测试", &["test"]),
-    ("调试", &["debug"]),
-    ("修复", &["fix"]),
-    ("重构", &["refactor"]),
-    ("部署", &["deploy"]),
-    ("提交", &["commit"]),
-    ("代码", &["code"]),
-    ("安全", &["security"]),
-    ("性能", &["performance"]),
-    ("写作", &["writing"]),
-    ("总结", &["summary"]),
-    ("翻译", &["translate"]),
-    ("搜索", &["search"]),
-    ("研究", &["research"]),
-    ("计划", &["plan"]),
-    ("设计", &["design"]),
-    ("架构", &["architecture"]),
-    ("数据库", &["database"]),
-    ("接口", &["api"]),
-    ("前端", &["frontend"]),
-    ("后端", &["backend"]),
-    ("插件", &["plugin"]),
-    ("自动化", &["automation"]),
-    ("技能", &["skill"]),
+    ("\u{5ba1}\u{67e5}", &["review"]),
+    ("\u{8bc4}\u{5ba1}", &["review"]),
+    ("\u{4ee3}\u{7801}\u{5ba1}\u{67e5}", &["review", "code"]),
+    ("\u{4ee3}\u{7801}\u{8bc4}\u{5ba1}", &["review", "code"]),
+    ("\u{68c0}\u{67e5}\u{4ee3}\u{7801}", &["review", "code"]),
+    ("\u{5ba1}\u{67e5}\u{4ee3}\u{7801}", &["review", "code"]),
+    ("\u{6587}\u{6863}", &["document"]),
+    ("\u{8868}\u{683c}", &["spreadsheet", "excel"]),
+    ("\u{7535}\u{5b50}\u{8868}\u{683c}", &["spreadsheet", "excel"]),
+    ("\u{5e7b}\u{706f}\u{7247}", &["presentation", "slides"]),
+    ("\u{6f14}\u{793a}\u{6587}\u{7a3f}", &["presentation", "slides"]),
+    ("\u{6f14}\u{793a}", &["presentation", "slides"]),
+    ("\u{8f6c}\u{6362}", &["convert"]),
+    ("\u{8f6c}\u{6210}", &["convert"]),
+    ("\u{5bfc}\u{51fa}", &["convert", "export"]),
+    ("\u{6e32}\u{67d3}", &["render"]),
+    ("\u{91cd}\u{7b97}", &["recalculate"]),
+    ("\u{5de5}\u{4f5c}\u{7c3f}", &["workbook", "spreadsheet"]),
+    ("\u{529e}\u{516c}", &["office"]),
+    ("\u{9879}\u{76ee}", &["project"]),
+    ("\u{811a}\u{624b}\u{67b6}", &["scaffold", "forge", "project"]),
+    ("\u{642d}\u{5efa}", &["scaffold", "forge", "create"]),
+    ("\u{521d}\u{59cb}\u{5316}", &["init", "scaffold"]),
+    ("\u{6d4b}\u{8bd5}", &["test"]),
+    ("\u{8c03}\u{8bd5}", &["debug"]),
+    ("\u{4fee}\u{590d}", &["fix"]),
+    ("\u{91cd}\u{6784}", &["refactor"]),
+    ("\u{90e8}\u{7f72}", &["deploy"]),
+    ("\u{63d0}\u{4ea4}", &["commit"]),
+    ("\u{4ee3}\u{7801}", &["code"]),
+    ("\u{5b89}\u{5168}", &["security"]),
+    ("\u{6027}\u{80fd}", &["performance"]),
+    ("\u{5199}\u{4f5c}", &["writing"]),
+    ("\u{603b}\u{7ed3}", &["summary"]),
+    ("\u{7ffb}\u{8bd1}", &["translate"]),
+    ("\u{641c}\u{7d22}", &["search"]),
+    ("\u{7814}\u{7a76}", &["research"]),
+    ("\u{8ba1}\u{5212}", &["plan"]),
+    ("\u{8bbe}\u{8ba1}", &["design"]),
+    ("\u{67b6}\u{6784}", &["architecture"]),
+    ("\u{6570}\u{636e}\u{5e93}", &["database"]),
+    ("\u{63a5}\u{53e3}", &["api"]),
+    ("\u{524d}\u{7aef}", &["frontend"]),
+    ("\u{540e}\u{7aef}", &["backend"]),
+    ("\u{63d2}\u{4ef6}", &["plugin"]),
+    ("\u{81ea}\u{52a8}\u{5316}", &["automation"]),
+    ("\u{6280}\u{80fd}", &["skill"]),
 ];
 
 const STOPWORDS: &[&str] = &[
@@ -241,8 +241,8 @@ fn words(s: &str) -> Vec<String> {
 
 /// ASCII word-boundary phrase match. `needle` is matched case-insensitively;
 /// a match only counts when the characters on both sides (if any) are NOT
-/// ASCII alphanumerics. This lets "pdf" match "转成pdf文件" while "go" does not
-/// match "good".
+/// ASCII alphanumerics. This lets "pdf" match a Chinese phrase with "pdf"
+/// embedded inside it while "go" does not match "good".
 fn contains_ascii_phrase(hay_lower: &str, needle: &str) -> bool {
     let needle = needle.trim().to_lowercase();
     if needle.is_empty() || !needle.is_ascii() {
@@ -598,7 +598,7 @@ mod tests {
         write_pack(
             root,
             "project-forge",
-            "---\nname: project-forge\ndescription: Scaffold a new project from a template.\nwhen_to_use: the user wants to start a new project\ntriggers: [scaffold, new project, 新建项目, 脚手架]\ntags: project, template\n---\n\n# Forge\nCreate the folder layout first.\n",
+            "---\nname: project-forge\ndescription: Scaffold a new project from a template.\nwhen_to_use: the user wants to start a new project\ntriggers: [scaffold, new project, \u{65b0}\u{5efa}\u{9879}\u{76ee}, \u{811a}\u{624b}\u{67b6}]\ntags: project, template\n---\n\n# Forge\nCreate the folder layout first.\n",
         );
     }
 
@@ -641,10 +641,10 @@ mod tests {
         let idx = SkillIndex::from_roots(&[root.clone()]);
         let cfg = SkillRouteConfig::default();
 
-        let hits = rank_skills("帮我用脚手架新建项目", &idx, &cfg);
+        let hits = rank_skills("\u{5e2e}\u{6211}\u{7528}\u{811a}\u{624b}\u{67b6}\u{65b0}\u{5efa}\u{9879}\u{76ee}", &idx, &cfg);
         assert_eq!(hits[0].name, "project-forge", "Chinese trigger must match");
 
-        let hits = rank_skills("帮我审查这段代码的问题", &idx, &cfg);
+        let hits = rank_skills("\u{5e2e}\u{6211}\u{5ba1}\u{67e5}\u{8fd9}\u{6bb5}\u{4ee3}\u{7801}\u{7684}\u{95ee}\u{9898}", &idx, &cfg);
         assert!(hits.iter().any(|h| h.name == "code-review"), "alias match: {hits:?}");
 
         let root2 = tmpdir("office");
@@ -654,10 +654,10 @@ mod tests {
             "---\nname: office\ndescription: Create and convert Word, Excel, PowerPoint and PDF files.\ntriggers: word, excel, pdf, document, spreadsheet, presentation\n---\n\n# Office\nUse the document tools.\n",
         );
         let idx2 = SkillIndex::from_roots(&[root2.clone()]);
-        let hits = rank_skills("把这份文档转成PDF", &idx2, &cfg);
+        let hits = rank_skills("\u{628a}\u{8fd9}\u{4efd}\u{6587}\u{6863}\u{8f6c}\u{6210}PDF", &idx2, &cfg);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "office");
-        let hits = rank_skills("帮我做一个表格", &idx2, &cfg);
+        let hits = rank_skills("\u{5e2e}\u{6211}\u{505a}\u{4e00}\u{4e2a}\u{8868}\u{683c}", &idx2, &cfg);
         assert_eq!(hits.len(), 1);
         std::fs::remove_dir_all(&root).ok();
         std::fs::remove_dir_all(&root2).ok();
@@ -754,7 +754,7 @@ mod tests {
         for mode in ["hint", "auto"] {
             let mut cfg = SkillRouteConfig::default();
             cfg.mode = mode.to_string();
-            let plan = plan_turn_with_index("帮我用脚手架新建项目", &idx, &cfg);
+            let plan = plan_turn_with_index("\u{5e2e}\u{6211}\u{7528}\u{811a}\u{624b}\u{67b6}\u{65b0}\u{5efa}\u{9879}\u{76ee}", &idx, &cfg);
             let ctx = plan.context.unwrap();
             assert!(
                 !ctx.chars().any(|c| {

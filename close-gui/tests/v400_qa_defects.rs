@@ -2,7 +2,7 @@
 //! light/dark/system theme), F4 (SSE/polling warning noise) and F5 (GUI export).
 //!
 //! The frontend tests execute the SHIPPED scripts (dom.js shim + real
-//! i18n-core.js / sidebar-ia.js / app-shell.js functions) in boa_engine, so a
+//! English catalogue / sidebar-ia.js / app-shell.js functions) in boa_engine, so a
 //! regression fails behaviourally rather than by grep. The HTTP tests build the
 //! real router in an isolated home/data directory and drive the new export and
 //! settings routes end to end.
@@ -21,6 +21,14 @@ use tower::ServiceExt;
 fn web(name: &str) -> String {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("web").join(name);
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("cannot read {}: {e}", p.display()))
+}
+
+/// The built-in English catalogue as a JS assignment, so the shipped scripts
+/// read the same strings the browser gets from /api/i18n/bootstrap.
+fn ui_strings_script() -> String {
+    let raw = web("lang/en.json");
+    let catalogue: serde_json::Value = serde_json::from_str(&raw).expect("en.json parses");
+    format!("var UI_STRINGS = {{ en: {} }};\n", catalogue["strings"])
 }
 
 /// Copy one top-level / same-indent `function name(...) { ... }` out of a JS slice.
@@ -122,7 +130,7 @@ var document = doc;
 // ---------------------------------------------------------------------------
 
 #[test]
-fn f2_sidebar_rebuilds_labels_titles_and_aria_on_language_change() {
+fn f2_sidebar_rebuilds_labels_titles_and_aria_in_english() {
     let mut script = dom_bootstrap();
     script.push_str(
         r#"
@@ -135,10 +143,8 @@ var window = {
   CloseExtensionsPanel: { open: function () {} },
   CloseMissions: { open: function () {} }
 };
-var lang = "zh";
+var lang = "en";
 function t(key) {
-  var d = UI_STRINGS[lang] || UI_STRINGS.en;
-  if (d[key] !== undefined) return d[key];
   if (UI_STRINGS.en[key] !== undefined) return UI_STRINGS.en[key];
   return key;
 }
@@ -148,7 +154,7 @@ function fetch() { return { then: function () { return this; }, catch: function 
 var localStorage = { getItem: function () { return null; }, setItem: function () {} };
 "#,
     );
-    script.push_str(&web("i18n-core.js"));
+    script.push_str(&ui_strings_script());
     script.push('\n');
     script.push_str(&web("sidebar-ia.js"));
     script.push_str(
@@ -168,16 +174,9 @@ function labels() {
   }
   return out.join(" || ");
 }
-var zh = labels();
-lang = "en";
 document.dispatch("close:langchange", {});
 var en = labels();
-lang = "zh";
-window.SidebarIA.render();
-var zhAgain = labels();
-print("ZH=" + zh);
 print("EN=" + en);
-print("AGAIN=" + zhAgain);
 "#,
     );
     let out = common::eval(&script);
@@ -187,27 +186,13 @@ print("AGAIN=" + zhAgain);
             .unwrap_or_else(|| panic!("missing {prefix} in {out}"))
             .to_string()
     };
-    let zh = line("ZH=");
     let en = line("EN=");
-    let again = line("AGAIN=");
-    let zh_body = zh.trim_start_matches("ZH=").to_string();
-    let again_body = again.trim_start_matches("AGAIN=").to_string();
-    // zh labels come from the real catalogue and rebuild after the locale flips.
-    assert!(zh.contains("atelier:Atelier:Atelier:Atelier本地自治 · 任务"), "zh atelier entry: {zh}");
-    assert!(zh.contains("本地自治 · 任务"), "zh atelier subtitle: {zh}");
-    assert!(zh.contains("workspace:资料空间:资料空间:资料空间"), "zh workspace entry: {zh}");
-    assert!(zh.contains("mcp:MCP 服务器:MCP 服务器:MCP 服务器"), "zh mcp entry: {zh}");
-    assert!(zh.contains("extensions:扩展:扩展:扩展"), "zh extensions entry: {zh}");
-    // After switching to English the same nodes carry title + aria-label + text in English.
-    assert!(en.contains("atelier:Atelier:Atelier:AtelierLocal autonomy · missions"), "en atelier entry: {en}");
-    assert!(en.contains("Local autonomy · missions"), "en atelier subtitle: {en}");
+    // The only built-in language is English; every static sidebar entry carries
+    // title + aria-label + text in English.
+    assert!(en.contains("atelier:Atelier:Atelier:AtelierLocal autonomy \u{b7} missions"), "en atelier entry: {en}");
     assert!(en.contains("workspace:Space:Space:Space"), "en workspace entry: {en}");
     assert!(en.contains("mcp:MCP Servers:MCP Servers:MCP Servers"), "en mcp entry: {en}");
     assert!(en.contains("extensions:Extensions:Extensions:Extensions"), "en extensions entry: {en}");
-    for stale in ["Close 列表", "资料空间", "查看全部 Close 会话", "本地自治 · 任务", "MCP 服务器", "扩展"] {
-        assert!(!en.contains(stale), "stale zh text {stale:?} survived the switch: {en}");
-    }
-    assert_eq!(zh_body, again_body, "re-rendering back to zh must reproduce the zh labels");
 }
 
 #[test]
@@ -217,8 +202,8 @@ fn f2_apply_lang_rebuilds_the_sidebar_and_announces_the_change() {
     let mut script = String::new();
     script.push_str(
         r#"
-var currentLang = "zh";
-var UI_LANG_TAGS = { zh: "zh-CN", en: "en" };
+var currentLang = "en";
+var UI_LANG_TAGS = { en: "en" };
 function t(k) { return k; }
 function refreshDynamicStrings() {}
 function updateSendBtn() {}
@@ -235,10 +220,9 @@ function CustomEvent(type, init) { this.type = type; this.detail = init ? init.d
     script.push_str(&apply_lang);
     script.push_str(
         r#"
-currentLang = "zh";
+currentLang = "en";
 applyLang();
 var r1 = renders, e1 = events.slice().join(","), l1 = langAttr;
-currentLang = "en";
 applyLang();
 print([r1, e1, l1, renders - r1, langAttr].join("|"));
 "#,
@@ -246,7 +230,7 @@ print([r1, e1, l1, renders - r1, langAttr].join("|"));
     let out = common::eval(&script);
     assert_eq!(
         out.trim(),
-        "1|close:langchange|zh-CN|1|en",
+        "1|close:langchange|en|1|en",
         "applyLang must rebuild the sidebar and dispatch close:langchange"
     );
     // The shell also wires the event for the other static-injected panels.
@@ -384,17 +368,13 @@ fn f3_settings_control_and_css_cover_the_dark_theme() {
     ] {
         assert!(row.contains(needle), "theme control is missing {needle}: {row}");
     }
-    let core = web("i18n-core.js");
-    let en_at = core.find("\n  en: {").expect("en dict");
-    let zh_at = core.find("\n  zh: {").expect("zh dict");
-    let (en, zh) = (&core[en_at..zh_at], &core[zh_at..]);
+    let core = web("lang/en.json");
     for key in ["set.theme", "set.theme.desc", "theme.light", "theme.dark", "theme.system"] {
         let needle = format!("\"{key}\":");
-        assert!(en.contains(&needle), "en dictionary lacks {key}");
-        assert!(zh.contains(&needle), "zh dictionary lacks {key}");
+        assert!(core.contains(&needle), "the English dictionary lacks {key}");
     }
-    assert!(en.contains("\"theme.dark\": \"Dark\"") && zh.contains("\"theme.dark\": \"深色\""));
-    assert!(en.contains("\"theme.system\": \"System\"") && zh.contains("\"theme.system\": \"跟随系统\""));
+    assert!(core.contains("\"theme.dark\": \"Dark\""));
+    assert!(core.contains("\"theme.system\": \"System\""));
     // Real CSS coverage, not just the attribute: tokens and every surface the
     // QA report named are painted by the dark block.
     let css = web("style.css");
@@ -615,23 +595,17 @@ fn f5_palette_and_row_menu_offer_export_in_en_and_zh() {
     ] {
         assert!(tools.contains(needle), "row menu export wiring lost {needle:?}");
     }
-    let core = web("i18n-core.js");
-    let en_at = core.find("\n  en: {").expect("en dict");
-    let zh_at = core.find("\n  zh: {").expect("zh dict");
-    let (en, zh) = (&core[en_at..zh_at], &core[zh_at..]);
+    let core = web("lang/en.json");
     for key in [
         "palette.action.exportJson", "palette.desc.exportJson", "palette.action.exportMd", "palette.desc.exportMd",
         "palette.kw.export", "session.export.json", "session.export.md", "session.export.title",
         "export.done", "export.failed", "export.noSession",
     ] {
         let needle = format!("\"{key}\":");
-        assert!(en.contains(&needle), "en dictionary lacks {key}");
-        assert!(zh.contains(&needle), "zh dictionary lacks {key}");
+        assert!(core.contains(&needle), "the English dictionary lacks {key}");
     }
-    assert!(en.contains("\"palette.action.exportJson\": \"Export conversation (JSON)\""));
-    assert!(zh.contains("\"palette.action.exportJson\": \"导出会话（JSON）\""));
-    assert!(en.contains("\"session.export.md\": \"Export Markdown\""));
-    assert!(zh.contains("\"session.export.md\": \"导出 Markdown\""));
+    assert!(core.contains("\"palette.action.exportJson\": \"Export conversation (JSON)\""));
+    assert!(core.contains("\"session.export.md\": \"Export Markdown\""));
 }
 
 #[test]
@@ -1048,9 +1022,10 @@ print(JSON.stringify({
     assert!(html.contains("id=\"toast-msg\""), "toast message span in markup");
     let css = web("style.css");
     assert!(css.contains("body.has-approval #toast"), "approval-safe toast position");
-    let chat = web("app-chat.js");
-    assert!(chat.contains("document.body.classList.add(\"has-approval\")"));
-    assert!(chat.contains("document.body.classList.remove(\"has-approval\")"));
+    // v5.3.1: the approval prompt subsystem lives in approval_float.js.
+    let approval = web("approval_float.js");
+    assert!(approval.contains("document.body.classList.add(\"has-approval\")"));
+    assert!(approval.contains("document.body.classList.remove(\"has-approval\")"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,13 +1039,13 @@ fn f7_failed_turn_status_is_consistent_between_protocol_pill_and_api_state() {
     let mut script = String::new();
     script.push_str(
         r#"
-var language = "zh";
+var language = "en";
 function t(key) {
   var d = {
-    "status.failed": language === "zh" ? "失败" : "failed",
-    "status.cancelled": language === "zh" ? "已取消" : "cancelled",
-    "status.running": language === "zh" ? "运行中" : "running",
-    "status.idle": language === "zh" ? "空闲" : "idle"
+    "status.failed": "failed",
+    "status.cancelled": "cancelled",
+    "status.running": "running",
+    "status.idle": "idle"
   };
   return d[key] || key;
 }
@@ -1093,11 +1068,7 @@ function updateSendBtn() {}
     script.push_str(
         r#"
 setStatus("failed");
-var zhFailed = statusTextEl.textContent + "|" + statusTextEl.attrs["data-status"] + "|" + statusTextEl.hidden;
-language = "en";
-setStatus("failed");
 var enFailed = statusTextEl.textContent + "|" + statusTextEl.attrs["data-status"] + "|" + statusTextEl.hidden;
-language = "zh";
 setStatus("error");
 var legacyError = statusTextEl.textContent + "|" + statusTextEl.attrs["data-status"];
 setStatus("cancelled");
@@ -1108,18 +1079,17 @@ setStatus("completed");
 var completedHidden = statusTextEl.hidden;
 var mapped = [appServerTurnStatus("completed"), appServerTurnStatus("cancelled"), appServerTurnStatus("error"), appServerTurnStatus("failed")].join(",");
 print(JSON.stringify({
-  zhFailed: zhFailed, enFailed: enFailed, legacyError: legacyError, cancelled: cancelled,
+  enFailed: enFailed, legacyError: legacyError, cancelled: cancelled,
   running: running, completedHidden: completedHidden, mapped: mapped
 }));
 "#,
     );
     let out = common::eval(&script);
     let v: serde_json::Value = serde_json::from_str(&out).expect("json output");
-    assert_eq!(v["zhFailed"], "失败|failed|false", "Chinese pill shows 失败 with canonical failed status");
-    assert_eq!(v["enFailed"], "failed|failed|false", "English pill shows failed");
-    assert_eq!(v["legacyError"], "失败|failed", "legacy error input lands on failed");
-    assert_eq!(v["cancelled"], "已取消|cancelled|false");
-    assert_eq!(v["running"], "运行中|running|false");
+    assert_eq!(v["enFailed"], "failed|failed|false", "pill shows failed with canonical failed status");
+    assert_eq!(v["legacyError"], "failed|failed", "legacy error input lands on failed");
+    assert_eq!(v["cancelled"], "cancelled|cancelled|false");
+    assert_eq!(v["running"], "running|running|false");
     assert_eq!(v["completedHidden"], true);
     assert_eq!(v["mapped"], "completed,cancelled,failed,failed", "wire error/failed reasons map to failed, not cancelled");
     assert!(shell.contains("status: appServerTurnStatus(msg.reason)"), "turn_finished uses the mapper");

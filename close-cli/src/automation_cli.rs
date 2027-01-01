@@ -216,13 +216,13 @@ pub fn automation_overview(json: bool) -> Result<()> {
 
     let tr = |key: &'static str| crate::i18n::t(lang, key);
     let s = st();
-    println!("{}", s.head(tr("automation.title"), tr("automation.subtitle")));
+    println!("{}", s.head(&tr("automation.title"), &tr("automation.subtitle")));
     let goal_cell = match &goal_rec {
         Some(g) => g.phase.as_str().to_string(),
         None => "-".to_string(),
     };
     let webhook_cell = format!("{}{}", rules.len(), if unread > 0 { format!(" ({} {})", unread, tr("automation.unread")) } else { String::new() });
-    let rows: Vec<(&str, String, &str)> = vec![
+    let rows: Vec<(String, String, &str)> = vec![
         (tr("automation.schedules"), sched_total.to_string(), "close automation schedules"),
         (tr("automation.goals"), goal_cell, "close automation goals"),
         (tr("automation.team"), team_total.to_string(), "close automation team"),
@@ -234,7 +234,7 @@ pub fn automation_overview(json: bool) -> Result<()> {
         println!("  {:<14} {:<12} {}", label, count, s.dim(cmd));
     }
     println!();
-    println!("{}", s.note(tr("automation.hint")));
+    println!("{}", s.note(&tr("automation.hint")));
     Ok(())
 }
 

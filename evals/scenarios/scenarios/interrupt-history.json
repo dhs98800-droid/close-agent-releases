@@ -1,6 +1,6 @@
 {
   "id": "interrupt-history",
-  "title": "打断后对话历史是否保留（用户那条消息还在不在）",
+  "title": "Is the conversation history preserved after an interrupt (is the user's message still there)",
   "fixture": "interrupt",
   "mode": "interrupt",
   "task": "Fix the failing test in src/lib.rs, then run `sleep 25 && cargo test -q --offline`, end with [DONE] alone on the last line.",

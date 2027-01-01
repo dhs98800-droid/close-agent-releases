@@ -153,7 +153,7 @@ const CHECKPOINT_MAX_CHARS: usize = 2_600;
 // ---------------------------------------------------------------------------
 //
 // The checkpoint had the right SHAPE and the wrong CONTENT. `Key Decisions` was
-// filled only when a line happened to contain 决定/decided, kept at most six
+// filled only when a line happened to contain a decide/decided marker, kept at most six
 // first-lines of 160 characters, and — the real bug — a previous checkpoint was
 // a `Role::System` message that the collector skipped outright, so round two of
 // a long task folded round one's checkpoint away. A decision made forty steps
@@ -205,6 +205,11 @@ pub struct AgentOutcome {
     pub steps: usize,
     pub duration_ms: u64,
     pub tool_calls: usize,
+    /// v5.3.1: whether this turn showed observable progress, for Cruise Mode:
+    /// a mutating tool really changed files, a command produced a new result or
+    /// a changed exit code, or a tool returned a result not seen earlier in
+    /// this turn. Repeated identical failures do not count.
+    pub progress: bool,
     /// true if the run was cancelled by the user mid-flight
     pub cancelled: bool,
     /// P25 task 1: how the turn loop converged.
@@ -411,7 +416,7 @@ pub(crate) const NO_PROGRESS_MIN_TEXT: usize = 80;
 ///
 /// A round is unproductive when BOTH hold:
 ///   * nothing on disk changed (`mutated == false`), and
-///   * the model emitted almost no text (`chars < NO_PROGRESS_MIN_TEXT`),
+///   * the model emitted NO visible text (`chars == 0`),
 ///     and additionally the round either called nothing at all, or called **only**
 ///     tools it had already called with byte-identical arguments this turn.
 ///
@@ -752,6 +757,11 @@ pub struct Agent {
     providers: Arc<ProviderRegistry>,
     tools: Arc<RwLock<ToolRegistry>>,
     config: AgentConfig,
+    /// Transcript of the most recent `run_from` attempt, kept even when the
+    /// attempt returns `Err` (provider failure / timeout / cancel unwind).
+    /// Front ends read it after an error so the conversation history survives
+    /// a failed turn instead of starting the next turn with amnesia.
+    last_turn_transcript: parking_lot::Mutex<Option<Vec<ChatMessage>>>,
     /// Optional callback invoked BEFORE each tool executes:
     /// (call_id, name, args_json)
     ///

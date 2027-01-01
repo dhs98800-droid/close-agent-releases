@@ -1,6 +1,6 @@
 {
   "id": "interrupt",
-  "title": "中途打断（SIGINT）再继续",
+  "title": "Interrupt mid-run (SIGINT) and continue",
   "fixture": "interrupt",
   "mode": "interrupt",
   "task": "Fix the failing test in src/lib.rs, then run `sleep 25 && cargo test -q --offline`, end with [DONE] alone on the last line.",

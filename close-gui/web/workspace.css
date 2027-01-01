@@ -14,7 +14,7 @@
    sibling, so it can never be scrolled out of reach. `min-width: 0` on both
    the flex item and its container is what lets them shrink at all — the flex
    default is `min-width: auto`, which is why the strip used to push its
-   content past the panel edge ("穿膜"). */
+   content past the panel edge ("bleeding through"). */
 #ws-tabs { flex: 1 1 auto; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 2px; position: relative; }
 /* v3.0 R17-E: `0 1 auto`, not `1 1 auto`. Growing made the strip fill the
    whole bar, which pushed the + (its sibling) to the far right: with three tabs
@@ -103,7 +103,7 @@
 .ws-entry .ic { flex: none; color: #9A9AA0; }
 .ws-entry-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* ---------- 终端·审查: two views in one tab ---------- */
+/* ---------- Terminal · Review: two views in one tab ---------- */
 .ws-seg {
   display: flex; align-items: center; gap: 2px; padding: 4px 8px;
   border-bottom: 1px solid var(--edge);
@@ -121,7 +121,7 @@
 .ws-subview.ws-review[data-active="1"] { display: block; }
 
 
-/* ---------- 审查 (R7-C): the conversation's delivered files, diffed ---------- */
+/* ---------- Review (R7-C): the conversation's delivered files, diffed ---------- */
 .review-head {
   font-size: 11px; color: #8A8A8E; padding: 2px 0 6px;
   -webkit-user-select: none; user-select: none;
@@ -157,7 +157,7 @@
 .review-line.ctx { color: #8A8A8E; }
 .review-note { font-size: 11px; color: #8A8A8E; padding: 4px 2px; }
 
-/* ---------- v3.0 R8: 画布 (canvas.js) ---------- */
+/* ---------- v3.0 R8: Canvas (canvas.js) ---------- */
 /* The grid is a surface, not a document: no scrollbars, no zoom. Panning is a
    transform on the grid, so moving cards never reflows the pane. */
 .ws-canvas {
@@ -233,7 +233,7 @@
 }
 .cv-pick:hover { background: var(--tint); }
 
-/* ---------- v3.0 R8: 侧边对话 (side-chat.js) ---------- */
+/* ---------- v3.0 R8: Side chat (side-chat.js) ---------- */
 .ws-sidechat { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; }
 .sc-head {
   flex: none; display: flex; align-items: center; gap: 8px;

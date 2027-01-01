@@ -763,10 +763,10 @@ mod tests {
         assert!(body["generationConfig"].get("thinkingConfig").is_none());
     }
 
-    /// v3.0 R10-C1 (wire matrix, Gemini / 错误码映射): Google answers 400 — not
+    /// v3.0 R10-C1 (wire matrix, Gemini / error code mapping): Google answers 400 — not
     /// 401 — for a bad key, so the hint has to name all three causes rather
     /// than sending the user after the model id.
-    /// v3.0 R10-C1 (wire matrix, Gemini / 思考字段): Gemini 3 requires the opaque
+    /// v3.0 R10-C1 (wire matrix, Gemini / thinking field): Gemini 3 requires the opaque
     /// `thoughtSignature` to travel back with the functionCall on later turns.
     /// Dropping it makes the API reject the replay.
     #[test]
@@ -813,7 +813,7 @@ mod tests {
         );
     }
 
-    /// v3.0 R10-C1 (wire matrix, Gemini / 多模态 content parts): an attached
+    /// v3.0 R10-C1 (wire matrix, Gemini / multimodal content parts): an attached
     /// image must reach the wire as `inlineData` on the LAST user turn only —
     /// Gemini has no image_url, and a picture attached twice is billed twice.
     #[test]
@@ -896,7 +896,7 @@ mod tests {
         assert_eq!(n, 2, "every attached image reaches the wire: {body2}");
     }
 
-    /// v3.0 R10-C1 (wire matrix, Gemini / 思考字段): a `thought: true` part is
+    /// v3.0 R10-C1 (wire matrix, Gemini / thinking field): a `thought: true` part is
     /// reasoning, not answer text. It must come back as a reflection chunk so it
     /// is shown as thinking and never appended to the final answer.
     #[test]
@@ -926,7 +926,7 @@ mod tests {
         assert!(missing.contains("model id"), "{missing}");
     }
 
-    /// v3.0 R10-C1 (wire matrix, Gemini / 空响应与截断): an error INSIDE the
+    /// v3.0 R10-C1 (wire matrix, Gemini / empty response and truncation): an error INSIDE the
     /// stream must become an error, never a `truncated:` stop the agent would
     /// treat as a normal finish.
     #[test]

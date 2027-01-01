@@ -89,6 +89,11 @@ pub struct ApprovalView {
     pub args_summary: String,
     pub preview: ConfirmPreview,
     pub risk_class: Option<String>,
+    /// v5.3.1 (T07): one plain sentence about what the risk class can cost
+    /// the user, resolved from [crate::safety::risk_explanation] when the
+    /// card was built. The card shows it so the decision is an informed one;
+    /// it never answers for the user.
+    pub risk_explanation: String,
     /// Unix seconds; the UI renders a countdown from this.
     pub expires_at: u64,
     /// ISO-8601 form, for the tool row and for clients that prefer text.
@@ -105,6 +110,27 @@ struct Pending {
 fn pending() -> &'static Mutex<HashMap<String, Pending>> {
     static CELL: OnceLock<Mutex<HashMap<String, Pending>>> = OnceLock::new();
     CELL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The card of every still-pending approval (v5.3.1, T07).
+///
+/// "Remember my choice" needs the tool and the arguments of the call the
+/// user is answering, and the answer may come from a UI that only holds the
+/// id. Entries live exactly as long as their `Pending` twin: inserted by
+/// [`register`], removed everywhere [`pending`] loses an entry, and swept by
+/// the same expiry retain.
+fn views() -> &'static Mutex<HashMap<String, ApprovalView>> {
+    static CELL: OnceLock<Mutex<HashMap<String, ApprovalView>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The card of a still-pending approval, for a UI that only holds the id.
+pub fn pending_view(approval_id: &str) -> Option<ApprovalView> {
+    views()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(approval_id)
+        .cloned()
 }
 
 /// The router only PUBLISHES a request; waiting happens in [`wait`].
@@ -162,6 +188,10 @@ fn register(view: &ApprovalView) -> Receiver<Decision> {
     let mut map = pending().lock().unwrap_or_else(|e| e.into_inner());
     let now = now_secs();
     map.retain(|_, p| p.expires_at > now);
+    views()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|_, v| v.expires_at > now);
     map.insert(
         view.approval_id.clone(),
         Pending {
@@ -171,6 +201,10 @@ fn register(view: &ApprovalView) -> Receiver<Decision> {
             tx,
         },
     );
+    views()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(view.approval_id.clone(), view.clone());
     rx
 }
 
@@ -197,13 +231,57 @@ impl std::error::Error for ResolveError {}
 
 /// Resolve exactly one approval. The entry is removed BEFORE the send (I1).
 pub fn resolve(approval_id: &str, decision: Decision) -> Result<(), ResolveError> {
+    resolve_with_remember(approval_id, decision, false)
+}
+
+/// Resolve one approval and optionally store the choice as a rule (v5.3.1,
+/// T07). The remembered decision replaces the CARD only, never a safety
+/// gate: the intercept gate consults the rule table before it builds a card,
+/// and the sandbox, the path policy and the risk classification all run
+/// regardless.
+///
+/// `remember` applies to a real answer only — an approval or a refusal. A
+/// timeout or a cancellation is not an opinion about the tool, and storing
+/// one would let a dead turn decide for every future turn.
+pub fn resolve_with_remember(
+    approval_id: &str,
+    decision: Decision,
+    remember: bool,
+) -> Result<(), ResolveError> {
     let entry = {
         let mut map = pending().lock().unwrap_or_else(|e| e.into_inner());
         map.remove(approval_id)
     };
+    // The card goes with the pending entry: taken first ("remember" needs
+    // the tool and the arguments), then dropped from the registry.
+    let view = views()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(approval_id);
     let Some(entry) = entry else {
         return Err(ResolveError::NotFound);
     };
+    if remember {
+        let choice = match decision {
+            Decision::Approve => Some(crate::approval_memory::Choice::Allow),
+            Decision::Deny => Some(crate::approval_memory::Choice::Deny),
+            _ => None,
+        };
+        if let (Some(choice), Some(view)) = (choice, view) {
+            let (scope, value) =
+                crate::approval_memory::key_for(&view.tool, &view.args_json);
+            if let Err(e) = crate::approval_memory::remember(
+                &crate::approval_memory::store_path(),
+                &view.tool,
+                scope,
+                &value,
+                choice,
+            ) {
+                // A store problem must not lose the answer the user gave.
+                tracing::warn!(approval_id, "approval: could not remember the choice: {e}");
+            }
+        }
+    }
     match entry.tx.send(decision) {
         Ok(()) => Ok(()),
         Err(_) => {
@@ -251,6 +329,10 @@ fn resolve_matching(match_fn: impl Fn(&Pending) -> bool, decision: Decision) -> 
     }
     let mut n = 0usize;
     for (id, p) in taken {
+        let _ = views()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
         if p.tx.send(decision).is_ok() {
             n += 1;
         } else {
@@ -264,6 +346,10 @@ fn resolve_matching(match_fn: impl Fn(&Pending) -> bool, decision: Decision) -> 
 fn withdraw(approval_id: &str) {
     let mut map = pending().lock().unwrap_or_else(|e| e.into_inner());
     map.remove(approval_id);
+    let _ = views()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(approval_id);
 }
 
 /// Block until the decision arrives, the deadline passes, or the task is
@@ -464,6 +550,7 @@ mod tests {
             args_summary: "path: a.txt".to_string(),
             preview: ConfirmPreview::default(),
             risk_class: Some("deletion".to_string()),
+            risk_explanation: crate::safety::risk_explanation("deletion").to_string(),
             expires_at: now_secs() + 60,
             expires_at_iso: iso8601(now_secs() + 60),
         }

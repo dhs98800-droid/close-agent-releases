@@ -20,9 +20,28 @@ members = [
 # a single self-extracting exe. It must stay OUT of the workspace, otherwise
 # `cargo build --workspace` tries to build it for every target.
 exclude = ["tools/sfx"]
+# v5.3.1 (B-10): a plain `cargo build` / `cargo check` must not pull the Tauri
+# desktop shell (and its GTK/WebKit system libraries on Linux). close-app stays
+# a workspace member for explicit `-p close-app` / `--workspace` desktop builds;
+# every other crate (CLI, TUI, GUI server, core, runtime, MCP, LSP, plugins)
+# builds on any platform with only a Rust toolchain.
+default-members = [
+    "close-microkernel",
+    "close-abi",
+    "close-app-server",
+    "close-core",
+    "close-mcp",
+    "close-lsp",
+    "close-runtime",
+    "close-cli",
+    "close-gui",
+    "close-plugins",
+    "close-dist",
+    "examples/hello_plugin",
+]
 
 [workspace.package]
-version = "5.3.0"
+version = "5.3.1"
 edition = "2021"
 authors = ["NullVektor"]
 license = "MIT OR Apache-2.0"

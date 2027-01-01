@@ -21,7 +21,21 @@ pub const MARKER_BEGIN: &str = "# >>> close >>>";
 pub const MARKER_END: &str = "# <<< close <<<";
 
 const SHIM_NAME: &str = "close";
-const PROFILE_NAME: &str = ".zprofile";
+
+/// Shell profile that carries the PATH block, per platform.
+pub fn profile_name() -> &'static str {
+    if crate::platform::Os::current().is_macos() {
+        ".zprofile"
+    } else {
+        ".profile"
+    }
+}
+
+/// Absolute path of the shell profile that carries the PATH block, if a home
+/// directory can be resolved.
+pub fn profile_path() -> Option<PathBuf> {
+    home_dir().map(|h| h.join(profile_name()))
+}
 
 /// Marks the machine-readable line that records how many newlines the installer
 /// put in front of the block. Uninstall removes exactly that many, which is what
@@ -151,15 +165,20 @@ pub fn write_app_pointer(app: &Path) -> io::Result<Option<PathBuf>> {
     Ok(Some(path))
 }
 
-/// The real thing: `~/.local/bin/close` plus the profile block. Only macOS is
-/// wired up; Linux and Windows PATH placement is P1 in the launch plan.
+/// The real thing: `~/.local/bin/close` plus the profile block.
+///
+/// v5.3.1 (B-11): macOS installs the bundle shim (it execs the CLI inside the
+/// .app) and records the bundle pointer. Other Unix targets install a small
+/// exec shim that points at the running `close` binary and add the same PATH
+/// block to `~/.profile`. Windows has no shell profile to edit, so PATH
+/// placement belongs to the package/installer and this returns `Ok(None)`.
 pub fn ensure_installed() -> io::Result<Option<Report>> {
     #[cfg(target_os = "macos")]
     {
         let home = home_dir()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?;
         let bin_dir = home.join(".local").join("bin");
-        let report = install_into(&bin_dir, &home.join(PROFILE_NAME))?;
+        let report = install_into(&bin_dir, &home.join(profile_name()))?;
         if let Ok(exe) = std::env::current_exe() {
             if let Some(app) = app_bundle_from_exe(&exe) {
                 write_app_pointer(&app)?;
@@ -169,12 +188,81 @@ pub fn ensure_installed() -> io::Result<Option<Report>> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Ok(None)
+        #[cfg(unix)]
+        {
+            let home = home_dir().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "home directory is not set")
+            })?;
+            let bin_dir = home.join(".local").join("bin");
+            let report = install_exec_shim_into(&bin_dir, &home.join(profile_name()))?;
+            Ok(Some(report))
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(None)
+        }
     }
 }
 
+/// Unix, non-macOS: a PATH shim that execs the real `close` binary.
+// Compiled on every unix target so the tests below run on the macOS dev
+// machines too; ensure_installed() only calls it outside macOS.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg(unix)]
+fn install_exec_shim_into(bin_dir: &Path, profile: &Path) -> io::Result<Report> {
+    std::fs::create_dir_all(bin_dir)?;
+    let shim_path = bin_dir.join(SHIM_NAME);
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(SHIM_NAME));
+    let quoted = exe.to_string_lossy().replace('\'', "'\\''");
+    let body = format!(
+        "#!/bin/sh\n# close PATH shim installed by Close Agent.\nexec '{quoted}' \"$@\"\n"
+    );
+    let shim = match std::fs::read_to_string(&shim_path) {
+        Ok(existing) if existing == body => Change::Unchanged,
+        Ok(_) => {
+            write_shim_text(&shim_path, &body)?;
+            Change::Updated
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            write_shim_text(&shim_path, &body)?;
+            Change::Created
+        }
+        Err(e) => return Err(e),
+    };
+    let path_block = ensure_block(profile)?;
+    Ok(Report {
+        shim,
+        path_block,
+        shim_path,
+        profile_path: profile.to_path_buf(),
+    })
+}
+
+/// USERPROFILE (Windows) / HOME (POSIX), absolute, never relative.
+///
+/// v5.3.1 (B-11): same variable order and absolute-only rule as AppPaths,
+/// but keeps the original Option contract: when no absolute home is set this
+/// returns None so installers fail with their "home directory is not set"
+/// error instead of silently writing a shim or profile into the cwd.
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    home_dir_from(
+        std::env::var_os("USERPROFILE"),
+        std::env::var_os("HOME"),
+    )
+}
+
+/// Pure selection rule behind home_dir(), testable without touching env.
+fn home_dir_from(
+    profile: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    [profile, home].into_iter().flatten().find_map(|raw| {
+        if raw.to_string_lossy().trim().is_empty() {
+            return None;
+        }
+        let path = PathBuf::from(raw);
+        path.is_absolute().then_some(path)
+    })
 }
 
 fn config_dir() -> Option<PathBuf> {
@@ -187,10 +275,15 @@ fn config_dir() -> Option<PathBuf> {
 }
 
 fn write_shim(path: &Path) -> io::Result<()> {
+    write_shim_text(path, SHIM)
+}
+
+/// Write a shell shim body atomically and mark it executable on Unix.
+fn write_shim_text(path: &Path, body: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    write_text(path, SHIM)?;
+    write_text(path, body)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -467,5 +560,104 @@ mod v312_p2c_tests {
         }
         let v: serde_json::Value = serde_json::from_str(&raw).expect("launcher.json must be valid JSON");
         assert_eq!(v["app"], app.to_string_lossy().as_ref());
+    }
+}
+
+/// v5.3.1 (B-11): Linux and the other unix targets install an exec shim that
+/// points at the running binary, so a package-managed `close` works from a
+/// plain shell without the desktop app.
+#[cfg(unix)]
+mod b11_exec_shim_tests {
+    use super::*;
+
+    fn fresh() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let bin = dir.path().join(".local").join("bin");
+        let profile = dir.path().join(".profile");
+        (dir, bin, profile)
+    }
+
+    #[test]
+    fn exec_shim_is_created_executable_and_idempotent() {
+        let (_d, bin, profile) = fresh();
+        let first = install_exec_shim_into(&bin, &profile).expect("install");
+        assert_eq!(first.shim, Change::Created, "first install creates the shim");
+
+        let shim = std::fs::read_to_string(bin.join(SHIM_NAME)).expect("shim text");
+        assert!(shim.starts_with("#!/bin/sh\n"), "shim must be a shell script: {shim:?}");
+        assert!(shim.contains("exec '"), "shim must exec the quoted real binary: {shim:?}");
+        let exe = std::env::current_exe().unwrap();
+        assert!(
+            shim.contains(&exe.to_string_lossy().as_ref()),
+            "shim must point at the running binary {exe:?}: {shim:?}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(bin.join(SHIM_NAME)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111, "shim must be executable");
+        }
+
+        let second = install_exec_shim_into(&bin, &profile).expect("reinstall");
+        assert_eq!(second.shim, Change::Unchanged, "identical shim must not be rewritten");
+    }
+
+    #[test]
+    fn exec_shim_block_lands_in_the_profile_exactly_once() {
+        let (_d, bin, profile) = fresh();
+        install_exec_shim_into(&bin, &profile).expect("install");
+        install_exec_shim_into(&bin, &profile).expect("reinstall");
+        let text = std::fs::read_to_string(&profile).expect("profile");
+        assert_eq!(
+            text.matches(MARKER_BEGIN).count(),
+            1,
+            "repeated installs must not duplicate the PATH block: {text:?}"
+        );
+        assert!(text.contains("$HOME/.local/bin"), "block must extend PATH: {text:?}");
+    }
+
+    #[test]
+    fn exec_shim_reports_the_paths_it_installed() {
+        let (_d, bin, profile) = fresh();
+        let report = install_exec_shim_into(&bin, &profile).expect("install");
+        assert_eq!(report.shim_path, bin.join(SHIM_NAME));
+        assert_eq!(report.profile_path, profile);
+    }
+}
+
+/// v5.3.1 (B-11 review P2): missing or relative home variables must yield None
+/// so the installer keeps its explicit error instead of writing into the cwd.
+mod b11_home_tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn missing_or_relative_home_is_none() {
+        assert_eq!(home_dir_from(None, None), None);
+        assert_eq!(home_dir_from(Some(OsString::from("")), None), None);
+        assert_eq!(home_dir_from(Some(OsString::from("   ")), None), None);
+        assert_eq!(home_dir_from(Some(OsString::from("relative/home")), None), None);
+        assert_eq!(
+            home_dir_from(Some(OsString::from("relative")), Some(OsString::from("../also-relative"))),
+            None
+        );
+    }
+
+    #[test]
+    fn first_absolute_home_wins() {
+        let abs = std::env::temp_dir();
+        assert_eq!(home_dir_from(Some(abs.clone().into_os_string()), None), Some(abs.clone()));
+        assert_eq!(
+            home_dir_from(None, Some(abs.clone().into_os_string())),
+            Some(abs.clone())
+        );
+        let other = abs.join("other-home");
+        assert_eq!(
+            home_dir_from(
+                Some(abs.clone().into_os_string()),
+                Some(other.into_os_string())
+            ),
+            Some(abs)
+        );
     }
 }

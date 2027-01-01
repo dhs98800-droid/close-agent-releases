@@ -48,10 +48,9 @@ fn index_html_loads_the_services_panel_and_tab() {
 }
 
 #[test]
-fn services_panel_i18n_keys_exist_in_both_dictionaries() {
-    // v4.0.0: the UI string catalog lives in i18n-core.js after the eng-depth
-    // nine-locale split.
-    let core = web("i18n-core.js");
+fn services_panel_i18n_keys_exist_in_the_english_dictionary() {
+    // v5.3.1: the built-in GUI dictionary is web/lang/en.json (schema v1).
+    let core = web("lang/en.json");
     for key in [
         "settings.services",
         "services.title",
@@ -68,6 +67,6 @@ fn services_panel_i18n_keys_exist_in_both_dictionaries() {
     ] {
         let needle = format!("\"{key}\":");
         let count = core.matches(&needle).count();
-        assert!(count >= 2, "key {key} must exist in both en and zh dictionaries (found {count})");
+        assert!(count >= 1, "key {key} must exist in the English dictionary (found {count})");
     }
 }

@@ -136,7 +136,7 @@ MEASURE = """
   out.running = document.querySelectorAll('.tool-card[data-status="running"]').length;
   out.failed = document.querySelectorAll('.tool-card[data-failed="1"]').length;
   // The run's own header: the classes in the fixed order, with the files a
-  // run looked at counted as 查看 N 个文件.
+  // run looked at is counted as "Read N files".
   var head = document.querySelector(".tool-group-head");
   out.groupHead = head ? String(head.textContent || "").trim() : "";
   return out;
@@ -359,23 +359,23 @@ def main(argv=None):
         check(not measured.get("rowsWithEmptyObject"),
               "no row carries an empty argument object (%s)"
               % (measured.get("rowsWithEmptyObject") or []))
-        check(any(t.startswith("已执行 ") for t in rows),
-              "a row says 已执行 <命令原文>")
-        check(any(t.startswith("已读取文件 ") for t in rows),
-              "a row says 已读取文件 <文件名>")
-        check(any(t.startswith("已编辑 ") and "+" in t and "-" in t for t in rows),
-              "a row says 已编辑 <文件名> +N -M")
-        check(any("已编辑 qa-r24-patched.txt +17 -0" in t for t in rows),
+        check(any(t.startswith("Ran ") for t in rows),
+              "a row says Ran <command>")
+        check(any(t.startswith("Read ") for t in rows),
+              "a row says Read <file name>")
+        check(any(t.startswith("Edited ") and "+" in t and "-" in t for t in rows),
+              "a row says Edited <file name> +N -M")
+        check(any("Edited qa-r24-patched.txt +17 -0" in t for t in rows),
               "the patch row carries the counts the patch really made")
-        check(any("· 失败：" in t for t in rows),
+        check(any("failed: " in t for t in rows),
               "a failed call says so ON its own line, with the reason")
-        check(not any("返回 done" in t for t in rows),
-              "no row carries 返回 done")
+        check(not any("returned done" in t for t in rows),
+              "no row carries returned done")
         head = measured.get("groupHead") or ""
-        check("查看" in head and "个文件" in head,
+        check("Read" in head and "file" in head,
               "the run header counts the files it looked at (%r)" % head)
-        check(head.find("查看") < head.find("执行"),
-              "the run header puts 查看 before 执行 (%r)" % head)
+        check(head.find("Read") < head.find("Ran"),
+              "the run header puts Read before Ran (%r)" % head)
         meta = read_meta(page)
         report["detail_meta"] = meta
         check(bool(meta and meta.get("text")),

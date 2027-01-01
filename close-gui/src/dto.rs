@@ -75,6 +75,12 @@ pub struct AskAnswerRequest {
 pub struct ApprovalDecisionRequest {
     pub approval_id: String,
     pub decision: String,
+    /// v5.3.1 (T07): tick the "remember my choice" box on the card. When
+    /// true, the answered call's tool/command is stored as a local rule and
+    /// the gate answers the next identical call without a card. Absent means
+    /// false: a client that does not know the field keeps old behaviour.
+    #[serde(default)]
+    pub remember: Option<bool>,
 }
 
 /// A tool-call summary attached to an assistant history entry.
@@ -182,7 +188,7 @@ impl Default for AgentStateSnapshot {
 /// v3.0.6: what the capability probe measured for the ACTIVE endpoint.
 ///
 /// The sentence is written in close-core (capability::Capabilities::summary) so
-/// the words 未探测 and every value are tested there; this view only carries
+/// the words "not probed" and every value are tested there; this view only carries
 /// them to the pane, which renders `summary` verbatim.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CapabilityView {
@@ -196,12 +202,12 @@ pub struct CapabilityView {
     pub window: Option<u64>,
     pub window_source: String,
     pub at: u64,
-    /// The user-facing sentence, including the 未探测 case.
+    /// The user-facing sentence, including the not-probed case.
     pub summary: String,
 }
 
 impl Default for CapabilityView {
-    /// An empty view still says 未探测: a pane that renders the default must not
+    /// An empty view still says "not probed": a pane that renders the default must not
     /// look like a measured endpoint.
     fn default() -> Self {
         Self::from_caps(None)
@@ -314,7 +320,7 @@ pub struct SettingsView {
     /// "profile" | "user" | "probed" | "endpoint" | "auto" | "default".
     #[serde(default)]
     pub context_window_source: String,
-    /// v3.0.6: the measured capabilities of the active endpoint (or 未探测).
+    /// v3.0.6: the measured capabilities of the active endpoint (or not probed).
     #[serde(default)]
     pub capability: CapabilityView,
     /// P18 task 1: notification sounds enabled.
@@ -803,7 +809,10 @@ mod tests {
             assert!(masked.contains("****"), "len={len}: {masked}");
         }
         // Multi-byte characters are counted as chars, never split mid-byte.
-        assert_eq!(mask_api_key("密钥密钥密钥密钥密钥"), "****密钥");
+        assert_eq!(
+            mask_api_key(&"\u{5bc6}\u{94a5}".repeat(5)),
+            "****\u{5bc6}\u{94a5}"
+        );
     }
 
     #[test]

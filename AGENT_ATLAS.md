@@ -1,6 +1,6 @@
 # AGENT ATLAS — Repository Map and Responsibilities
 
-This is the entry map for agents and reviewers working on Close Agent 5.3.0. It describes the tree that actually exists; `scripts/map-check.py` checks the top-level directory list, the workspace crate table, the registered tool table and every backticked repository path in this file.
+This is the entry map for agents and reviewers working on Close Agent 5.3.1. It describes the tree that actually exists; `scripts/map-check.py` checks the top-level directory list, the workspace crate table, the registered tool table and every backticked repository path in this file.
 
 Find things in this order: top-level directory table, workspace crates, core module index, tool registry, UI/CLI surfaces, protocol/storage, tests and change constraints.
 
@@ -77,9 +77,9 @@ Key subsystems:
 
 ## 4. Model-visible tool surface and registered tools
 
-The model sees **79 tools** in the GUI (61 exposed built-ins + 18 host-surface tools); CLI/TUI runs hide the 7 GUI-only visualization tools (`present`, `generate_image`, `show_image`, `workspace_open`, `workspace_act`, `workspace_read`, `screenshot`) unless `[tools] cli_gui_tools = "show"`. There are **84 registered built-in names**: 61 exposed, 23 hidden (4 legacy aliases are re-routed, 19 retired implementations remain callable). `read_media` is capability-gated and injected only when the active model declares audio/video input.
+The model sees **86 tools** in the GUI (68 exposed built-ins + 18 host-surface tools); CLI/TUI runs hide the 7 GUI-only visualization tools (`present`, `generate_image`, `show_image`, `workspace_open`, `workspace_act`, `workspace_read`, `screenshot`) unless `[tools] cli_gui_tools = "show"`. There are **91 registered built-in names**: 68 exposed, 23 hidden (4 legacy aliases are re-routed, 19 retired implementations remain callable). `read_media` is capability-gated and injected only when the active model declares audio/video input.
 
-<!-- map:tool-surface exposed=61 hidden=23 aliased=4 retired=19 registered=84 host=18 visible=79 -->
+<!-- map:tool-surface exposed=68 hidden=23 aliased=4 retired=19 registered=91 host=18 visible=86 -->
 
 <!-- map:tools -->
 | Source file | Registered tool names |
@@ -105,6 +105,7 @@ The model sees **79 tools** in the GUI (61 exposed built-ins + 18 host-surface t
 | job_tools.rs | job_list job_output job_kill |
 | json_query.rs | json_query |
 | list_dir.rs | list_dir |
+| mcp_invoke.rs | mcp_invoke |
 | multi_edit.rs | multi_edit |
 | present.rs | present |
 | ptc.rs | run_code |
@@ -121,6 +122,7 @@ The model sees **79 tools** in the GUI (61 exposed built-ins + 18 host-surface t
 | smart_patch.rs | smart_patch |
 | smart_test.rs | smart_test |
 | spawn_agent/ | spawn_agent |
+| subagent_control.rs | list_agents send_message wait_agent interrupt_agent |
 | terminal.rs | terminal_open terminal_send terminal_read terminal_signal terminal_close terminal_list |
 | todo_write.rs | todo_write |
 | tool_help.rs | tool_help |
@@ -128,6 +130,7 @@ The model sees **79 tools** in the GUI (61 exposed built-ins + 18 host-surface t
 | view_task.rs | view_task |
 | web_search.rs | web_search |
 | workspace.rs | workspace_open workspace_act workspace_read |
+| worktree_tools.rs | enter_worktree exit_worktree |
 | write_file.rs | write_file |
 <!-- /map:tools -->
 
@@ -147,7 +150,7 @@ The model sees **79 tools** in the GUI (61 exposed built-ins + 18 host-surface t
 
 ## 7. Documentation and gates
 
-Public documentation lives under `docs/`; `docs/README.md` is the index. Static gates: `scripts/platform-audit.py`, `scripts/doc-claims.py`, `scripts/map-check.py`, `scripts/local-only-audit.py`, `scripts/i18n-docs-check.py`, `scripts/workflow-audit.py`, `scripts/brand-check.py`, `scripts/check-release-config.py`, `scripts/generate-runtime-lock.py`.
+Public documentation lives under `docs/`; `docs/README.md` is the index. Static gates: `scripts/platform-audit.py`, `scripts/doc-claims.py`, `scripts/map-check.py`, `scripts/local-only-audit.py`, `scripts/english-only-check.py`, `scripts/workflow-audit.py`, `scripts/brand-check.py`, `scripts/check-release-config.py`, `scripts/generate-runtime-lock.py`.
 
 ## 8. Tests as contracts
 

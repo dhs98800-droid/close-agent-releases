@@ -91,15 +91,16 @@ fn policy<'a>(
 #[test]
 fn a_judge_timeout_falls_back_to_the_table_instead_of_high() {
     intercept::clear_cache_for_tests();
+    // v5.3.1: an in-workspace local mutation (git commit) is decided by the
+    // deterministic table BEFORE any judge call. The judge IS the model this
+    // turn calls, so asking it paid the whole deadline on every ordinary
+    // command; the table already knows this answer.
     let calls = Arc::new(AtomicUsize::new(0));
     let reg = ProviderRegistry::new();
     reg.register(SlowJudge { calls: calls.clone(), delay: Duration::from_secs(3) });
 
     let mut state = GateState::default();
     let started = Instant::now();
-    // `git commit` is not a fast-path dev command, not a risk category and not
-    // "certainly cheap": before 3.0.6 this call waited the full deadline and
-    // then became a card. It must now be allowed BY THE TABLE.
     let gate = intercept::decide(
         &policy(&reg, "slow-judge", 40, 1, "/tmp/ws"),
         "run_shell",
@@ -108,21 +109,46 @@ fn a_judge_timeout_falls_back_to_the_table_instead_of_high() {
         &mut state,
     );
     let elapsed = started.elapsed();
-    assert_eq!(gate, Gate::Allow, "a timeout must not turn a local edit into a card");
+    assert_eq!(gate, Gate::Allow, "a local edit is allowed by the table");
     assert!(
-        elapsed < Duration::from_millis(1_500),
-        "the gate must not wait for the slow judge (waited {elapsed:?})"
+        elapsed < Duration::from_millis(500),
+        "the table must decide without waiting for the judge (waited {elapsed:?})"
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 1, "the judge was consulted once");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "the judge was never consulted");
+    assert!(
+        state.take_fallback().is_none(),
+        "no fallback note when the judge was not in the path"
+    );
 
-    // The decision is REPORTED, because the user must be able to tell a table
-    // answer from a model verdict.
-    let note = state.take_fallback().expect("a fallback must be reported");
+    // A command the table cannot place still reaches the judge. When it misses
+    // the deadline, the table's verdict is REPORTED instead of a silent High
+    // (the user must be able to tell a table answer from a model verdict).
+    let calls2 = Arc::new(AtomicUsize::new(0));
+    let reg2 = ProviderRegistry::new();
+    reg2.register(SlowJudge { calls: calls2.clone(), delay: Duration::from_secs(3) });
+    let mut state2 = GateState::default();
+    let started2 = Instant::now();
+    let args2 = json!({ "command": "frobnicate --once" });
+    let gate2 = intercept::decide(
+        &policy(&reg2, "slow-judge", 40, 1, "/tmp/ws"),
+        "run_shell",
+        &args2,
+        &args2.to_string(),
+        &mut state2,
+    );
+    let elapsed2 = started2.elapsed();
+    assert!(gate2.is_answer(), "an unplaceable call must not run on a missed deadline: {gate2:?}");
+    assert!(
+        elapsed2 < Duration::from_millis(1_500),
+        "the gate must not wait for the slow judge (waited {elapsed2:?})"
+    );
+    assert_eq!(calls2.load(Ordering::SeqCst), 1, "the judge was consulted once");
+    let note = state2.take_fallback().expect("a fallback must be reported");
     assert_eq!(note.tool, "run_shell");
-    assert_eq!(note.decision(), "allow");
-    assert_eq!(note.category, "local_mutation");
+    assert_eq!(note.decision(), "high");
+    assert_eq!(note.category, "unclassified");
     assert_eq!(note.timeout_ms, 40);
-    assert!(state.take_fallback().is_none(), "reported exactly once");
+    assert!(state2.take_fallback().is_none(), "reported exactly once");
     intercept::clear_cache_for_tests();
 }
 

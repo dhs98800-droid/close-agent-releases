@@ -82,6 +82,7 @@ impl Agent {
             providers,
             tools,
             config,
+            last_turn_transcript: parking_lot::Mutex::new(None),
             on_tool_start: None,
             on_before_request: None,
             on_before_tool: None,
@@ -483,6 +484,13 @@ impl Agent {
         self.config.task_id = id;
     }
 
+    /// v5.3.1: set the conversation id the turn belongs to. The session's
+    /// worktree pointer is keyed by this id, so a front end that moves the
+    /// session into a worktree must keep the agent's identity in step.
+    pub fn set_session_id(&mut self, id: String) {
+        self.config.session_id = id;
+    }
+
     pub fn set_read_only(&mut self, ro: bool) {
         self.config.read_only = ro;
     }
@@ -524,5 +532,21 @@ impl Agent {
     ) -> anyhow::Result<AgentOutcome> {
         history.push(ChatMessage::user(task));
         self.run_from(history, None)
+    }
+
+    /// Transcript of the most recent `run_from` attempt, including turns
+    /// that failed with `Err`. Front ends keep it as the session history so
+    /// "continue" after a network error still sees the prior work.
+    pub fn last_turn_transcript(&self) -> Option<Vec<ChatMessage>> {
+        self.last_turn_transcript.lock().clone()
+    }
+
+    /// Forget the remembered transcript.
+    ///
+    /// v5.3.1: a front end that starts ANOTHER conversation must not be able
+    /// to restore the previous one's transcript: the failed turn of the new
+    /// conversation would then inherit the old conversation's messages.
+    pub fn clear_last_turn_transcript(&self) {
+        *self.last_turn_transcript.lock() = None;
     }
 }

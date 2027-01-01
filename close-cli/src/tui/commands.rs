@@ -167,6 +167,12 @@ pub const COMMANDS: &[SlashCommand] = &[
         summary: "Export the current conversation to a file",
     },
     SlashCommand {
+        name: "worktree",
+        aliases: &["wt"],
+        usage: "/worktree [enter <name> | exit]",
+        summary: "Show the session's git worktree, or enter/leave one (nothing is merged)",
+    },
+    SlashCommand {
         name: "workspace",
         aliases: &[],
         usage: "/workspace",
@@ -212,6 +218,13 @@ pub const COMMANDS: &[SlashCommand] = &[
         summary: "List Atelier missions: status, progress, and how to open one",
     },
     SlashCommand {
+        name: "reveal",
+        aliases: &[],
+        usage: "/reveal",
+        summary: "Toggle credential masking in the transcript (hidden by default)",
+    },
+
+    SlashCommand {
         name: "config",
         aliases: &["prefs"],
         usage: "/config",
@@ -220,8 +233,26 @@ pub const COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "panels",
         aliases: &[],
-        usage: "/panels",
-        summary: "Where each desktop panel lives in this terminal",
+        usage: "/panels [map]",
+        summary: "Open the desktop panels in this terminal (or print the whole map)",
+    },
+    SlashCommand {
+        name: "models",
+        aliases: &["model-sheet"],
+        usage: "/models [list|add|set|use|remove]",
+        summary: "List, add, edit, switch or remove a model profile (writes config.toml)",
+    },
+    SlashCommand {
+        name: "copy",
+        aliases: &["clipboard"],
+        usage: "/copy [n]",
+        summary: "Copy the last answer (or message n) to the system clipboard",
+    },
+    SlashCommand {
+        name: "archive",
+        aliases: &["unarchive"],
+        usage: "/archive [on|off]",
+        summary: "Archive this conversation, or bring it back",
     },
     SlashCommand {
         name: "quit",
@@ -238,6 +269,12 @@ pub const COMMANDS: &[SlashCommand] = &[
         summary: "Steer the agent: deliver text at the next step boundary",
     },
     SlashCommand {
+        name: "language",
+        aliases: &["lang"],
+        usage: "/language [status | list | export [file] | import <file> [name] | use <name|file> | reset]",
+        summary: "Show, export, import, enable or reset the display language dictionary",
+    },
+    SlashCommand {
         name: "inject",
         aliases: &["in"],
         usage: "/inject <text>",
@@ -248,6 +285,14 @@ pub const COMMANDS: &[SlashCommand] = &[
         aliases: &["follow"],
         usage: "/followup <text>",
         summary: "Queue a followup prompt for the next turn",
+    },
+    // v5.3.1: runtime-level Cruise Mode. Toggling it off (or a stop gesture)
+    // cancels the round in flight and clears it on the session row.
+    SlashCommand {
+        name: "cruise",
+        aliases: &[],
+        usage: "/cruise [on|off|pause|resume|status]",
+        summary: "Keep working across rounds; stops when the model finishes, you stop, or a guardrail pauses it",
     },
 ];
 

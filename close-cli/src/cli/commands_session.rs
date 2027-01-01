@@ -2,12 +2,13 @@ use super::*;
 
 /// `~`-abbreviated path, so listings never print a home directory in full.
 pub(super) fn tilde(p: &std::path::Path) -> String {
-    let s = p.display().to_string();
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() && s.starts_with(&home) => {
-            format!("~{}", &s[home.len()..])
-        }
-        _ => s,
+    // v5.3.1 (B-11): HOME on POSIX, USERPROFILE on Windows, path-aware so a
+    // sibling such as /home2 is never shortened by a string prefix match.
+    let home = close_core::paths::home_dir();
+    match p.strip_prefix(&home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => p.display().to_string(),
     }
 }
 

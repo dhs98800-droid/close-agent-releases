@@ -38,7 +38,7 @@ fn w2_find_symbol_and_references_lsp_vs_text() {
     println!("W2: [LSP disabled] find_symbol output:\n{text_sym}");
     // Byte slicing a String panics when the cut lands inside a multi-byte
     // character, and this output contains Chinese file paths from the repo:
-    // with the v3.0.6 tree the 400th byte fell inside '新'. Truncate by
+    // with the v3.0.6 tree the 400th byte fell inside a 3-byte CJK character. Truncate by
     // CHARACTERS — the printed prefix is all this line is for.
     let text_ref_head: String = text_ref.chars().take(400).collect();
     println!("W2: [LSP disabled] find_references output (first 400 chars):\n{text_ref_head}");

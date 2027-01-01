@@ -472,3 +472,4 @@ mod loop_cases;
 mod media_cases;
 mod policy_cases;
 mod prompt_cases;
+mod v531_history_tests;

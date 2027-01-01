@@ -123,6 +123,11 @@ enum Command {
         /// Allow an extra directory for this run (repeatable).
         #[arg(long = "add-dir", value_name = "DIR")]
         add_dirs: Vec<String>,
+        /// v5.3.1: run this turn inside a user-visible git worktree with this
+        /// name (created in the Close pool, or reused when it exists). The
+        /// session's tools work inside that worktree; nothing is merged.
+        #[arg(long, value_name = "NAME")]
+        worktree: Option<String>,
     },
 
     /// List registered tools, or manage persisted self-evolve tools
@@ -297,6 +302,13 @@ enum Command {
     Session {
         #[command(subcommand)]
         action: SessionAction,
+    },
+
+    /// User-visible git worktrees of the Close pool
+    #[command(name = "worktree")]
+    Worktree {
+        #[command(subcommand)]
+        action: WorktreeAction,
     },
 
     /// Long-term memory: list / add / search / remove across scopes
@@ -655,6 +667,13 @@ enum Command {
         action: AuthAction,
     },
 
+    /// View, export, import, enable or reset the display language dictionary
+    #[command(name = "lang")]
+    Lang {
+        #[command(subcommand)]
+        action: Option<LangAction>,
+    },
+
     /// Check the CLI / app launcher wiring and print next steps
     #[command(name = "doctor")]
     Doctor {
@@ -669,6 +688,41 @@ enum Command {
         /// Shell name: bash | zsh | fish
         shell: String,
     },
+}
+
+/// v5.3.1: user-replaceable language dictionary (schema v1, see docs/i18n.md).
+#[derive(Subcommand, Debug)]
+enum LangAction {
+    /// Show the current dictionary and installed dictionaries (default)
+    Status,
+    /// List dictionaries installed in the user folder
+    List,
+    /// Print the built-in English dictionary JSON, or write it to FILE
+    Export {
+        /// Destination file (omit to print to stdout)
+        #[arg(value_name = "FILE")]
+        file: Option<String>,
+    },
+    /// Install a dictionary JSON file (enabled unless --no-activate)
+    Import {
+        /// Dictionary JSON file using schema v1
+        #[arg(value_name = "FILE")]
+        file: String,
+        /// Dictionary name (default: the file stem)
+        #[arg(long)]
+        name: Option<String>,
+        /// Store the dictionary without enabling it
+        #[arg(long)]
+        no_activate: bool,
+    },
+    /// Enable an installed dictionary by name, or import and enable a file
+    Use {
+        /// Installed dictionary name or path to a dictionary JSON file
+        #[arg(value_name = "NAME|FILE")]
+        spec: String,
+    },
+    /// Return to the built-in English dictionary
+    Reset,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1676,6 +1730,67 @@ enum EvalAction {
     },
 }
 
+/// v5.3.1: the user-visible git worktrees (the Close pool under the data
+/// directory). Creating one never touches the main checkout; removing one is
+/// refused while it holds work that is not merged anywhere.
+#[derive(Subcommand, Debug)]
+enum WorktreeAction {
+    /// List the repository's git worktrees, marking the Close pool ones
+    List {
+        /// Repository directory (default: the current directory)
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create (or reuse) a worktree in the Close pool
+    New {
+        /// Worktree name; it becomes the directory name and the branch suffix
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// Branch name (default: close/wt/<name>)
+        #[arg(long, value_name = "BRANCH")]
+        branch: Option<String>,
+        /// Commit-ish the worktree starts at (default: HEAD)
+        #[arg(long, value_name = "REF")]
+        base_ref: Option<String>,
+        /// Repository directory (default: the current directory)
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show what one pool worktree changed against its fork point
+    Status {
+        /// Worktree name in the pool
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// Repository directory (default: the current directory)
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a pool worktree (refused while it holds unmerged work)
+    Remove {
+        /// Worktree name in the pool
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// Remove even when the worktree is dirty or holds unmerged commits
+        #[arg(long)]
+        force: bool,
+        /// Repository directory (default: the current directory)
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 /// v1.0.117 (M4): manual inspection of the capability layer.
 #[derive(Subcommand, Debug)]
 enum SandboxAction {
@@ -2030,6 +2145,8 @@ struct AskArgs<'a> {
     permission_mode: Option<&'a str>,
     approval_policy: Option<&'a str>,
     add_dirs: &'a [String],
+    /// v5.3.1: run the turn inside a user-visible git worktree with this name.
+    worktree: Option<&'a str>,
 }
 
 // ---- v1.1.13: the parity surface (everything the app can do, from a shell) ----
@@ -2105,6 +2222,12 @@ enum SessionAction {
     New {
         #[arg(long)]
         title: Option<String>,
+        /// v5.3.1: create (or reuse) a user-visible git worktree with this
+        /// name and make it the conversation's working directory. The cwd is
+        /// recorded with the session, so later runs of `close ask --session`
+        /// resolve inside the worktree. Nothing is merged automatically.
+        #[arg(long, value_name = "NAME")]
+        worktree: Option<String>,
     },
     /// Print a conversation's messages
     Show {
@@ -2173,6 +2296,9 @@ enum SettingsAction {
     Show {
         #[arg(long)]
         json: bool,
+        /// Show credential fields in full (masked by default)
+        #[arg(long)]
+        reveal: bool,
     },
     /// Change one setting (validated before the file is written)
     Set { key: String, value: String },
@@ -2446,6 +2572,8 @@ enum PermissionRulesAction {
     },
 }
 
+#[path = "cli/lang_cmd.rs"]
+mod lang_cmd;
 #[path = "cli/commands_ops.rs"]
 mod commands_ops;
 #[path = "cli/commands_session.rs"]
@@ -2458,6 +2586,7 @@ use commands_ops::clear_legacy_model_for;
 use commands_ops::cmd_advisor_use;
 use commands_ops::cmd_auth;
 use commands_ops::cmd_deliverables;
+use commands_ops::cmd_worktree;
 use commands_ops::cmd_eval;
 use commands_ops::cmd_fix;
 use commands_ops::cmd_guard;
@@ -2521,7 +2650,7 @@ use run::plugin_remove;
 use run::plugin_sign;
 use run::print_tool_trace;
 use run::report_cli_error;
-use run::resolve_app_bundle;
+use run::resolve_app;
 use run::run_agent;
 pub(crate) use run::run_agent_in;
 use run::run_cli;

@@ -3,7 +3,7 @@
 //! The rule that a Done claim needs proof is correct and stays. What was wrong
 //! was the only accepted proof: a command with exit 0. A turn that wrote a file,
 //! checked the bytes and reported done has verified its artifact — and used to
-//! be told "声称完成但没有验证证据（未运行任何命令）", which reads as if nothing had
+//! be told "claimed done without verification evidence (no commands run)", which reads as if nothing had
 //! happened at all.
 //!
 //! Two changes, pinned here: a read-back is verification, and a write with no

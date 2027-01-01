@@ -58,7 +58,7 @@ fn skill_list_show_and_match_expose_routing_metadata() {
     std::fs::create_dir_all(&pack).unwrap();
     std::fs::write(
         pack.join("SKILL.md"),
-        "---\nname: review-pack\ndescription: Review a code change for concrete defects.\nwhen_to_use: the user asks for a code review\ntriggers: review, diff, 代码审查\ntags: review\n---\n\n# Review Procedure\nRead the diff first.\n",
+        "---\nname: review-pack\ndescription: Review a code change for concrete defects.\nwhen_to_use: the user asks for a code review\ntriggers: review, diff, \u{4ee3}\u{7801}\u{5ba1}\u{67e5}\ntags: review\n---\n\n# Review Procedure\nRead the diff first.\n",
     )
     .unwrap();
 
@@ -67,7 +67,7 @@ fn skill_list_show_and_match_expose_routing_metadata() {
     assert!(list.status.success(), "skill list failed: {text}");
     assert!(text.contains("review-pack"), "pack name missing: {text}");
     assert!(text.contains("use when: the user asks for a code review"), "{text}");
-    assert!(text.contains("triggers: review, diff, 代码审查"), "triggers missing: {text}");
+    assert!(text.contains("triggers: review, diff, \u{4ee3}\u{7801}\u{5ba1}\u{67e5}"), "triggers missing: {text}");
     assert!(text.contains("tags: review"), "{text}");
     assert!(text.contains("auto-routing: mode=hint threshold=1.5"), "routing config missing: {text}");
 
@@ -75,10 +75,10 @@ fn skill_list_show_and_match_expose_routing_metadata() {
     let text = out_text(&show);
     assert!(show.status.success(), "skill show failed: {text}");
     assert!(text.contains("skill: review-pack"), "{text}");
-    assert!(text.contains("triggers: review, diff, 代码审查"), "{text}");
+    assert!(text.contains("triggers: review, diff, \u{4ee3}\u{7801}\u{5ba1}\u{67e5}"), "{text}");
     assert!(text.contains("# Review Procedure"), "{text}");
 
-    let hit = run_in(&home, &data, &ws, &["skill", "match", "代码审查", "这段代码"]);
+    let hit = run_in(&home, &data, &ws, &["skill", "match", "\u{4ee3}\u{7801}\u{5ba1}\u{67e5}", "\u{8fd9}\u{6bb5}\u{4ee3}\u{7801}"]);
     let text = out_text(&hit);
     assert!(hit.status.success(), "skill match failed: {text}");
     assert!(text.contains("review-pack"), "Chinese match must find the pack: {text}");

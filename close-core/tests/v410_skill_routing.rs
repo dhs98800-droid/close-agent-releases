@@ -47,7 +47,7 @@ fn workspace_with_pack(tag: &str, skill_md: &str) -> PathBuf {
     ws
 }
 
-const REVIEW_PACK: &str = "---\nname: review-pack\ndescription: Review a code change for concrete defects.\nwhen_to_use: the user asks for a code review\ntriggers: review, diff, 代码审查, 审查\ntags: review\n---\n\n# Review Procedure\nRead the diff first.\n";
+const REVIEW_PACK: &str = "---\nname: review-pack\ndescription: Review a code change for concrete defects.\nwhen_to_use: the user asks for a code review\ntriggers: review, diff, \u{4ee3}\u{7801}\u{5ba1}\u{67e5}, \u{5ba1}\u{67e5}\ntags: review\n---\n\n# Review Procedure\nRead the diff first.\n";
 
 struct Fake {
     base: String,
@@ -247,7 +247,7 @@ fn catalog_and_routing_hint_reach_the_model_and_chinese_input_matches() {
     let ws = workspace_with_pack("hint", REVIEW_PACK);
     let fake = Fake::start(false);
     let agent = agent_for(&fake, &ws, "hint", |_| {});
-    agent.run("请帮我做代码审查").expect("turn completes");
+    agent.run("\u{8bf7}\u{5e2e}\u{6211}\u{505a}\u{4ee3}\u{7801}\u{5ba1}\u{67e5}").expect("turn completes");
 
     let bodies = fake.bodies.lock().unwrap().clone();
     assert!(!bodies.is_empty(), "the endpoint must receive a request");
@@ -268,7 +268,7 @@ fn catalog_and_routing_hint_reach_the_model_and_chinese_input_matches() {
             assert!(!m.contains("A skill matches this task"), "skill nudge must not be injected");
         }
     }
-    assert!(msgs.iter().any(|m| m.contains("请帮我做代码审查")), "original user input preserved");
+    assert!(msgs.iter().any(|m| m.contains("\u{8bf7}\u{5e2e}\u{6211}\u{505a}\u{4ee3}\u{7801}\u{5ba1}\u{67e5}")), "original user input preserved");
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn no_match_and_off_mode_inject_nothing() {
     let agent2 = agent_for(&fake2, &ws, "off", |c| {
         c.skill_route.mode = "off".to_string();
     });
-    agent2.run("请帮我做代码审查").expect("turn completes");
+    agent2.run("\u{8bf7}\u{5e2e}\u{6211}\u{505a}\u{4ee3}\u{7801}\u{5ba1}\u{67e5}").expect("turn completes");
     let bodies2 = fake2.bodies.lock().unwrap().clone();
     let msgs2 = contents(&bodies2[0]);
     assert!(msgs2.iter().all(|m| !m.contains("Skill routing")), "off mode must add no hint");

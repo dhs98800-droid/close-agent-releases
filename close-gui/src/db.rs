@@ -42,6 +42,38 @@ pub struct SessionRow {
 
 fn default_kind() -> String { "chat".to_string() }
 
+/// v5.3.1: persisted Cruise chain of one conversation (see `cruise_chains`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CruiseChainRow {
+    /// "idle" (armed, no chain in flight) | "running" | "paused".
+    pub state: String,
+    /// Last chain outcome / pause reason code.
+    pub stop_code: Option<String>,
+    /// User-visible explanation that goes with `stop_code`.
+    pub stop_message: Option<String>,
+    /// Automatic rounds started in this chain (or the last chain).
+    pub round: u32,
+    pub stalls: u32,
+    pub tokens_used: u64,
+    pub elapsed_ms: u64,
+}
+
+impl Default for CruiseChainRow {
+    fn default() -> Self {
+        Self {
+            state: "idle".to_string(),
+            stop_code: None,
+            stop_message: None,
+            round: 0,
+            stalls: 0,
+            tokens_used: 0,
+            elapsed_ms: 0,
+        }
+    }
+}
+
+
+
 /// Read one `sessions` row from the columns every session query selects:
 /// id, title, created_at, updated_at, category, pinned, archived, kind, folder_id.
 ///
@@ -623,6 +655,21 @@ impl Db {
                 session_id TEXT PRIMARY KEY,
                 cwd TEXT
             );
+            -- v5.3.1: Cruise chain state per conversation. The on/off switch is
+            -- sessions.cruise; this row holds the live chain (idle / running /
+            -- paused), the last outcome and the guardrail counters, so a
+            -- restart or a fresh window keeps the round, tokens and reason.
+            CREATE TABLE IF NOT EXISTS cruise_chains (
+                session_id TEXT PRIMARY KEY,
+                state TEXT NOT NULL DEFAULT 'idle',
+                stop_code TEXT,
+                stop_message TEXT,
+                round INTEGER NOT NULL DEFAULT 0,
+                stalls INTEGER NOT NULL DEFAULT 0,
+                tokens_used INTEGER NOT NULL DEFAULT 0,
+                elapsed_ms INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            );
             -- v3.0 R8-H2: the cascade is declared here so a new database cannot
             -- grow orphans; older files are healed at open (see init).
             CREATE TABLE IF NOT EXISTS messages (
@@ -967,6 +1014,20 @@ impl Db {
             conn.execute("ALTER TABLE sessions ADD COLUMN folder_id TEXT NOT NULL DEFAULT ''", [])?;
             // Pre-1.7 conversations belong to the built-in folder.
             conn.execute("UPDATE sessions SET folder_id = 'default'", [])?;
+        }
+        // v5.3.1: Cruise Mode flag on sessions. Guarded like every other
+        // column add, so an existing database opens in place; default off.
+        let has_cruise: bool = {
+            let mut stmt = conn.prepare("PRAGMA table_info(sessions)")?;
+            let cols: Vec<String> = stmt
+                .query_map([], |r| r.get::<_, String>(1))?
+                .filter_map(|c| c.ok())
+                .collect();
+            drop(stmt);
+            cols.iter().any(|c| c == "cruise")
+        };
+        if !has_cruise {
+            conn.execute("ALTER TABLE sessions ADD COLUMN cruise INTEGER NOT NULL DEFAULT 0", [])?;
         }
         // v1.7.0: the built-in folder. Ensured on EVERY open (idempotent) so a
         // database that predates folders still has somewhere to fall back to.
@@ -1425,6 +1486,7 @@ impl Db {
             conn.execute("DELETE FROM messages WHERE session_id = ?1", rusqlite::params![id])?;
             conn.execute("DELETE FROM message_fts WHERE session_id = ?1", rusqlite::params![id])?;
             conn.execute("DELETE FROM plans WHERE session_id = ?1", rusqlite::params![id])?;
+            conn.execute("DELETE FROM cruise_chains WHERE session_id = ?1", rusqlite::params![id])?;
             conn.execute("DELETE FROM bg_jobs WHERE session_id = ?1", rusqlite::params![id])?;
             // v3.1.2 follow-up: remember which Close item rows this session
             // owned BEFORE deleting them. Deleting a task conversation removes
@@ -2146,6 +2208,148 @@ impl Db {
         Ok(())
     }
 
+    /// v5.3.1: whether Cruise Mode is on for this session (persisted per
+    /// conversation). A missing row reads as off.
+    pub fn session_cruise(&self, id: &str) -> anyhow::Result<bool> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT cruise FROM sessions WHERE id = ?1")?;
+        let mut rows = stmt.query_map(rusqlite::params![id], |r| r.get::<_, i64>(0))?;
+        Ok(rows.next().transpose()?.unwrap_or(0) != 0)
+    }
+
+    /// v5.3.1: persist a session's Cruise Mode flag.
+    pub fn set_session_cruise(&self, id: &str, on: bool) -> anyhow::Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "UPDATE sessions SET cruise = ?1 WHERE id = ?2",
+            rusqlite::params![if on { 1i64 } else { 0i64 }, id],
+        )?;
+        Ok(())
+    }
+
+    /// v5.3.1: read the persisted Cruise chain of a session. None when no
+    /// chain was recorded (a fresh conversation, or one whose Cruise is off).
+    pub fn cruise_chain(&self, id: &str) -> anyhow::Result<Option<CruiseChainRow>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT state, stop_code, stop_message, round, stalls, tokens_used, elapsed_ms FROM cruise_chains WHERE session_id = ?1",
+        )?;
+        let mut rows = stmt.query_map(rusqlite::params![id], |r| {
+            Ok(CruiseChainRow {
+                state: r.get::<_, String>(0)?,
+                stop_code: r.get::<_, Option<String>>(1)?,
+                stop_message: r.get::<_, Option<String>>(2)?,
+                round: r.get::<_, i64>(3)?.max(0) as u32,
+                stalls: r.get::<_, i64>(4)?.max(0) as u32,
+                tokens_used: r.get::<_, i64>(5)?.max(0) as u64,
+                elapsed_ms: r.get::<_, i64>(6)?.max(0) as u64,
+            })
+        })?;
+        Ok(rows.next().transpose()?)
+    }
+
+    /// v5.3.1: write the session's Cruise chain row (upsert).
+    pub fn set_cruise_chain(&self, id: &str, row: &CruiseChainRow) -> anyhow::Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO cruise_chains (session_id, state, stop_code, stop_message, round, stalls, tokens_used, elapsed_ms, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(session_id) DO UPDATE SET
+               state = excluded.state,
+               stop_code = excluded.stop_code,
+               stop_message = excluded.stop_message,
+               round = excluded.round,
+               stalls = excluded.stalls,
+               tokens_used = excluded.tokens_used,
+               elapsed_ms = excluded.elapsed_ms,
+               updated_at = excluded.updated_at",
+            rusqlite::params![
+                id,
+                row.state,
+                row.stop_code,
+                row.stop_message,
+                row.round as i64,
+                row.stalls as i64,
+                row.tokens_used as i64,
+                row.elapsed_ms as i64,
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// v5.3.1: drop a session's Cruise chain row (switching Cruise off).
+    pub fn clear_cruise_chain(&self, id: &str) -> anyhow::Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "DELETE FROM cruise_chains WHERE session_id = ?1",
+            rusqlite::params![id],
+        )?;
+        Ok(())
+    }
+
+    /// v5.3.1: a chain that was running when the process died cannot be
+    /// resumed automatically (that would loop on the same failure). It is
+    /// downgraded to paused with a visible reason; the user resumes it.
+    pub fn recover_cruise_chains(&self) -> anyhow::Result<usize> {
+        let conn = self.conn();
+        // Same sentence the core Interrupted reason uses, so a GUI recovery
+        // and a terminal recovery read the same.
+        let note = close_core::cruise::CruiseStopReason::Interrupted.note();
+        let n = conn.execute(
+            "UPDATE cruise_chains SET state = 'paused', stop_code = 'interrupted', stop_message = ?1 WHERE state = 'running'",
+            rusqlite::params![note],
+        )?;
+        Ok(n)
+    }
+
+    /// v5.3.1: does the newest accepted `todo_write` of this session still have
+    /// an open item (`pending` / `in_progress`)? Reads the persisted tool rows
+    /// (newest first) so the check is the same in the TUI and the GUI, and works
+    /// even after a restart with no live app state.
+    ///
+    /// A refused `todo_write` (status != ok) did not change the ledger and is
+    /// skipped; the first successful one decides. No row at all reads as false.
+    pub fn last_todo_open(&self, session_id: &str) -> anyhow::Result<bool> {
+        if session_id.is_empty() {
+            return Ok(false);
+        }
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT tool_calls FROM messages WHERE session_id = ?1 AND role = 'tool' AND tool_calls IS NOT NULL ORDER BY seq DESC, id DESC LIMIT 200",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![session_id], |r| r.get::<_, String>(0))?;
+        for row in rows {
+            let Ok(raw) = row else { continue };
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let entries: Vec<&serde_json::Value> = match &v {
+                serde_json::Value::Array(a) => a.iter().collect(),
+                serde_json::Value::Object(_) => vec![&v],
+                _ => continue,
+            };
+            for meta in entries {
+                let name = meta.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                if name != "todo_write" {
+                    continue;
+                }
+                let status = meta.get("status").and_then(|x| x.as_str()).unwrap_or("");
+                if status != "ok" {
+                    continue;
+                }
+                let args = meta.get("args").cloned().unwrap_or(serde_json::Value::Null);
+                if let Some(open) = close_core::cruise::open_items_in_todo_args(&args) {
+                    return Ok(open);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Touch updated_at (called when a message is added).
     pub fn touch_session(&self, id: &str, ts: &str) -> anyhow::Result<()> {
         let conn = self.conn();
@@ -2224,7 +2428,7 @@ impl Db {
     pub fn invalidate_stale_approvals(&self) -> anyhow::Result<usize> {
         let conn = self.conn();
         // v3.2: append approval/decision{invalidated} + tool/result{invalidated}
-        // events; the projection rewrites the waiting cards to 已失效（重启）.
+        // events; the projection rewrites the waiting cards to "expired (restart)".
         crate::session_log::invalidate_stale_approvals(&conn, &crate::now_iso())
     }
 

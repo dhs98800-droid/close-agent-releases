@@ -133,12 +133,12 @@ mod tests {
         // v1.0.126 (review §13 item 10): the UI used to turn a dropped sender
         // into `""`, which the model read as "the user said nothing". A closed
         // channel must be a tool error with a readable reason.
-        let router: AskRouter = Arc::new(|_q| Err(anyhow::anyhow!("该问题已失效（ask 通道已关闭）")));
+        let router: AskRouter = Arc::new(|_q| Err(anyhow::anyhow!("this question has expired (the ask channel is closed)")));
         let out = with_ask_router(router, || {
             AskUserTool.run(serde_json::json!({"question": "proceed?"}))
         });
         let err = out.err().map(|e| e.to_string()).unwrap_or_default();
-        assert!(err.contains("已失效"), "expected the explicit expiry error, got {err:?}");
+        assert!(err.contains("expired"), "expected the explicit expiry error, got {err:?}");
     }
 
     #[test]

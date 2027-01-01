@@ -29,6 +29,56 @@ pub(super) fn spawn_child_worker(
         "subagent-{}",
         &child_task_id_for_thread.chars().take(8).collect::<String>()
     );
+
+    // v5.3.1: the child gets a HANDLE. The registry keeps an inbox (the
+    // next-step queue the agent run loop claims at every step boundary), the
+    // cancel flag and a restart closure, so the parent can steer the child
+    // while it runs, stop it, or send it another instruction after it
+    // finished.
+    let inbox = crate::subagent_registry::new_inbox();
+    let parent_task_id = crate::journal::current_task();
+    let restart_task = task.clone();
+    let restart_model = model_override.clone();
+    let restart_ctx = parent_ctx.clone();
+    let restart_prompt = custom_prompt.clone();
+    let restart_read_only = read_only_override;
+    let restart_steps = max_steps;
+    let restart_inherited = inherited.clone();
+    let restart_cwd = child_cwd_for_thread.clone();
+    let restart_task_id = child_task_id_for_thread.clone();
+    // The restarted round shares the handle's cancel flag, so interrupt_agent
+    // still reaches it; the flag is cleared as the new round starts.
+    let restart_cancel = cancel_for_thread.clone();
+    let restart_fn: crate::subagent_registry::RestartFn = Arc::new(move |message: &str| {
+        let combined = format!(
+            "{restart_task}\n\n---\n\nFOLLOW-UP INSTRUCTION: {message}"
+        );
+        restart_cancel.store(false, Ordering::SeqCst);
+        run_sub_agent_with_model(
+            &combined,
+            restart_model.clone(),
+            Some(restart_ctx.clone()),
+            restart_prompt.clone(),
+            restart_read_only,
+            restart_steps,
+            restart_inherited.clone(),
+            restart_cancel.clone(),
+            restart_task_id.clone(),
+            restart_cwd.clone(),
+        )
+        .map_err(|e| e.to_string())
+    });
+    let entry = crate::subagent_registry::register(
+        &child_task_id_for_thread,
+        &parent_task_id,
+        &task,
+        &child_session_for_thread,
+        inbox,
+        cancel_for_thread.clone(),
+        restart_fn,
+    );
+    let entry_id = entry.id.clone();
+
     let handle = std::thread::spawn(move || {
         // Mark THIS thread as a sub-agent so it cannot spawn deeper.
         DEPTH.with(|d| d.set(child_depth));
@@ -79,6 +129,9 @@ pub(super) fn spawn_child_worker(
             .map_err(|e| e.to_string())
         }))
         .unwrap_or_else(|_| Err("panicked".to_string()));
+        // v5.3.1: the handle must learn how the child ended, so a parent that
+        // waits for it gets the result instead of a timeout.
+        crate::subagent_registry::finish(&entry_id, &result);
         let _ = tx.send(result);
     });
     ChildRun {

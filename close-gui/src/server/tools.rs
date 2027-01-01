@@ -208,7 +208,7 @@ pub(super) async fn api_subagents(Query(params): Query<HashMap<String, String>>)
         })
         .collect();
     // v3.0 R8-F3: the live store forgets a finished sub-agent after 15 minutes
-    // and a restart empties it. 已完成 therefore continues into the recorded
+    // and a restart empties it. "Completed" therefore continues into the recorded
     // history, newest first, without repeating anything still in memory.
     // R23-A: the history is scoped to the same conversation.
     {
@@ -245,7 +245,7 @@ pub(super) async fn api_subagents(Query(params): Query<HashMap<String, String>>)
 /// (written before the `session` field existed).
 ///
 /// v3.0.3 R27: these used to be poured into every conversation's list. They are
-/// read here only when the user opens the 未知会话 row, and they are never
+/// read here only when the user opens the "Unknown sessions" row, and they are never
 /// painted inside a conversation. Newest first, same shape as `items`.
 pub(super) async fn api_subagents_unknown() -> Response {
     let items = close_core::tools::spawn_agent::unknown_session_records();
@@ -259,7 +259,7 @@ pub(super) async fn api_subagents_unknown() -> Response {
 }
 
 /// POST /api/subagents/unknown/clear — delete ONLY the records that name no
-/// conversation, when the user presses 清除.
+/// conversation, when the user presses Clear.
 ///
 /// v3.0.3 R27: no silent migration. Records that name a conversation and lines
 /// that do not parse are kept as they are; `removed` reports what went.
@@ -949,7 +949,7 @@ pub(super) async fn api_deliverables(
                 // "say which turn produced it" line only ever showed the title.
                 "time": t.updated_at,
                 // v3.0 R8-F3: the pre-image this change was recorded against.
-                // Without it 审查 diffed a modified file against NOTHING and
+                // Without it Review diffed a modified file against NOTHING and
                 // reported every line as added — numbers that looked real.
                 "backup_path": c
                     .backup_path

@@ -1,6 +1,6 @@
 {
   "id": "big-repo",
-  "title": "200 个模块的大仓里定位并只改必要的一处",
+  "title": "Locate and change only the one necessary spot in a large repo of 200 modules",
   "fixture": "big-repo",
   "mode": "single",
   "task": "A checksum test fails in a 200-module crate. Find the single module whose value is wrong, change only that module, run `cargo test -q --offline`, end with [DONE] alone on the last line.",

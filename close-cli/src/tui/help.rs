@@ -225,7 +225,7 @@ mod tests {
     fn the_help_names_both_sections() {
         let ui = crate::style::Style::detect();
         let about = About {
-            version: "5.3.0".into(),
+            version: "5.3.1".into(),
             workspace: "/tmp".into(),
             data_dir: "/tmp/data".into(),
             model: "qa-stub".into(),
@@ -240,14 +240,14 @@ mod tests {
         assert!(text.contains("About this build"), "{text}");
         assert!(text.contains("/compact"), "{text}");
         assert!(text.contains("/changes"), "{text}");
-        assert!(text.contains("5.3.0"), "{text}");
+        assert!(text.contains("5.3.1"), "{text}");
     }
 
     #[test]
     fn the_help_never_overflows_its_width() {
         let ui = crate::style::Style::detect();
         let about = About {
-            version: "5.3.0".into(),
+            version: "5.3.1".into(),
             workspace: "/a/very/long/path/that/keeps/going".into(),
             data_dir: "/another/long/path".into(),
             model: "a-model-with-a-long-name".into(),

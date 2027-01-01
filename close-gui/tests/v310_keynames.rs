@@ -35,7 +35,7 @@ fn is_skipped_dir(name: &str) -> bool {
 fn is_skipped_file(name: &str) -> bool {
     name.starts_with("CHANGELOG")
         || name.starts_with("HANDOFF")
-        || name.starts_with("审查提示词-")
+        || name.starts_with("\u{5ba1}\u{67e5}\u{63d0}\u{793a}\u{8bcd}-")
         || name.starts_with("REVIEW-PROMPT-")
         || name == "Cargo.lock"
         || name == "COMMIT.txt"
@@ -150,28 +150,25 @@ fn has_lowercase_chord(line: &str) -> bool {
     false
 }
 
-/// (4) The send key: Ctrl+Enter, named in both languages, bound once.
+/// (4) The send key: Ctrl+Enter, named in the built-in English dictionary, bound once.
 #[test]
-fn the_send_key_is_ctrl_enter_in_both_languages_and_bound_once() {
+fn the_send_key_is_ctrl_enter_in_the_english_catalogue_and_bound_once() {
     let web = repo_root().join("close-gui").join("web");
-    let core = std::fs::read_to_string(web.join("i18n-core.js")).expect("i18n-core.js");
-    let mut placeholders = 0;
-    for line in core.lines() {
-        let t = line.trim();
-        if !t.starts_with("\"input.placeholder\"") {
-            continue;
-        }
-        placeholders += 1;
-        assert!(
-            t.contains("Ctrl+Enter"),
-            "the composer placeholder must name the send key as Ctrl+Enter: {t:?}"
-        );
-        assert!(
-            !t.contains('\u{2318}'),
-            "the placeholder may not use a macOS glyph: {t:?}"
-        );
-    }
-    assert_eq!(placeholders, 2, "one placeholder per language");
+    let raw = std::fs::read_to_string(web.join("lang/en.json")).expect("lang/en.json");
+    let dict: serde_json::Value = serde_json::from_str(&raw).expect("lang/en.json parses");
+    let strings = dict["strings"].as_object().expect("strings object");
+    let placeholder = strings
+        .get("input.placeholder")
+        .and_then(|v| v.as_str())
+        .expect("the composer placeholder is in the English dictionary");
+    assert!(
+        placeholder.contains("Ctrl+Enter"),
+        "the composer placeholder must name the send key as Ctrl+Enter: {placeholder:?}"
+    );
+    assert!(
+        !placeholder.contains('\u{2318}'),
+        "the placeholder may not use a macOS glyph: {placeholder:?}"
+    );
 
     let shell = std::fs::read_to_string(web.join("app-shell.js")).expect("app-shell.js");
     // v3.1.1: the DISPLAY stays the Windows name Ctrl+Enter on both platforms,
@@ -217,54 +214,37 @@ fn nothing_in_the_web_app_branches_its_words_on_the_platform() {
     }
 }
 
-/// (6) Both languages write the same shortcut token in the same message.
+/// (6) The English dictionary writes shortcut tokens in canonical form.
 #[test]
-fn every_translated_message_carries_the_same_shortcut_tokens() {
-    let core = std::fs::read_to_string(repo_root().join("close-gui/web/i18n-core.js"))
-        .expect("app-core.js");
-    // "key": "value", — the dictionary is one entry per line, en block first.
-    let mut dict: Vec<(String, Vec<String>)> = Vec::new();
-    for line in core.lines() {
-        let t = line.trim();
-        let Some(rest) = t.strip_prefix('"') else { continue };
-        let Some(end) = rest.find("\":") else { continue };
-        let key = rest[..end].to_string();
-        // rest is  key": "value",  — skip the closing quote and the colon, then
-        // take the quoted value.
-        let after_colon = &rest[end + 2..];
-        let Some(open) = after_colon.find('"') else { continue };
-        let vstart = end + 2 + open + 1;
-        let Some(close) = rest[vstart..].find('"') else { continue };
-        let value = rest[vstart..vstart + close].to_string();
-        if !value.contains("Ctrl+")
-            && !value.contains("Alt+")
-            && !value.contains("Shift+")
-            && !value.contains("Esc")
-        {
-            continue;
-        }
-        match dict.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, v)) => v.push(value),
-            None => dict.push((key, vec![value])),
-        }
-    }
+fn every_shortcut_message_uses_canonical_tokens() {
+    let raw = std::fs::read_to_string(repo_root().join("close-gui/web/lang/en.json"))
+        .expect("lang/en.json");
+    let dict: serde_json::Value = serde_json::from_str(&raw).expect("lang/en.json parses");
+    let strings = dict["strings"].as_object().expect("strings object");
     assert!(
-        dict.iter().any(|(k, _)| k == "input.placeholder"),
-        "the composer placeholder must be one of them: {:?}",
-        dict.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>()
+        strings.contains_key("input.placeholder"),
+        "the composer placeholder must be in the English dictionary"
     );
     let mut bad: Vec<String> = Vec::new();
-    for (key, values) in &dict {
-        assert_eq!(values.len(), 2, "{key}: every message needs both languages");
-        let a = shortcut_tokens(&values[0]);
-        let b = shortcut_tokens(&values[1]);
-        if a != b {
-            bad.push(format!("{key}: en {a:?} vs zh {b:?}"));
+    for (key, value) in strings {
+        let text = value.as_str().unwrap_or_default();
+        let mentions = text.contains("Ctrl+")
+            || text.contains("Alt+")
+            || text.contains("Shift+")
+            || text.contains("Esc");
+        if !mentions {
+            continue;
+        }
+        if text.contains("ctrl+") || text.contains("alt+") || text.contains("shift+") {
+            bad.push(format!("{key}: lowercase modifier in {text:?}"));
+        }
+        if shortcut_tokens(text).is_empty() && !text.contains("Esc") {
+            bad.push(format!("{key}: shortcut mentioned without a key name in {text:?}"));
         }
     }
     assert!(
         bad.is_empty(),
-        "the two languages must name the same keys:\n{}",
+        "shortcut messages must use canonical modifiers and key names:\n{}",
         bad.join("\n")
     );
 }
@@ -295,17 +275,17 @@ fn shortcut_tokens(s: &str) -> Vec<String> {
 /// (7) The terminal's own key line names the same keys, in the same words.
 #[test]
 fn the_terminal_names_its_keys_the_windows_way_too() {
+    // v5.3.1: the key line moved into the status bar / help panes; the renderer
+    // itself keeps only the rendering primitives.
+    let bar = std::fs::read_to_string(repo_root().join("close-cli/src/tui/status_bar.rs"))
+        .expect("status_bar.rs");
+    assert!(bar.contains("Enter send"), "the status bar lost its send key hint");
+    let help = std::fs::read_to_string(repo_root().join("close-cli/src/tui/help.rs"))
+        .expect("help.rs");
+    assert!(help.contains("Space / Enter"), "the help overlay lost its Space / Enter hint");
     let render = std::fs::read_to_string(repo_root().join("close-cli/src/tui/render.rs"))
         .expect("render.rs");
-    for line in [
-        "Enter send \u{b7} Alt+Enter newline \u{b7} Esc cancel",
-        "Space / Enter",
-        "alias: Ctrl+S",
-        "alias: Ctrl+G",
-    ] {
-        assert!(render.contains(line), "the terminal key line lost {line:?}");
-    }
-    for stale in ["\u{23ce} send", "\u{2325}\u{23ce}", "\u{2303}S", "ctrl-n"] {
+    for stale in ["\u{23ce} send", "\u{2325}\u{23ce}", "\u{2303}S"] {
         assert!(!render.contains(stale), "the terminal still prints {stale:?}");
     }
 }

@@ -17,6 +17,10 @@ pub mod activity;
 /// v5.3.0: reusable card blocks (title, rule, key/value rows) for the
 /// welcome screen and the GUI-parity panels.
 pub mod cards;
+pub mod clipboard;
+/// v5.3.1: the composer draft is written to the local data root, so a crash
+/// does not take the user's prompt with it.
+pub mod draft;
 pub mod commands;
 /// v5.3.0: the adaptive header (wordmark, brand line, open conversation).
 pub mod header;
@@ -24,6 +28,7 @@ pub mod header;
 pub mod gui_panels;
 /// v5.3.0: the help overlay's content (grouped keys, about, diagnostics).
 pub mod help;
+pub mod model_config;
 pub mod panels;
 pub mod render;
 pub mod refs;
@@ -63,6 +68,19 @@ pub use app::{AgentEvent, App};
 #[cfg(test)]
 pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// v5.3.1: the Cruise Mode actions a screen can send to the worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CruiseInput {
+    /// Mode switched on (the shared flag already carries true).
+    On,
+    /// Mode switched off (no chain may start).
+    Off,
+    /// Chain paused by the user (no automatic round until resume).
+    Pause,
+    /// Continue a paused chain with the neutral continuation prompt.
+    Resume,
+}
+
 /// What the UI sends the agent worker.
 ///
 /// This used to be a bare `String`, with `/plan` and `/model x` recognised by
@@ -73,6 +91,10 @@ pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(()
 pub enum UserInput {
     /// A chat turn.
     Say(String),
+    /// v5.3.1: Cruise Mode control from the screen. On/Off/Pause update the
+    /// shared flag and the persisted state; Resume asks the worker to open a
+    /// new round for a paused chain.
+    Cruise(CruiseInput),
     /// Plan (read-only) / Build.
     Plan(bool),
     /// Switch provider by config id.
@@ -156,9 +178,24 @@ pub fn run_tui() -> anyhow::Result<()> {
     // worker's agent checks it between steps and mid-stream.
     let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let worker_cancel = cancel_flag.clone();
+    // v5.3.1: one shared Cruise switch. The screen flips it (and persists the
+    // session flag); the worker reads it at every round boundary. A stop
+    // gesture clears both the cancel token and this switch.
+    let cruise_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_cruise = cruise_flag.clone();
+    // v5.3.1: shared paused bit so /cruise pause is visible to the worker even
+    // between two rounds (the screen persists the paused record and sets it).
+    let cruise_paused_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_cruise_paused = cruise_paused_flag.clone();
     // Agent worker thread
     std::thread::spawn(move || {
-        agent_worker(from_ui, to_ui, worker_cancel);
+        agent_worker(
+            from_ui,
+            to_ui,
+            worker_cancel,
+            worker_cruise,
+            worker_cruise_paused,
+        );
     });
 
     // Probe the palette *before* raw mode: the reply to `OSC 11` arrives on
@@ -180,12 +217,17 @@ pub fn run_tui() -> anyhow::Result<()> {
     // A paste is one event, not a hundred keystrokes: without this the composer
     // sees `\r` between lines and (before 1.1.15) every one of them submitted.
     let _ = execute!(stdout, crossterm::event::EnableBracketedPaste);
+    // v5.3.1: mouse reporting, so the wheel scrolls the transcript. The
+    // terminal application owns the alternate screen, so without this the
+    // emulator swallows the wheel and the transcript can only be scrolled
+    // from the keyboard.
+    let _ = execute!(stdout, crossterm::event::EnableMouseCapture);
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = match Terminal::new(backend) {
         Ok(t) => t,
         Err(e) => {
             let mut out = std::io::stdout();
-            let _ = execute!(out, crossterm::event::DisableBracketedPaste, LeaveAlternateScreen);
+            let _ = execute!(out, crossterm::event::DisableBracketedPaste, crossterm::event::DisableMouseCapture, LeaveAlternateScreen);
             let _ = disable_raw_mode();
             return Err(e.into());
         }
@@ -212,7 +254,19 @@ pub fn run_tui() -> anyhow::Result<()> {
     let saved_stderr = redirect_stderr_to_log();
 
     let mut app = App::new(to_agent, from_agent, ui);
+    // v5.3.1: the empty state says how to configure a model.
+    {
+        let cfg = close_core::config::Config::load_user_config()
+            .unwrap_or_else(|_| close_core::config::Config::default());
+        app.needs_setup = needs_setup(&cfg);
+    }
     app.cancel_flag = cancel_flag;
+    app.cruise_flag = cruise_flag;
+    app.cruise_paused_flag = cruise_paused_flag;
+    // v5.3.1: guardrails shown by /cruise status (read-only load).
+    app.cruise_limits = close_core::config::Config::load_user_config()
+        .map(|c| c.tools.cruise_limits())
+        .unwrap_or_default();
     // v5.0.0: the terminal front end is English-only in every environment.
     app.lang = close_cli::i18n::Lang::En;
     // Conversations live in the app's database, so the sidebar and the terminal
@@ -225,7 +279,18 @@ pub fn run_tui() -> anyhow::Result<()> {
         Err(e) => app.set_notice(format!("Sessions unavailable: {e}")),
     }
 
+    // v5.3.1 (T12): a draft typed before the last exit/crash comes back into
+    // the composer, editable and never auto-sent. The startup slot is the
+    // unassigned one; opening a conversation from the picker swaps in that
+    // conversation's own draft (App::open_session).
+    app.restore_draft(None);
+
     let result = app::run_event_loop(&mut terminal, &mut app);
+
+    // T12: the final safety net. The loop already saves on idle ticks, but a
+    // signal or a quit key can land between the last tick and teardown, and
+    // the composer text is the one thing a transcript cannot reproduce.
+    app.persist_draft();
 
     // Teardown
     let cleanup = teardown_terminal(&mut terminal, saved_stderr);
@@ -260,6 +325,13 @@ fn teardown_terminal(
     let mut first: Option<anyhow::Error> = None;
     if let Err(e) = execute!(terminal.backend_mut(), crossterm::event::DisableBracketedPaste) {
         first = Some(e.into());
+    }
+    // The mouse capture has to come off too, or the shell keeps reporting
+    // mouse events to a program that is no longer on the screen.
+    if let Err(e) = execute!(terminal.backend_mut(), crossterm::event::DisableMouseCapture) {
+        if first.is_none() {
+            first = Some(e.into());
+        }
     }
     if let Err(e) = execute!(terminal.backend_mut(), LeaveAlternateScreen) {
         if first.is_none() {
@@ -303,6 +375,69 @@ fn restore_stderr(installed: bool) {
     }
 }
 
+/// Does this installation still need a model configured?
+///
+/// v5.3.1: the terminal started on the built-in mock provider when no model
+/// was configured, and said nothing. The desktop app opens its first-run
+/// wizard; the terminal at least says what to type.
+///
+/// The key is NOT checked here: asking the OS keychain at startup is the
+/// pause this branch exists to remove, and a key may equally live in the
+/// environment.
+pub(crate) fn needs_setup(cfg: &close_core::config::Config) -> bool {
+    let legacy_ok = cfg
+        .model
+        .as_ref()
+        .map(|m| !m.base_url.trim().is_empty() && !m.model_name.trim().is_empty())
+        .unwrap_or(false);
+    if legacy_ok {
+        return false;
+    }
+    !cfg
+        .profiles
+        .iter()
+        .any(|p| !p.base_url.trim().is_empty() && !p.model.trim().is_empty())
+}
+/// Merge the failed turn's transcript into the history the front end holds.
+///
+/// v5.3.1: the transcript of a failed turn BEGINS with the history the front
+/// end already had and continues with the messages of the failed turn. So the
+/// two are merged on their common prefix:
+///
+/// * the common prefix keeps a `/compact`ed history compacted (the compacted
+///   history is the prefix of the transcript), and
+/// * the tail adds exactly the messages the failed turn produced.
+///
+/// When the two do not share a prefix at all, the transcript is the newer
+/// truth for this turn and replaces the history.
+pub fn merge_failed_transcript(
+    history: &mut Vec<close_core::provider::ChatMessage>,
+    partial: Vec<close_core::provider::ChatMessage>,
+) {
+    if partial.is_empty() {
+        return;
+    }
+    let same = |a: &close_core::provider::ChatMessage, b: &close_core::provider::ChatMessage| {
+        a.role == b.role
+            && a.content == b.content
+            && a.tool_call_id == b.tool_call_id
+            && a.name == b.name
+            && a.tool_calls.len() == b.tool_calls.len()
+            && a.tool_calls.iter().zip(b.tool_calls.iter()).all(|(x, y)| {
+                x.id == y.id && x.name == y.name && x.arguments == y.arguments
+            })
+    };
+    let common = history
+        .iter()
+        .zip(partial.iter())
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    if common == history.len() {
+        history.extend(partial.into_iter().skip(common));
+    } else {
+        *history = partial;
+    }
+}
 /// Apply `[tools] sandbox` to the process-global policy.
 ///
 /// Extracted from the worker so a test can drive it without a terminal. The bug
@@ -537,8 +672,11 @@ fn agent_worker(
     rx: Receiver<UserInput>,
     tx: Sender<AgentEvent>,
     cancel_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cruise_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cruise_paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
     use close_core::agent::Agent;
     use close_core::config::Config;
     use close_core::provider::ProviderRegistry;
@@ -547,6 +685,8 @@ fn agent_worker(
     // active profile → [model] → first [[profiles]] → first [[providers]] →
     // mock.
     let cfg = Config::load_user_config().unwrap_or_else(|_| Config::load_auto());
+    // v5.3.1: Cruise Mode guardrails come from [tools] cruise_* settings.
+    let cruise_limits = cfg.tools.cruise_limits();
 
     // The sandbox tier is process-global and its cell defaults to `workspace`.
     // Every other Agent path (`ask` via `run_agent_in`, `fix`, the GUI) applies
@@ -920,7 +1060,34 @@ fn agent_worker(
         close_core::provider::ChatMessage::system(agent.system_prompt()),
     ];
     let mut current_session = String::new();
-    for input in rx {
+    // v5.3.1: commands that arrive while a Cruise chain is running and are not
+    // user messages wait here until the chain ends (order preserved).
+    let mut deferred: std::collections::VecDeque<UserInput> =
+        std::collections::VecDeque::new();
+    loop {
+        let input = match deferred.pop_front() {
+            Some(i) => i,
+            None => match rx.recv() {
+                Ok(i) => i,
+                Err(_) => break,
+            },
+        };
+        // v5.3.1: resuming a paused Cruise chain opens a new round with the
+        // neutral continuation prompt, persisted as an ordinary user row. The
+        // chain guard starts fresh, like a real user message.
+        let input = match input {
+            UserInput::Cruise(CruiseInput::Resume)
+                if cruise_flag.load(Ordering::SeqCst) && !current_session.is_empty() =>
+            {
+                cruise_paused.store(false, Ordering::SeqCst);
+                let prompt = close_core::cruise::CRUISE_CONTINUE_PROMPT.to_string();
+                let ts = crate::parity::now_iso();
+                let _ = db.add_message(&current_session, "user", &prompt, None, &ts);
+                let _ = db.touch_session(&current_session, &ts);
+                UserInput::Say(prompt)
+            }
+            other => other,
+        };
         match input {
             // v3.1.1 (G07): keep the shared runtime's conversation pointer in
             // step with the one the screen is showing, so recall / bg_* /
@@ -931,6 +1098,10 @@ fn agent_worker(
                 close_gui::close_ops::set_turn_session(&current_session);
                 close_core::automation::set_current_session(&current_session);
                 state.set_active_session(current_session.clone());
+                // v5.3.1: the agent's session identity follows the
+                // conversation, so a worktree the session entered is the one
+                // THIS agent's tools resolve their paths against.
+                agent.set_session_id(current_session.clone());
             }
             UserInput::Compact => {
                 // v4.0.0 (P1-1): /compact goes through the CompactionEngine
@@ -1030,21 +1201,37 @@ fn agent_worker(
             UserInput::Model(model) => {
                 // Switch to a profile name, a [[providers]] id, or the legacy
                 // `user-model` pseudo-id; the same ids the settings sheet lists.
-                match register_worker_provider(&cfg, &providers, Some(&model)) {
+                // v5.3.1: the worker loaded its config when the session began.
+                // A profile added from the terminal mid-session (/models add)
+                // exists on disk but not in that snapshot, so a failed lookup
+                // reloads the file once before answering "not found".
+                let mut resolved = register_worker_provider(&cfg, &providers, Some(&model));
+                let mut fresh_cfg = None;
+                if resolved.is_err() {
+                    if let Ok(fresh) = close_core::config::Config::load_user_config() {
+                        if let Ok(ok) = register_worker_provider(&fresh, &providers, Some(&model)) {
+                            resolved = Ok(ok);
+                            fresh_cfg = Some(fresh);
+                        }
+                    }
+                }
+                match resolved {
                     Ok((pid, display)) => {
+                        let active_cfg = fresh_cfg.as_ref().unwrap_or(&cfg);
                         // v5.3.0: refresh every model/profile parameter on the
                         // live agent (window + ladder, wire, reasoning, media,
                         // sampling) while leaving the conversation history
                         // untouched: the transcript belongs to the session.
-                        agent.apply_provider_config(&cfg, &pid);
-                        let (window, _thresholds) = window_for_switch(&cfg, &model);
-                        model_info = model_info_for(&cfg, &pid, &display);
+                        agent.apply_provider_config(active_cfg, &pid);
+                        let (window, _thresholds) = window_for_switch(active_cfg, &model);
+                        model_info = model_info_for(active_cfg, &pid, &display);
                         model_info.context_window = window;
                         model_info.context_used = estimate_history_tokens(&history);
                         let _ = tx.send(AgentEvent::Status(format!(
                             "Model switched to '{pid}' · {}",
                             model_info.status_fields()
                         )));
+
                     }
                     Err(e) => {
                         let _ = tx.send(AgentEvent::Error(format!("switch failed: {e}")));
@@ -1058,6 +1245,10 @@ fn agent_worker(
             UserInput::Resume(resume) => {
                 let turns = resume.turns.len();
                 history = history_for(agent.system_prompt(), &resume);
+                // v5.3.1: another conversation starts empty. Without this, a
+                // failed first turn of the new conversation could restore the
+                // previous conversation's transcript.
+                agent.clear_last_turn_transcript();
                 model_info.context_used = estimate_history_tokens(&history);
                 let _ = tx.send(AgentEvent::Status(format!(
                     "Resumed · {turns} message(s) of context{}",
@@ -1087,7 +1278,56 @@ fn agent_worker(
                     "Followup queued — opens the next turn".to_string(),
                 ));
             }
+            // v5.3.1: the screen already flipped the mode flag and persisted
+            // the session row. Off forgets the chain record; On/Pause are
+            // already reflected in the shared flag the worker checks.
+            UserInput::Cruise(CruiseInput::Off) => {
+                if !current_session.is_empty() {
+                    let _ = crate::tui::store::clear_cruise_chain(&current_session);
+                }
+            }
+            UserInput::Cruise(_) => {}
             UserInput::Say(user_msg) => {
+                // v5.3.1: one Cruise chain. A real user message starts a
+                // fresh guard; each automatic continuation keeps counting
+                // against the same guard until the chain ends.
+                let mut turn_input = user_msg;
+                let mut guard = close_core::cruise::CruiseGuard::new();
+                // A Say always opens a fresh chain, so a stale paused bit from
+                // a previous chain must not stop this round.
+                cruise_paused.store(false, Ordering::SeqCst);
+                if cruise_flag.load(Ordering::SeqCst) && !current_session.is_empty() {
+                    let rec = close_core::cruise::CruiseChainRecord {
+                        state: close_core::cruise::CruiseChainState::Running,
+                        stop_reason: None,
+                        guard: guard.clone(),
+                        note: String::new(),
+                    };
+                    let _ = crate::tui::store::save_cruise_chain(&current_session, &rec);
+                }
+                loop {
+                // v5.3.1: a pause requested between the last boundary and this
+                // round start stops the chain before a new round can run.
+                if cruise_flag.load(Ordering::SeqCst) && cruise_paused.load(Ordering::SeqCst) {
+                    let note = "Cruise paused: you stopped the turn. Send a message or /cruise resume to continue.";
+                    if !current_session.is_empty() {
+                        let rec = close_core::cruise::CruiseChainRecord {
+                            state: close_core::cruise::CruiseChainState::Paused,
+                            stop_reason: Some(close_core::cruise::CruiseStopReason::Cancelled),
+                            guard: guard.clone(),
+                            note: note.to_string(),
+                        };
+                        let _ = crate::tui::store::save_cruise_chain(&current_session, &rec);
+                    }
+                    let _ = tx.send(AgentEvent::CruisePaused {
+                        reason: note.to_string(),
+                        stop_reason: "cancelled".to_string(),
+                        round: guard.continuations,
+                        tokens_used: guard.tokens_used,
+                        elapsed_ms: guard.elapsed_ms,
+                    });
+                    break;
+                }
                 close_gui::close_ops::set_turn_session(&current_session);
                 state.set_active_session(current_session.clone());
                 // Fresh journal key per turn (parity with `server.rs:2904`).
@@ -1104,7 +1344,7 @@ fn agent_worker(
                     let _ = db.begin_turn(&current_session, &crate::parity::now_iso());
                 }
 
-                let outcome = agent.run_continued(history.clone(), &user_msg);
+                let outcome = agent.run_continued(history.clone(), &turn_input);
                 // v5.1.0: the final paragraph is persisted by the screen at
                 // Done/Cancelled/Error; only tool-boundary paragraphs are
                 // flushed here. Drop the remaining buffer so it cannot leak
@@ -1166,6 +1406,9 @@ fn agent_worker(
                     let _ = db.end_turn(&current_session, reason, usage, &crate::parity::now_iso());
                 }
 
+                // v5.3.1: what this round showed, for the Cruise decision.
+                let cruise_eval: Option<close_core::cruise::CruiseRoundFacts>;
+
                 match outcome {
                     Ok(mut out) => {
                         // v5.3.0: the outcome carries the complete turn transcript
@@ -1175,7 +1418,7 @@ fn agent_worker(
                         if !out.transcript.is_empty() {
                             history = std::mem::take(&mut out.transcript);
                         } else {
-                            history.push(close_core::provider::ChatMessage::user(&user_msg));
+                            history.push(close_core::provider::ChatMessage::user(&turn_input));
                             if !out.cancelled || !out.answer.trim().is_empty() {
                                 history.push(close_core::provider::ChatMessage::assistant(
                                     out.answer.clone(),
@@ -1191,6 +1434,40 @@ fn agent_worker(
                             .filter(|n| *n > 0)
                             .unwrap_or_else(|| estimate_history_tokens(&history));
                         let _ = tx.send(AgentEvent::ModelInfo(Box::new(model_info.clone())));
+                        let ending = close_core::cruise::classify_ending(
+                            &out.terminal,
+                            out.cancelled,
+                            &out.answer,
+                            &out.ended_by,
+                        );
+                        let files_changed = out.evidence.files.len();
+                        let commands_run = out
+                            .evidence
+                            .commands
+                            .iter()
+                            .filter(|c| !c.skipped)
+                            .count();
+                        // v5.3.1: use the turn's real progress signal; a round
+                        // closed by a convergence guard or a cap is conservative:
+                        // only a real file change or a non-skipped command counts.
+                        let mut progress = out.progress;
+                        if matches!(ending, close_core::cruise::RoundEnding::Unanswered)
+                            && matches!(out.ended_by.as_str(), "guard" | "cap")
+                        {
+                            progress = files_changed > 0 || commands_run > 0;
+                        }
+                        cruise_eval = Some(close_core::cruise::CruiseRoundFacts {
+                            ending,
+                            pending_work: false,
+                            tool_calls: out.tool_calls,
+                            files_changed,
+                            commands_run,
+                            tokens: out
+                                .total_prompt_tokens
+                                .saturating_add(out.total_completion_tokens),
+                            duration_ms: out.duration_ms,
+                            progress,
+                        });
                         if out.cancelled {
                             // v3.1.1 (F-G3-02): the screen stays open; the UI
                             // marks the row stopped and restores the composer.
@@ -1217,10 +1494,169 @@ fn agent_worker(
                         }
                     }
                     Err(e) => {
+                        // v5.3.1: a failed turn (provider timeout after tool
+                        // work) must not wipe the session history. Recover the
+                        // partial transcript the agent published so the next
+                        // "continue" still knows what was done.
+                        if let Some(partial) = agent.last_turn_transcript() {
+                            merge_failed_transcript(&mut history, partial);
+                        }
+                        cruise_eval = Some(close_core::cruise::CruiseRoundFacts {
+                            ending: close_core::cruise::RoundEnding::Failed,
+                            pending_work: false,
+                            tool_calls: 0,
+                            files_changed: 0,
+                            commands_run: 0,
+                            tokens: 0,
+                            duration_ms: start.elapsed().as_millis() as u64,
+                            progress: false,
+                        });
                         let _ = tx.send(AgentEvent::Error(e.to_string()));
                     }
                 }
-                let _ = start;
+
+                // v5.3.1: Cruise Mode decision at the round boundary.
+                let Some(mut facts) = cruise_eval else {
+                    break;
+                };
+                // Drain every queued input at the boundary. A real user
+                // message becomes the next round's input and restarts the
+                // guard. Off switches the mode off at once. Pause, and any
+                // other control command (Session, Model, Plan, Tools, ...),
+                // pauses the chain so the outer loop handles it right away
+                // instead of deferring it until a long chain ends.
+                let mut next_user: Option<String> = None;
+                let mut control_pending = false;
+                let mut pause_requested = false;
+                let mut off_requested = false;
+                loop {
+                    match rx.try_recv() {
+                        Ok(UserInput::Say(text)) => {
+                            if next_user.is_none() && !control_pending && !pause_requested {
+                                next_user = Some(text);
+                            } else {
+                                deferred.push_back(UserInput::Say(text));
+                            }
+                        }
+                        Ok(UserInput::Cruise(CruiseInput::Off)) => {
+                            off_requested = true;
+                            cruise_flag.store(false, Ordering::SeqCst);
+                            if !current_session.is_empty() {
+                                let _ = db.set_session_cruise(&current_session, false);
+                                let _ = crate::tui::store::clear_cruise_chain(&current_session);
+                            }
+                        }
+                        Ok(UserInput::Cruise(CruiseInput::Pause)) => {
+                            pause_requested = true;
+                            cruise_paused.store(true, Ordering::SeqCst);
+                        }
+                        Ok(UserInput::Cruise(CruiseInput::On)) => {}
+                        Ok(other) => {
+                            control_pending = true;
+                            deferred.push_back(other);
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                    }
+                }
+                if off_requested || !cruise_flag.load(Ordering::SeqCst) {
+                    if !current_session.is_empty() {
+                        let _ = crate::tui::store::clear_cruise_chain(&current_session);
+                    }
+                    break;
+                }
+                if pause_requested || control_pending || cruise_paused.load(Ordering::SeqCst) {
+                    // Stop this chain at the boundary: account the round as a
+                    // user stop, persist/emit the pause, and let the outer loop
+                    // process the queued control command immediately.
+                    facts.ending = close_core::cruise::RoundEnding::Stopped;
+                    if let Some(text) = next_user.take() {
+                        deferred.push_back(UserInput::Say(text));
+                    }
+                } else if let Some(text) = next_user {
+                    guard.reset();
+                    if !current_session.is_empty() {
+                        let rec = close_core::cruise::CruiseChainRecord {
+                            state: close_core::cruise::CruiseChainState::Running,
+                            stop_reason: None,
+                            guard: guard.clone(),
+                            note: String::new(),
+                        };
+                        let _ = crate::tui::store::save_cruise_chain(&current_session, &rec);
+                    }
+                    turn_input = text;
+                    continue;
+                }
+                let todo_open = db.last_todo_open(&current_session).unwrap_or(false);
+                facts.pending_work =
+                    close_core::cruise::has_pending_work(&current_session, todo_open);
+                let result =
+                    close_core::cruise::decide_round(&mut guard, &cruise_limits, &facts);
+                match result.decision {
+                    close_core::cruise::CruiseDecision::Continue { round } => {
+                        let prompt = close_core::cruise::CRUISE_CONTINUE_PROMPT.to_string();
+                        if !current_session.is_empty() {
+                            let rec = close_core::cruise::CruiseChainRecord {
+                                state: close_core::cruise::CruiseChainState::Running,
+                                stop_reason: None,
+                                guard: guard.clone(),
+                                note: result.note.clone(),
+                            };
+                            let _ = crate::tui::store::save_cruise_chain(&current_session, &rec);
+                            // The neutral continuation prompt is an ordinary
+                            // user row in the transcript.
+                            let ts = crate::parity::now_iso();
+                            let _ = db.add_message(
+                                &current_session,
+                                "user",
+                                &prompt,
+                                None,
+                                &ts,
+                            );
+                            let _ = db.touch_session(&current_session, &ts);
+                        }
+                        let _ = tx.send(AgentEvent::CruiseContinued {
+                            round,
+                            max_rounds: cruise_limits.max_rounds,
+                            note: result.note.clone(),
+                            prompt: prompt.clone(),
+                            tokens_used: guard.tokens_used,
+                            elapsed_ms: guard.elapsed_ms,
+                        });
+                        turn_input = prompt;
+                        continue;
+                    }
+                    close_core::cruise::CruiseDecision::Stop { reason } => {
+                        if !current_session.is_empty() {
+                            let rec = close_core::cruise::CruiseChainRecord {
+                                state: result.state,
+                                stop_reason: result.stop_reason,
+                                guard: guard.clone(),
+                                note: result.note.clone(),
+                            };
+                            let _ = crate::tui::store::save_cruise_chain(&current_session, &rec);
+                        }
+                        if result.state == close_core::cruise::CruiseChainState::Idle {
+                            let _ = tx.send(AgentEvent::CruiseCompleted {
+                                reason: result.note.clone(),
+                                stop_reason: reason.as_wire().to_string(),
+                                round: guard.continuations,
+                                tokens_used: guard.tokens_used,
+                                elapsed_ms: guard.elapsed_ms,
+                            });
+                        } else {
+                            let _ = tx.send(AgentEvent::CruisePaused {
+                                reason: result.note.clone(),
+                                stop_reason: reason.as_wire().to_string(),
+                                round: guard.continuations,
+                                tokens_used: guard.tokens_used,
+                                elapsed_ms: guard.elapsed_ms,
+                            });
+                        }
+                        break;
+                    }
+                }
+                }
             }
         }
     }
@@ -2129,7 +2565,10 @@ mod v311_clip1_regressions {
         let (tx_in, rx_in) = std::sync::mpsc::channel::<UserInput>();
         let (tx_out, rx_out) = std::sync::mpsc::channel::<AgentEvent>();
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let worker = std::thread::spawn(move || agent_worker(rx_in, tx_out, cancel));
+        let cruise = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker =
+            std::thread::spawn(move || agent_worker(rx_in, tx_out, cancel, cruise, paused));
 
         let mut events = Vec::new();
         events.push(
@@ -2230,6 +2669,54 @@ mod v311_clip1_regressions {
             statuses.iter().any(|s| s.contains("Model switched to 'work'")),
             "profile switch must be acknowledged: {statuses:?}"
         );
+    }
+
+    /// v5.3.1: the worker loaded its config at session start. A profile
+    /// added from the terminal (/models add) only exists on disk; switching
+    /// to it in the same session must reload the file instead of saying
+    /// "Provider 'late' not found in config".
+    #[test]
+    fn worker_switches_to_a_profile_added_mid_session() {
+        let _lock = super::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = temp_home("mid-session-profile");
+        let _guard = HomeGuard::set(&home);
+        let mut cfg = close_core::config::Config::default();
+        cfg.model = None;
+        cfg.providers = Vec::new();
+        cfg.profiles = Vec::new();
+        cfg.save(&home.join("config.toml")).expect("save test config");
+
+        let (tx_in, rx_in) = std::sync::mpsc::channel::<UserInput>();
+        let (tx_out, rx_out) = std::sync::mpsc::channel::<AgentEvent>();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cruise = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker = std::thread::spawn(move || agent_worker(rx_in, tx_out, cancel, cruise, paused));
+        let _ready = rx_out
+            .recv_timeout(Duration::from_secs(15))
+            .expect("worker must announce Ready");
+
+        let mut updated = cfg.clone();
+        updated.profiles = vec![profile("late", "late-model")];
+        updated
+            .save(&home.join("config.toml"))
+            .expect("save the profile added while the session is open");
+
+        tx_in
+            .send(UserInput::Model("late".into()))
+            .expect("send switch");
+        let reply = rx_out
+            .recv_timeout(Duration::from_secs(15))
+            .expect("worker must answer the switch");
+        drop(tx_in);
+        let _ = worker.join();
+        let _ = std::fs::remove_dir_all(&home);
+        match reply {
+            AgentEvent::Status(s) => {
+                assert!(s.contains("Model switched to 'late'"), "{s}");
+            }
+            other => panic!("expected a Status switch acknowledgement, got {other:?}"),
+        }
     }
 
     /// v5.3.0: a live switch between two profiles with different model name,
@@ -2567,5 +3054,613 @@ mod g07_worker_helpers {
             worker.lines().any(|l| l.contains("add_compaction_replacement")),
             "TUI /compact must persist a folding replacement event"
         );
+    }
+}
+
+/// v5.3.1: Cruise Mode in the terminal worker.
+///
+/// The worker is the half that decides: at every round boundary it asks the
+/// shared state machine whether the conversation continues. The tests below
+/// drive the real worker - once with the mock provider, once with a scripted
+/// OpenAI-compatible endpoint on loopback - so the chain, the neutral
+/// continuation prompt and the guardrails are exercised end to end.
+#[cfg(test)]
+mod v531_cruise_worker_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    /// An isolated home + data directory, so the test never touches the real
+    /// user configuration or database.
+    struct HomeGuard {
+        prev_home: Option<std::ffi::OsString>,
+        prev_data: Option<std::ffi::OsString>,
+    }
+
+    impl HomeGuard {
+        fn set(home: &std::path::Path) -> Self {
+            let prev_home = std::env::var_os("CLOSE_CODE_HOME");
+            let prev_data = std::env::var_os("CLOSE_CODE_DATA_DIR");
+            std::env::set_var("CLOSE_CODE_HOME", home);
+            std::env::set_var("CLOSE_CODE_DATA_DIR", home.join("data"));
+            close_core::config::Config::invalidate_cache();
+            Self { prev_home, prev_data }
+        }
+    }
+
+    impl Drop for HomeGuard {
+        fn drop(&mut self) {
+            match &self.prev_home {
+                Some(v) => std::env::set_var("CLOSE_CODE_HOME", v),
+                None => std::env::remove_var("CLOSE_CODE_HOME"),
+            }
+            match &self.prev_data {
+                Some(v) => std::env::set_var("CLOSE_CODE_DATA_DIR", v),
+                None => std::env::remove_var("CLOSE_CODE_DATA_DIR"),
+            }
+            close_core::config::Config::invalidate_cache();
+        }
+    }
+
+    fn temp_home(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "close-tui-cruise-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A scripted OpenAI-compatible endpoint on loopback. Every request gets
+    /// the next scripted answer (the last one repeats), so a test can decide
+    /// what the model "says" in each round.
+    struct FakeModel {
+        base: String,
+        requests: Arc<Mutex<usize>>,
+    }
+
+    impl FakeModel {
+        fn start(content: &'static str) -> Self {
+            Self::start_script(vec![content.to_string()])
+        }
+
+        fn start_script(script: Vec<String>) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+            let port = listener.local_addr().expect("addr").port();
+            let requests = Arc::new(Mutex::new(0usize));
+            let seen = requests.clone();
+            let script = Arc::new(script);
+            std::thread::spawn(move || {
+                for incoming in listener.incoming() {
+                    let Ok(mut stream) = incoming else { break };
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 8192];
+                    loop {
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        raw.extend_from_slice(&buf[..n]);
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&raw[..pos]).to_lowercase();
+                            let len: usize = head
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length:"))
+                                .and_then(|v| v.trim().parse().ok())
+                                .unwrap_or(0);
+                            if raw.len() >= pos + 4 + len {
+                                break;
+                            }
+                        }
+                    }
+                    let idx = {
+                        let mut g = seen.lock().expect("counter");
+                        *g += 1;
+                        *g - 1
+                    };
+                    let content = script
+                        .get(idx)
+                        .or_else(|| script.last())
+                        .cloned()
+                        .unwrap_or_default();
+                    // The agent uses the streaming path, so the scripted
+                    // endpoint answers in event-stream form: one content
+                    // delta, one stop chunk and the terminator.
+                    let c1 = serde_json::json!({
+                        "id": "chatcmpl-cruise",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "fake-model",
+                        "choices": [{
+                            "index": 0,
+                            "delta": {"role": "assistant", "content": content},
+                            "finish_reason": null
+                        }],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+                    });
+                    let c2 = serde_json::json!({
+                        "id": "chatcmpl-cruise",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "fake-model",
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]
+                    });
+                    let body = format!("data: {c1}\n\ndata: {c2}\n\ndata: [DONE]\n\n");
+                    let _ = stream.write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        )
+                        .as_bytes(),
+                    );
+                    let _ = stream.flush();
+                }
+            });
+            FakeModel {
+                base: format!("http://127.0.0.1:{port}/v1"),
+                requests,
+            }
+        }
+
+        fn count(&self) -> usize {
+            *self.requests.lock().expect("counter")
+        }
+    }
+
+    /// A config whose model is the scripted endpoint above.
+    fn scripted_config(base: &str) -> close_core::config::Config {
+        let mut cfg = close_core::config::Config::default();
+        cfg.profiles = Vec::new();
+        cfg.providers = Vec::new();
+        let mut m = close_core::config::ModelConfig::default();
+        m.provider = "custom".into();
+        m.base_url = base.into();
+        m.model_name = "fake-model".into();
+        m.api_key = "test-key".into();
+        cfg.model = Some(m);
+        cfg
+    }
+
+    /// Open the database the worker will use and seed a conversation with an
+    /// open checklist item, so the first round has work left.
+    fn seed_open_todo(session: &str) {
+        let db = close_gui::db::Db::open_at(&close_core::journal::data_root().join("close.db"))
+            .expect("test database opens");
+        let ts = "2026-01-01T00:00:00Z";
+        db.create_session(session, "cruise", ts).expect("session row");
+        let rows = serde_json::json!([{
+            "name": "todo_write",
+            "status": "ok",
+            "args": {"items": [{"content": "keep going", "status": "pending"}]}
+        }]);
+        db.add_message(session, "tool", "", Some(&rows), ts)
+            .expect("tool row");
+    }
+
+    fn start_worker(
+        cruise: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> (
+        std::sync::mpsc::Sender<UserInput>,
+        std::sync::mpsc::Receiver<AgentEvent>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let (tx_in, rx_in) = std::sync::mpsc::channel::<UserInput>();
+        let (tx_out, rx_out) = std::sync::mpsc::channel::<AgentEvent>();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker = std::thread::spawn(move || agent_worker(rx_in, tx_out, cancel, cruise, paused));
+        (tx_in, rx_out, worker)
+    }
+
+    /// What one chain did, captured from the worker's events.
+    #[derive(Default, Debug)]
+    struct ChainRun {
+        rounds: u32,
+        paused: Option<String>,
+        completed: Option<String>,
+        off: Option<String>,
+        stop_reason: Option<String>,
+        done: u32,
+    }
+
+    /// Run one chain and report what it did.
+    ///
+    /// The sender is taken by value so the worker really sees a closed channel
+    /// when the chain is over: holding it while joining would block forever on
+    /// a worker that is waiting for the next message.
+    fn run_chain(
+        tx_in: std::sync::mpsc::Sender<UserInput>,
+        rx_out: &std::sync::mpsc::Receiver<AgentEvent>,
+        worker: std::thread::JoinHandle<()>,
+        session: &str,
+    ) -> ChainRun {
+        tx_in.send(UserInput::Session(session.to_string()))
+            .expect("session");
+        tx_in.send(UserInput::Say("do the thing".into())).expect("say");
+
+        let mut run = ChainRun::default();
+        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        // A settled turn is followed either by another round (quickly) or by
+        // a terminal Cruise event; once a turn settled, a short wait tells.
+        let mut wait = Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
+            match rx_out.recv_timeout(wait) {
+                Ok(AgentEvent::CruiseContinued { round, .. }) => {
+                    run.rounds = run.rounds.max(round);
+                    wait = Duration::from_secs(30);
+                }
+                Ok(AgentEvent::CruisePaused {
+                    reason,
+                    stop_reason,
+                    ..
+                }) => {
+                    run.paused = Some(reason);
+                    run.stop_reason = Some(stop_reason);
+                    break;
+                }
+                Ok(AgentEvent::CruiseCompleted {
+                    reason,
+                    stop_reason,
+                    ..
+                }) => {
+                    run.completed = Some(reason);
+                    run.stop_reason = Some(stop_reason);
+                    break;
+                }
+                Ok(AgentEvent::CruiseOff {
+                    reason,
+                    stop_reason,
+                }) => {
+                    run.off = Some(reason);
+                    run.stop_reason = Some(stop_reason);
+                    break;
+                }
+                Ok(AgentEvent::Done { .. }) => {
+                    run.done += 1;
+                    wait = Duration::from_secs(10);
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        drop(tx_in);
+        let _ = worker.join();
+        run
+    }
+
+    fn chain_record(session: &str) -> Option<close_core::cruise::CruiseChainRecord> {
+        crate::tui::store::load_cruise_chain(session)
+    }
+
+    /// v5.3.1: a real turn against a scripted endpoint that reports the task
+    /// finished ends the chain with an explicit reason. The mode stays on (it
+    /// is a session mode), but no second round starts.
+    #[test]
+    fn a_finished_task_ends_the_chain_without_another_round() {
+        let _lock = super::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = temp_home("cruise-finished");
+        let _guard = HomeGuard::set(&home);
+        let fake = FakeModel::start("Task finished.\n[DONE]");
+        let cfg = scripted_config(&fake.base);
+        cfg.save(&home.join("config.toml")).expect("save test config");
+
+        let session = "cruise-finished-session";
+        let db = close_gui::db::Db::open_at(&close_core::journal::data_root().join("close.db"))
+            .expect("test database opens");
+        db.create_session(session, "cruise", "2026-01-01T00:00:00Z")
+            .expect("session row");
+
+        let cruise = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (tx_in, rx_out, worker) = start_worker(cruise.clone());
+        let run = run_chain(tx_in, &rx_out, worker, session);
+
+        assert_eq!(run.done, 1, "the model answered exactly once");
+        assert_eq!(run.rounds, 0, "a finished task must not start another round");
+        assert!(run.paused.is_none(), "a finished task is not paused: {:?}", run.paused);
+        let reason = run.completed.expect("a finished chain explains why it stopped");
+        assert!(reason.contains("model finished"), "reason: {reason}");
+        assert_eq!(fake.count(), 1, "the endpoint was called once");
+        assert!(
+            cruise.load(Ordering::SeqCst),
+            "the mode itself stays on: it is a session mode"
+        );
+        let rec = chain_record(session).expect("chain record");
+        assert_eq!(rec.state, close_core::cruise::CruiseChainState::Idle);
+        assert_eq!(rec.stop_reason, Some(close_core::cruise::CruiseStopReason::Completed));
+    }
+
+    /// v5.3.1: a model that finishes with an explicit marker stops the chain
+    /// even when the checklist still has an open item. Leftover todo items
+    /// never force another round.
+    #[test]
+    fn a_finished_task_with_open_todos_stops_and_says_so() {
+        let _lock = super::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = temp_home("cruise-open-todo");
+        let _guard = HomeGuard::set(&home);
+        let fake = FakeModel::start("Task finished.\n[DONE]");
+        let cfg = scripted_config(&fake.base);
+        cfg.save(&home.join("config.toml")).expect("save test config");
+
+        let session = "cruise-open-todo-session";
+        seed_open_todo(session);
+
+        let cruise = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (tx_in, rx_out, worker) = start_worker(cruise.clone());
+        let run = run_chain(tx_in, &rx_out, worker, session);
+
+        assert_eq!(run.rounds, 0, "an open todo must not force another round");
+        let reason = run.completed.expect("the model's finish is respected");
+        assert!(reason.contains("model finished"), "reason: {reason}");
+        assert!(
+            reason.contains("checklist items remain open"),
+            "the note mentions the open checklist without continuing: {reason}"
+        );
+        assert_eq!(fake.count(), 1, "the model was called once");
+        assert!(
+            cruise.load(Ordering::SeqCst),
+            "the mode stays on as a session mode"
+        );
+    }
+
+    /// v5.3.1: a model that ends its turn with a visible reply is respected:
+    /// the chain pauses with a reason and does not inject "Continue".
+    #[test]
+    fn a_visible_reply_without_marker_pauses_and_does_not_continue() {
+        let _lock = super::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = temp_home("cruise-reply");
+        let _guard = HomeGuard::set(&home);
+        let fake = FakeModel::start("Which file should I edit?");
+        let cfg = scripted_config(&fake.base);
+        cfg.save(&home.join("config.toml")).expect("save test config");
+
+        let session = "cruise-reply-session";
+        seed_open_todo(session);
+
+        let cruise = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (tx_in, rx_out, worker) = start_worker(cruise.clone());
+        let run = run_chain(tx_in, &rx_out, worker, session);
+
+        assert_eq!(run.rounds, 0, "the model's reply must not be overridden by Continue");
+        let reason = run.paused.expect("the chain pauses waiting for the user");
+        assert!(
+            reason.contains("waiting for you") || reason.contains("ended its turn"),
+            "reason: {reason}"
+        );
+        assert_eq!(run.stop_reason.as_deref(), Some("awaiting_user"));
+        assert!(run.completed.is_none());
+        assert!(
+            cruise.load(Ordering::SeqCst),
+            "a paused chain keeps the mode on"
+        );
+        let rec = chain_record(session).expect("chain record");
+        assert_eq!(rec.state, close_core::cruise::CruiseChainState::Paused);
+        assert_eq!(rec.stop_reason, Some(close_core::cruise::CruiseStopReason::AwaitingUser));
+        let rows = close_gui::db::Db::open_at(&close_core::journal::data_root().join("close.db"))
+            .expect("db")
+            .list_messages(session)
+            .expect("rows");
+        assert!(
+            !rows
+                .iter()
+                .any(|m| m.role == "user" && m.content == close_core::cruise::CRUISE_CONTINUE_PROMPT),
+            "no Continue row is injected after a model reply"
+        );
+    }
+
+    /// v5.3.1: a round that ends without a final reply is relayed into one
+    /// more round; the no-progress guardrail pauses the chain after the third
+    /// consecutive silent round. The mode stays on (paused, resumable).
+    #[test]
+    fn an_unanswered_round_continues_until_the_guardrail_pauses_it() {
+        let _lock = super::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = temp_home("cruise-guard");
+        let _guard = HomeGuard::set(&home);
+        let fake = FakeModel::start("");
+        let cfg = scripted_config(&fake.base);
+        cfg.save(&home.join("config.toml")).expect("save test config");
+
+        let session = "cruise-guard-session";
+        seed_open_todo(session);
+
+        let cruise = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (tx_in, rx_out, worker) = start_worker(cruise.clone());
+        let run = run_chain(tx_in, &rx_out, worker, session);
+
+        assert!(run.rounds >= 1, "a round without a final reply is relayed");
+        assert!(run.rounds < close_core::cruise::CRUISE_MAX_CONTINUATIONS);
+        let reason = run.paused.expect("the guardrail pauses the chain");
+        assert!(reason.contains("no progress"), "reason: {reason}");
+        assert_eq!(run.stop_reason.as_deref(), Some("no_progress"));
+        assert!(
+            cruise.load(Ordering::SeqCst),
+            "a guardrail pauses the chain; the mode stays on"
+        );
+        assert!(fake.count() >= 2, "the chain called the model again: {}", fake.count());
+        let rec = chain_record(session).expect("chain record");
+        assert_eq!(rec.state, close_core::cruise::CruiseChainState::Paused);
+        assert_eq!(rec.stop_reason, Some(close_core::cruise::CruiseStopReason::NoProgress));
+        assert!(rec.guard.stalls >= 3);
+    }
+
+    /// v5.3.1: a model that reports BLOCKED pauses the chain with a clear
+    /// reason; `/cruise resume` (UserInput::Cruise(Resume)) opens a new round
+    /// with the neutral prompt and the next model reply completes it.
+    #[test]
+    fn a_blocked_model_pauses_and_resume_runs_a_new_round() {
+        let _lock = super::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = temp_home("cruise-resume");
+        let _guard = HomeGuard::set(&home);
+        let fake = FakeModel::start_script(vec![
+            "Blocked on a missing API key.\n[BLOCKED]".to_string(),
+            "All done.\n[DONE]".to_string(),
+        ]);
+        let cfg = scripted_config(&fake.base);
+        cfg.save(&home.join("config.toml")).expect("save test config");
+
+        let session = "cruise-resume-session";
+        let db = close_gui::db::Db::open_at(&close_core::journal::data_root().join("close.db"))
+            .expect("test database opens");
+        db.create_session(session, "cruise", "2026-01-01T00:00:00Z")
+            .expect("session row");
+
+        let cruise = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (tx_in, rx_out, worker) = start_worker(cruise.clone());
+        tx_in.send(UserInput::Session(session.to_string())).expect("session");
+        tx_in.send(UserInput::Say("do the thing".into())).expect("say");
+
+        let wait_for = |pick: fn(&AgentEvent) -> Option<String>| -> String {
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            while std::time::Instant::now() < deadline {
+                match rx_out.recv_timeout(Duration::from_secs(10)) {
+                    Ok(ev) => {
+                        if let Some(text) = pick(&ev) {
+                            return text;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            panic!("expected event not seen");
+        };
+        let paused = wait_for(|ev| match ev {
+            AgentEvent::CruisePaused { reason, .. } => Some(reason.clone()),
+            _ => None,
+        });
+        assert!(paused.contains("blocked"), "paused reason: {paused}");
+        assert_eq!(
+            chain_record(session).and_then(|r| r.stop_reason),
+            Some(close_core::cruise::CruiseStopReason::Blocked)
+        );
+
+        tx_in
+            .send(UserInput::Cruise(super::CruiseInput::Resume))
+            .expect("resume");
+        let completed = wait_for(|ev| match ev {
+            AgentEvent::CruiseCompleted { reason, .. } => Some(reason.clone()),
+            _ => None,
+        });
+        assert!(completed.contains("model finished"), "completed: {completed}");
+        assert!(fake.count() >= 2, "resume really called the model again: {}", fake.count());
+        let rows = db.list_messages(session).expect("rows");
+        assert!(
+            rows.iter()
+                .any(|m| m.role == "user" && m.content == close_core::cruise::CRUISE_CONTINUE_PROMPT),
+            "resume persists the neutral prompt as an ordinary user row"
+        );
+        drop(tx_in);
+        let _ = worker.join();
+    }
+
+    /// v5.3.1: a control command queued while a round runs is handled at the
+    /// next boundary instead of being deferred until a long chain ends: the
+    /// chain pauses (resumable) and the command runs immediately after it.
+    #[test]
+    fn a_control_command_pauses_the_chain_and_runs_immediately() {
+        let _lock = super::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = temp_home("cruise-control");
+        let _guard = HomeGuard::set(&home);
+        let fake = FakeModel::start("");
+        let cfg = scripted_config(&fake.base);
+        cfg.save(&home.join("config.toml")).expect("save test config");
+        let session = "cruise-control-session";
+        let db = close_gui::db::Db::open_at(&close_core::journal::data_root().join("close.db"))
+            .expect("test database opens");
+        db.create_session(session, "cruise", "2026-01-01T00:00:00Z")
+            .expect("session row");
+
+        let cruise = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (tx_in, rx_out, worker) = start_worker(cruise.clone());
+        tx_in.send(UserInput::Session(session.to_string())).expect("session");
+        tx_in.send(UserInput::Say("do the thing".into())).expect("say");
+        // Queued while the first round runs.
+        tx_in.send(UserInput::Plan(true)).expect("plan");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let mut paused: Option<(String, String)> = None;
+        let mut plan_applied = false;
+        let mut continued = 0u32;
+        while std::time::Instant::now() < deadline && !(paused.is_some() && plan_applied) {
+            match rx_out.recv_timeout(Duration::from_secs(10)) {
+                Ok(AgentEvent::CruiseContinued { .. }) => continued += 1,
+                Ok(AgentEvent::CruisePaused {
+                    reason,
+                    stop_reason,
+                    ..
+                }) => paused = Some((reason, stop_reason)),
+                Ok(AgentEvent::Status(text)) if text.contains("Plan mode") => {
+                    assert!(paused.is_some(), "the chain pauses before the control command runs");
+                    plan_applied = true;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        assert!(paused.is_some(), "a control command pauses the chain at the boundary");
+        let (reason, code) = paused.expect("paused");
+        assert!(reason.contains("you stopped"), "reason: {reason}");
+        assert_eq!(code, "cancelled");
+        assert!(plan_applied, "the queued /plan command ran right after the pause, not after the chain");
+        assert_eq!(continued, 0, "the control command prevented another round");
+        assert!(cruise.load(Ordering::SeqCst), "the mode stays on");
+        let rec = chain_record(session).expect("chain record");
+        assert_eq!(rec.state, close_core::cruise::CruiseChainState::Paused);
+        drop(tx_in);
+        let _ = worker.join();
+    }
+
+    /// v5.3.1: Cruise(Pause) sent while a round runs stops the chain at the
+    /// next boundary with a paused record and never starts another round.
+    #[test]
+    fn a_pause_input_pauses_at_the_boundary_without_continuing() {
+        let _lock = super::TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = temp_home("cruise-pause-input");
+        let _guard = HomeGuard::set(&home);
+        let fake = FakeModel::start("");
+        let cfg = scripted_config(&fake.base);
+        cfg.save(&home.join("config.toml")).expect("save test config");
+        let session = "cruise-pause-input-session";
+        let db = close_gui::db::Db::open_at(&close_core::journal::data_root().join("close.db"))
+            .expect("test database opens");
+        db.create_session(session, "cruise", "2026-01-01T00:00:00Z")
+            .expect("session row");
+
+        let cruise = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (tx_in, rx_out, worker) = start_worker(cruise.clone());
+        tx_in.send(UserInput::Session(session.to_string())).expect("session");
+        tx_in.send(UserInput::Say("do the thing".into())).expect("say");
+        tx_in
+            .send(UserInput::Cruise(super::CruiseInput::Pause))
+            .expect("pause");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let mut paused: Option<(String, String)> = None;
+        let mut continued = 0u32;
+        while std::time::Instant::now() < deadline && paused.is_none() {
+            match rx_out.recv_timeout(Duration::from_secs(10)) {
+                Ok(AgentEvent::CruiseContinued { .. }) => continued += 1,
+                Ok(AgentEvent::CruisePaused {
+                    reason,
+                    stop_reason,
+                    ..
+                }) => paused = Some((reason, stop_reason)),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        let (reason, code) = paused.expect("the pause input pauses the chain at the boundary");
+        assert!(reason.contains("you stopped"), "reason: {reason}");
+        assert_eq!(code, "cancelled");
+        assert_eq!(continued, 0, "a paused chain must not start another round");
+        assert!(cruise.load(Ordering::SeqCst), "pause keeps the mode on");
+        let rec = chain_record(session).expect("chain record");
+        assert_eq!(rec.state, close_core::cruise::CruiseChainState::Paused);
+        assert_eq!(rec.stop_reason, Some(close_core::cruise::CruiseStopReason::Cancelled));
+        drop(tx_in);
+        let _ = worker.join();
     }
 }

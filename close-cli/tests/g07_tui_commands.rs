@@ -183,7 +183,10 @@ fn help_overlay_lists_commands_and_scrolls_to_the_last_one() {
     // End scroll reaches the last commands + footer hint.
     app.help_scroll = usize::MAX / 2;
     let tail = frame_of(&mut app, 100, 24).join("\n");
-    assert!(tail.contains("/doctor"), "tail: {tail}");
+    // v5.3.1: the command table grew (/panels, /models, /copy, /archive,
+    // /cruise), so the last screen now ends on the queue and Cruise entries.
+    assert!(tail.contains("/followup"), "tail: {tail}");
+    assert!(tail.contains("/cruise"), "tail: {tail}");
     assert!(tail.contains("/quit"), "tail: {tail}");
     assert!(tail.contains("j k scroll"), "tail: {tail}");
 

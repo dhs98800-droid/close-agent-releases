@@ -10,7 +10,7 @@
 //!   * the row takes the FIRST meaningful string of path / file_path / name /
 //!     query / pattern (plus the shell keys) — never a serialized object;
 //!   * a value that IS json is not a summary (the salvage preview key);
-//!   * nothing usable -> 参数不可用 / parameters unavailable, the B-02
+//!   * nothing usable -> parameters unavailable, the B-02
 //!     wording, instead of a JSON dump or a blank row;
 //!   * raw JSON is still available in the DETAIL pane (the expander);
 //!   * the terminal row follows the same rule (close-cli/src/tool_row.rs).
@@ -54,13 +54,13 @@ fn the_unknown_tool_fallback_never_prints_json() {
         !line.contains('{') && !line.contains('}') && !line.contains("preview"),
         "a row must never contain raw JSON: {line}"
     );
-    // v3.0.11: a successful call never says 参数不可用; with nothing usable the
+    // v3.0.11: a successful call never says parameters unavailable; with nothing usable the
     // shared table names the call and its completed state instead.
     assert!(
-        !line.contains("参数不可用") && !line.contains("parameters unavailable"),
-        "a successful call must never say 参数不可用: {line}"
+        !line.contains("parameters unavailable"),
+        "a successful call must never say parameters unavailable: {line}"
     );
-    assert_eq!(line, "some_unknown_tool 已完成");
+    assert_eq!(line, "some_unknown_tool done");
     assert_eq!(line.lines().count(), 1, "a tool row is ONE line: {line}");
     assert!(
         line.chars().count() <= 80,
@@ -98,12 +98,12 @@ fn a_serialized_object_is_not_summary_text() {
         !line.contains('{') && !line.contains("deep"),
         "a nested object is not a summary: {line}"
     );
-    // v3.0.11: success never says 参数不可用; it names the call and its state.
+    // v3.0.11: success never says parameters unavailable; it names the call and its state.
     assert!(
-        !line.contains("参数不可用") && !line.contains("parameters unavailable"),
-        "a successful call must never say 参数不可用: {line}"
+        !line.contains("parameters unavailable"),
+        "a successful call must never say parameters unavailable: {line}"
     );
-    assert!(line.contains("已完成"), "the row still names the call and its state: {line}");
+    assert!(line.contains(" done"), "the row still names the call and its state: {line}");
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn a_known_tool_keeps_its_own_template_and_a_failed_row_still_says_why() {
     let args = preview_payload();
     let line = tool_line("some_unknown_tool", &args, "error", "boom: no such tool");
     assert!(
-        line.contains("失败") || line.contains("failed"),
+        line.contains("failed"),
         "a failed row must still say it failed: {line}"
     );
     assert_eq!(line.lines().count(), 1, "still one line: {line}");

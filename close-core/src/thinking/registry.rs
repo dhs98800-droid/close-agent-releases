@@ -60,8 +60,8 @@ pub(super) fn registry(wire: ThinkingWire) -> Capability {
         // v1.0.103: K3+ / GLM 5+ expose a real effort ladder on top of the
         // thinking.type switch, plus a genuine OFF form.
         // v1.1.6 (measured): that OFF form is a lie for glm-5.3 on bigmodel —
-        // `thinking:{"type":"disabled"}` answers 400 code 1210 "该模型始终思考，
-        // 不支持关闭思考". The ladder is low|high|max ("medium" ALSO answers
+        // `thinking:{"type":"disabled"}` answers 400 code 1210 "this model always thinks
+        // and cannot disable thinking". The ladder is low|high|max ("medium" ALSO answers
         // 1210, verified by curl 2026-12-02). So: cannot disable, and medium
         // must never be sent.
         ThinkingWire::MoonshotEffort => Capability::new(wire, LOW_MED_HIGH, false, true),

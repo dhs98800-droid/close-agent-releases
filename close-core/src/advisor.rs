@@ -602,7 +602,7 @@ impl AdvisorPolicy {
     }
 }
 
-/// Parse a VERDICT line (or 结论：通过) out of the first few lines.
+/// Parse a VERDICT line (or a Chinese "conclusion: go" line) out of the first few lines.
 pub fn parse_verdict(text: &str) -> AdviceVerdict {
     // P2-45: read the verdict TOKEN that follows the keyword instead of
     // substring-matching the whole line. "VERDICT: GO — do not STOP here" is a
@@ -611,7 +611,7 @@ pub fn parse_verdict(text: &str) -> AdviceVerdict {
         let up = line.to_ascii_uppercase();
         if let Some(pos) = up.find("VERDICT") {
             let rest = up[pos + "VERDICT".len()..]
-                .trim_start_matches(|c: char| c == ':' || c == '：' || c == '-' || c == '*' || c == '[' || c == ']' || c.is_whitespace());
+                .trim_start_matches(|c: char| c == ':' || c == '\u{ff1a}' || c == '-' || c == '*' || c == '[' || c == ']' || c.is_whitespace());
             let token: String = rest
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -623,17 +623,17 @@ pub fn parse_verdict(text: &str) -> AdviceVerdict {
                 _ => {}
             }
         }
-        for key in ["结论", "判定"] {
+        for key in ["\u{7ed3}\u{8bba}", "\u{5224}\u{5b9a}"] {
             if let Some(pos) = line.find(key) {
                 let rest = line[pos + key.len()..]
-                    .trim_start_matches(|c: char| c == ':' || c == '：' || c == '-' || c == '*' || c == '[' || c == ']' || c == '【' || c == '】' || c.is_whitespace());
-                if rest.starts_with("停止") || rest.starts_with("否决") {
+                    .trim_start_matches(|c: char| c == ':' || c == '\u{ff1a}' || c == '-' || c == '*' || c == '[' || c == ']' || c == '\u{3010}' || c == '\u{3011}' || c.is_whitespace());
+                if rest.starts_with("\u{505c}\u{6b62}") || rest.starts_with("\u{5426}\u{51b3}") {
                     return AdviceVerdict::Stop;
                 }
-                if rest.starts_with("注意") || rest.starts_with("谨慎") {
+                if rest.starts_with("\u{6ce8}\u{610f}") || rest.starts_with("\u{8c28}\u{614e}") {
                     return AdviceVerdict::Caution;
                 }
-                if rest.starts_with("通过") || rest.starts_with("继续") {
+                if rest.starts_with("\u{901a}\u{8fc7}") || rest.starts_with("\u{7ee7}\u{7eed}") {
                     return AdviceVerdict::Go;
                 }
             }
@@ -897,8 +897,8 @@ mod tests {
         assert_eq!(parse_verdict("VERDICT: GO\nFINDINGS: ok"), AdviceVerdict::Go);
         assert_eq!(parse_verdict("verdict: caution\nx"), AdviceVerdict::Caution);
         assert_eq!(parse_verdict("VERDICT: STOP\nlooping"), AdviceVerdict::Stop);
-        assert_eq!(parse_verdict("结论：通过\n继续"), AdviceVerdict::Go);
-        assert_eq!(parse_verdict("结论：停止\n别再试"), AdviceVerdict::Stop);
+        assert_eq!(parse_verdict("\u{7ed3}\u{8bba}\u{ff1a}\u{901a}\u{8fc7}\n\u{7ee7}\u{7eed}"), AdviceVerdict::Go);
+        assert_eq!(parse_verdict("\u{7ed3}\u{8bba}\u{ff1a}\u{505c}\u{6b62}\n\u{522b}\u{518d}\u{8bd5}"), AdviceVerdict::Stop);
         assert_eq!(parse_verdict("looks fine to me"), AdviceVerdict::Unknown);
     }
 
@@ -968,7 +968,7 @@ mod tests {
 mod p2b_p2_tests {
     use super::*;
 
-    /// P2-45: parse_verdict matched STOP/注意 anywhere on the VERDICT line, so
+    /// P2-45: parse_verdict matched STOP / the Chinese caution keyword anywhere on the VERDICT line, so
     /// "VERDICT: GO - do not STOP here" was read as Stop.
     #[test]
     fn p2_45_verdict_reads_the_token_not_a_later_word() {
@@ -978,7 +978,7 @@ mod p2b_p2_tests {
             "a reassurance containing STOP is still a GO"
         );
         assert_eq!(parse_verdict("VERDICT: STOP\nlooping"), AdviceVerdict::Stop);
-        assert_eq!(parse_verdict("结论：通过（不是停止）"), AdviceVerdict::Go);
-        assert_eq!(parse_verdict("结论：停止\n别再试"), AdviceVerdict::Stop);
+        assert_eq!(parse_verdict("\u{7ed3}\u{8bba}\u{ff1a}\u{901a}\u{8fc7}\u{ff08}\u{4e0d}\u{662f}\u{505c}\u{6b62}\u{ff09}"), AdviceVerdict::Go);
+        assert_eq!(parse_verdict("\u{7ed3}\u{8bba}\u{ff1a}\u{505c}\u{6b62}\n\u{522b}\u{518d}\u{8bd5}"), AdviceVerdict::Stop);
     }
 }

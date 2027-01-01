@@ -1,7 +1,7 @@
 //! v3.0 R10-A3: the tab strip must not paint outside the panel.
 //!
 //! The defect: with enough tabs the strip grew past #ws-tabs and drew over the
-//! panel's right edge ("穿膜"), and the + — the last child of the scrolling
+//! panel's right edge (a "bleed"), and the + -- the last child of the scrolling
 //! strip — could be scrolled out of reach.
 //!
 //! Geometry cannot be asserted in the DOM shim (no layout engine), so this
@@ -116,8 +116,8 @@ fn at_600px_with_eight_tabs_nothing_paints_past_the_right_edge() {
     );
     assert!(
         num(&m, "wide.maxRightOver") <= 0.5,
-        "an element inside #ws-tabs paints {}px past its right edge — this is the \
-         \"穿膜\" the round was opened for",
+        "an element inside #ws-tabs paints {}px past its right edge -- this is the \
+         \"bleed\" the round was opened for",
         num(&m, "wide.maxRightOver")
     );
     assert!(

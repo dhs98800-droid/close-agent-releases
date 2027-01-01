@@ -1,53 +1,53 @@
-# close-gui/web — 聊天介面（前端，專管「使用者看到與操作的畫面」）
+# close-gui/web -- Chat interface (frontend, owns "what the user sees and operates")
 
-純 HTML / CSS / JS，**沒有建置步驟、沒有框架、沒有 npm**；整包用
-`include_str!` 的方式編進 `close-gui` 二進位，所以改這裡必須重編 Rust。
+Pure HTML / CSS / JS, **no build step, no framework, no npm**; the whole bundle is compiled into
+the `close-gui` binary via `include_str!`, so changing anything here requires rebuilding Rust.
 
-> 上層導覽：`../../AGENT_ATLAS.md`　逐檔職責：`../../AGENT_ATLAS.md` §6.2
+> Parent guide: `../../AGENT_ATLAS.md`  Per-file responsibilities: `../../AGENT_ATLAS.md` section 6.2
 
-## 主程式：五片，固定順序
+## Main program: five slices, fixed order
 
-客戶端主程式已從單一 `app.js` 拆成五片，由 `index.html` 依序載入，並由
-`close-gui/tests/v300_frontend_split.rs` 釘住（每片 ≤4000 行、順序不變、拼接總量不減）：
+The client main program was split from a single `app.js` into five slices, loaded in order by `index.html`, and
+pinned by `close-gui/tests/v300_frontend_split.rs` (each slice <=4000 lines, order unchanged, total concatenated size not reduced):
 
-| 檔案 | 內容 |
+| File | Content |
 |---|---|
-| `app-core.js` | 第 1 片：狀態、SSE 連線、通用工具函式 |
-| `app-chat.js` | 第 2 片：訊息渲染、Markdown、思考區塊 |
-| `app-tools.js` | 第 3 片：工具卡、工具行、diff |
-| `app-sessions.js` | 第 4 片：會話列表、切換、搜尋 |
-| `app-shell.js` | 第 5 片：外殼、設定面板、啟動 |
+| `app-core.js` | Slice 1: state, SSE connection, shared helpers |
+| `app-chat.js` | Slice 2: message rendering, Markdown, reasoning blocks |
+| `app-tools.js` | Slice 3: tool cards, tool rows, diff |
+| `app-sessions.js` | Slice 4: session list, switching, search |
+| `app-shell.js` | Slice 5: shell, settings panel, startup |
 
-舊版單一 `app.js` 已拆分為五片；定位請按函式名檢索，不要依賴舊行號。
+The old single `app.js` has been split into five slices; locate code by function name rather than relying on old line numbers.
 
-## 其餘檔案
+## Other files
 
-| 檔案 | 內容 |
+| File | Content |
 |---|---|
-| `index.html` | 單頁骨架 + 腳本載入順序（順序有測試） |
-| `style.css` | 全部樣式（含動效 token、`.ref-think` 思考區塊換行） |
-| `tool_card.js` / `tool_text.js` | 即時與回放共用的工具卡建構器 / 工具列文案 |
-| `todo-panel.js` | todo 面板（`todo_write` 的 UI） |
-| `subagent_group.js` | 子 agent（`spawn_agent`）分組顯示 |
-| `error_list.js` / `chart-block.js` | 錯誤清單 / 內聯圖表 |
-| `workspace.js` / `workspace_bridge.js` / `workspace.css` | 工作空間面板、頁內 postMessage 橋、面板樣式 |
-| `ws-tabs.js` / `workbench.js` / `review.js` / `side-chat.js` / `canvas.js` | 分頁幾何 / 工作台 / 審閱 / 側聊 / 畫布 |
-| `sidebar-ia.js` / `close-rail.js` / `squircle.js` / `image-settings.js` / `boot-guard.js` | 側欄 / Close 側軌 / 圓角 / 圖片設定 / 啟動看門狗 |
-| `services-panel.js` | v3.2 設定 → 服務：服務註冊表、插件生命週期、Profile 分層與 HMR 狀態，插件列開關（`GET /api/services`、`POST /api/services/plugin/toggle`、`POST /api/profile/reload`） |
-| `marked.min.js` / `hljs.*` / `katex.*` | 內附的 Markdown、語法高亮、TeX（vendored，勿改） |
-| `icons.svg` | 圖示 sprite |
-| `tests/` | 前端測試（Node 與真實瀏覽器） |
+| `index.html` | Single-page skeleton + script load order (the order is tested) |
+| `style.css` | All styles (including motion tokens, `.ref-think` reasoning block line wrapping) |
+| `tool_card.js` / `tool_text.js` | Tool card builder / tool row copy shared by live and replay |
+| `todo-panel.js` | Todo panel (the UI for `todo_write`) |
+| `subagent_group.js` | Grouped display for subagents (`spawn_agent`) |
+| `error_list.js` / `chart-block.js` | Error list / inline chart |
+| `workspace.js` / `workspace_bridge.js` / `workspace.css` | Workspace panel, in-page postMessage bridge, panel styles |
+| `ws-tabs.js` / `workbench.js` / `review.js` / `side-chat.js` / `canvas.js` | Tab geometry / workbench / review / side chat / canvas |
+| `sidebar-ia.js` / `close-rail.js` / `squircle.js` / `image-settings.js` / `boot-guard.js` | Sidebar / Close rail / rounded corners / image settings / startup watchdog |
+| `services-panel.js` | v3.2 Settings -> Services: service registry, plugin lifecycle, Profile layering and HMR state, plugin row toggles (`GET /api/services`, `POST /api/services/plugin/toggle`, `POST /api/profile/reload`) |
+| `marked.min.js` / `hljs.*` / `katex.*` | Bundled Markdown, syntax highlighting, TeX (vendored, do not modify) |
+| `icons.svg` | Icon sprite |
+| `tests/` | Frontend tests (Node and real browser) |
 
-## 禁區
+## No-go zones
 
-- 卡片／動效 token 與工具卡片進場動畫**不可改**（硬約束 I5）。
-- 使用者可見字串必須 `en` 與 `zh` 兩份都存在。
-- 靜態資源免 API token；一旦打 `/api/*` 要帶上 `window.__API_TOKEN__`。
-- 新增任何腳本／樣式：`index.html` + `close-gui/src/server.rs` 的 `EMBEDDED_ASSETS` +
-  `close-gui/tests/v105_static_assets.rs` 三處同時改，否則瀏覽器 401/404。
+- Card / motion tokens and the tool card enter animation **must not change** (hard constraint I5).
+- User-visible strings must come from the `en` catalogue (`lang/en.json`).
+- Static assets need no API token; any call to `/api/*` must carry `window.__API_TOKEN__`.
+- When adding any script or style: update `index.html`, `EMBEDDED_ASSETS` in `close-gui/src/server.rs` and
+  `close-gui/tests/v105_static_assets.rs` together, otherwise the browser gets 401/404.
 
-## 驗證
+## Verify
 
 ```bash
-cargo test -p close-gui        # 前端契約測試在 close-gui/tests
+cargo test -p close-gui        # frontend contract tests live in close-gui/tests
 ```

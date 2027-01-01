@@ -38,6 +38,50 @@ impl Picker {
     }
 }
 
+/// One row of a generic overlay list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListRow {
+    /// What the row stands for (a command id, a session id, a panel name).
+    pub id: String,
+    /// The short line the user reads.
+    pub label: String,
+    /// The longer line under it.
+    pub detail: String,
+}
+
+/// A generic overlay list: walk it with j/k, pick with Enter.
+///
+/// v5.3.1: the terminal had exactly one list overlay, and it was welded to
+/// `SessionRow`. The panel map (`/panels`) and the search results need the
+/// same walk-and-pick behaviour, so the list became generic instead of being
+/// copied twice.
+pub struct ListPicker {
+    pub rows: Vec<ListRow>,
+    pub sel: usize,
+}
+
+impl ListPicker {
+    pub fn new(rows: Vec<ListRow>) -> Self {
+        Self { rows, sel: 0 }
+    }
+
+    pub fn move_up(&mut self) {
+        if self.sel > 0 {
+            self.sel -= 1;
+        }
+    }
+
+    pub fn move_down(&mut self) {
+        if self.sel + 1 < self.rows.len() {
+            self.sel += 1;
+        }
+    }
+
+    pub fn selected(&self) -> Option<&ListRow> {
+        self.rows.get(self.sel)
+    }
+}
+
 /// What can be changed from the terminal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SettingKind {

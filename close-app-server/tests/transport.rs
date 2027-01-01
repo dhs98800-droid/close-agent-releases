@@ -127,7 +127,7 @@ async fn line_transport_keeps_multibyte_text_intact() {
     let msg = ServerMessage::MessageDelta {
         turn_id: "t-1".to_string(),
         seq: 1,
-        text: "你好，世界".to_string(),
+        text: "\u{4f60}\u{597d}\u{ff0c}\u{4e16}\u{754c}".to_string(),
     };
     transport.send(msg.clone()).await.expect("send");
     let bytes = transport.into_writer();

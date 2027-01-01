@@ -53,7 +53,7 @@
 //!
 //! A probe that could not answer does NOT change behaviour: Capabilities stays
 //! Unknown, Strategy keeps today's documented defaults, and the settings pane
-//! says 未探测 (see Capabilities::summary). The only thing a measurement may
+//! says unprobed (see Capabilities::summary). The only thing a measurement may
 //! REMOVE is a promise we cannot keep - the concurrency hint is dropped only
 //! when the endpoint PROVED it cannot emit two calls (see shape_prompt).
 
@@ -159,7 +159,7 @@ pub struct Capabilities {
     pub window: Option<u64>,
     pub window_source: WindowSource,
     /// True when the probe actually produced measurements. False means
-    /// 未探测: the caller must keep the conservative defaults.
+    /// unprobed: the caller must keep the conservative defaults.
     pub probed: bool,
     pub note: String,
     /// Unix seconds when the probe ran.
@@ -184,22 +184,22 @@ impl Default for Capabilities {
 
 impl Capabilities {
     /// The sentence the settings pane shows. It is built HERE (not in the web
-    /// layer) so the words 未探测 and every value are testable in Rust.
+    /// layer) so the word unprobed and every value are testable in Rust.
     pub fn summary(&self) -> String {
         if !self.probed {
             let why = if self.note.trim().is_empty() {
-                "还没有测量过这个端点".to_string()
+                "this endpoint has not been measured yet".to_string()
             } else {
                 self.note.trim().to_string()
             };
-            return format!("能力探测：未探测（{why}；并行工具与窗口按保守默认）");
+            return format!("Capability probe: unprobed ({why}; parallel tools and window use conservative defaults)");
         }
         let window = match self.window {
-            Some(w) => format!("{}（{}）", w, self.window_source.as_str()),
-            None => "未知".to_string(),
+            Some(w) => format!("{} ({})", w, self.window_source.as_str()),
+            None => "unknown".to_string(),
         };
         format!(
-            "能力探测：已探测 · 工具调用 {} · 并行工具 {} · 流式 {} · 推理参数 {} · 窗口 {}",
+            "Capability probe: probed - tool calls {} - parallel tools {} - streaming {} - reasoning parameter {} - window {}",
             self.tools.mark(),
             self.parallel_tools.mark(),
             self.streaming.mark(),
@@ -948,10 +948,10 @@ impl std::fmt::Display for SwitchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SwitchError::UnknownProfile(n) => {
-                write!(f, "模型档「{}」不存在（可能已被删除）；配置未改动", n)
+                write!(f, "Model profile '{}' does not exist (it may have been deleted); config unchanged", n)
             }
             SwitchError::NoEndpoint(n) => {
-                write!(f, "模型档「{}」没有可用的 base_url 或模型名；配置未改动", n)
+                write!(f, "Model profile '{}' has no usable base_url or model name; config unchanged", n)
             }
         }
     }
@@ -1066,7 +1066,7 @@ pub fn apply_and_verify(
         Verify::Reachable => return Ok(SwitchOutcome::Committed),
         Verify::Unreachable(why) => {
             return Ok(SwitchOutcome::CommittedUnverified(format!(
-                "端点暂时连不上（{}）。已保留所选档，会话上下文未动；网络恢复后下一次请求会重试",
+                "The endpoint is temporarily unreachable ({}). The selected profile was kept and the session context is untouched; the next request will retry once the network recovers",
                 why
             )))
         }
@@ -1077,12 +1077,12 @@ pub fn apply_and_verify(
         .previous
         .active_profile
         .clone()
-        .unwrap_or_else(|| "上一个档".to_string());
+        .unwrap_or_else(|| "previous profile".to_string());
     if rollback_switch(cfg, plan) {
-        Err(format!("{}；已回滚到「{}」，会话上下文未动", reason, back_to))
+        Err(format!("{}; rolled back to '{}', session context untouched", reason, back_to))
     } else {
         Err(format!(
-            "{}；未能回滚（验证期间发生了另一次切换），请重新选择模型档",
+            "{}; rollback failed (another switch happened during verification), please select a model profile again",
             reason
         ))
     }
@@ -1109,8 +1109,8 @@ impl Verify {
     pub fn reason(&self) -> String {
         match self {
             Verify::Reachable => String::new(),
-            Verify::Rejected(why) => format!("端点拒绝了这个请求（{}）", why),
-            Verify::Unreachable(why) => format!("端点无法连接（{}）", why),
+            Verify::Rejected(why) => format!("The endpoint rejected this request ({})", why),
+            Verify::Unreachable(why) => format!("The endpoint is unreachable ({})", why),
         }
     }
 }
@@ -1185,7 +1185,7 @@ mod tests {
     fn the_summary_says_unprobed_when_nothing_was_measured() {
         let c = Capabilities { note: "unreachable: connection refused".into(), ..Default::default() };
         let s = c.summary();
-        assert!(s.contains("未探测"), "{}", s);
+        assert!(s.contains("unprobed"), "{}", s);
         assert!(s.contains("connection refused"), "{}", s);
     }
 
@@ -1203,10 +1203,10 @@ mod tests {
             at: 1,
         };
         let s = c.summary();
-        assert!(s.contains("已探测"), "{}", s);
+        assert!(s.contains("probed"), "{}", s);
         assert!(s.contains("128000"), "{}", s);
         assert!(s.contains("endpoint"), "{}", s);
-        assert!(!s.contains("未探测"), "{}", s);
+        assert!(!s.contains("unprobed"), "{}", s);
     }
 
     #[test]

@@ -157,9 +157,10 @@ fn v104_context_windows_for_newly_adapted_families() {
 
 #[test]
 fn v104_vendor_registry_is_fully_labelled() {
+    // v5.3.1: the built-in English dictionary is web/lang/en.json (schema v1).
     // The popover groups profiles by vendor id and prints the label. A missing
     // `vendor.<id>` i18n key used to print the raw id ("modelbest").
-    let js = close_gui::server::app_js_source();
+    let js = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/lang/en.json")).expect("lang/en.json");
     let mut missing = Vec::new();
     for v in vendors::VENDORS {
         let key = format!("\"vendor.{}\":", v.id);
@@ -191,7 +192,7 @@ fn v104_gui_reads_the_vendor_catalog_instead_of_its_own_list() {
 fn v104_wire_catalog_reaches_the_gui() {
     // Every dialect the backend can report must have a dropdown label, or the
     // "Thinking format" select shows an empty option.
-    let js = close_gui::server::app_js_source();
+    let js = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/lang/en.json")).expect("lang/en.json");
     for name in thinking::wire_names() {
         if *name == "auto" || *name == "none" {
             continue;

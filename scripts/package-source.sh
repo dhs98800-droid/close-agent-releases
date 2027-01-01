@@ -85,10 +85,10 @@ rsync -a \
   --exclude 'docs/UX-GAP.md' \
   --exclude 'docs/samples/tui-sample*' \
   --exclude 'docs/samples/tui-wordmark*' \
-  --exclude '审查提示词-*.md' \
-  --exclude '先看这里-START-HERE.md' \
-  --exclude '填写指南-FILL-IN-GUIDE.md' \
-  --exclude '打包必讀-PACKAGING.md' \
+  --exclude 'REVIEW-PROMPT-*.md' \
+  --exclude 'START-HERE.md' \
+  --exclude 'FILL-IN-GUIDE.md' \
+  --exclude 'PACKAGING.md' \
   --exclude 'archive/' \
   --exclude 'novel/' \
   --exclude 'docs/REVIEW-*.md' \
@@ -111,7 +111,7 @@ import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
 KEEP = {
     "README.md", "CONTRIBUTING.md", "AGENT_ATLAS.md", "BUILD.md",
-    "docs/README.md", "docs/RELEASE-FORMAT.md", "docs/CHANGELOG-5.1.0.md", "docs/CHANGELOG-5.1.1.md", "docs/CHANGELOG-5.2.0.md", "docs/CHANGELOG-5.2.1.md", "docs/CHANGELOG-5.2.2.md", "docs/CHANGELOG-5.3.0.md", "docs/ATELIER.md", "NOTICE.md",
+    "docs/README.md", "docs/RELEASE-FORMAT.md", "docs/CHANGELOG-5.1.0.md", "docs/CHANGELOG-5.1.1.md", "docs/CHANGELOG-5.2.0.md", "docs/CHANGELOG-5.2.1.md", "docs/CHANGELOG-5.2.2.md", "docs/CHANGELOG-5.3.0.md", "docs/CHANGELOG-5.3.1.md", "docs/ATELIER.md", "NOTICE.md",
 }
 CJK = re.compile(r"[\u3400-\u9fff]")
 BRAND = re.compile(r"Anthropic|Claude|OpenAI|Gemini|DeepSeek|Qwen|Kimi|GLM|Codex", re.I)
@@ -134,10 +134,10 @@ print("pruned %d non-English or vendor-named doc(s) from the public source archi
 PY
 
 # ---- v1.1.22/v3.0.10: no review prompt survives the prune -------------------
-# rsync matches patterns byte-for-byte, and the Chinese prefix differs in
+# rsync matches patterns byte-for-byte, and a non-ASCII prefix differs in
 # Unicode normalisation between Finder/macOS (NFD) and this script (NFC).
 # v1.1.22 tried to bypass that with an explicit --include for a specific
-# 审查提示词-REVIEW-PROMPT-1.6.1.md file; that file does not exist in this tree
+# REVIEW-PROMPT-1.6.1.md file; that file does not exist in this tree
 # and the include contradicted NEUTRAL_BANNED below (any hit would fail the
 # package as non-neutral). The rule is now one-way: every review prompt and
 # changelog is excluded, and NEUTRAL_BANNED is the backstop.
@@ -146,7 +146,7 @@ PY
 # used to copy them INTO the package — which made the "neutral source archive"
 # carry a changelog and a review document. The rule now runs the other way:
 # the package must not contain any of them.
-NEUTRAL_BANNED='CHANGELOG|REVIEW-PROMPT|审查提示词|HANDOFF|先看这里'
+NEUTRAL_BANNED='CHANGELOG|REVIEW-PROMPT|HANDOFF|START-HERE'
 if ls "$STAGE/$NAME/" | grep -Eq "$NEUTRAL_BANNED"; then
   printf 'ERROR: the source package is not neutral; it carries:%s\n' \
     "$(ls "$STAGE/$NAME/" | grep -E "$NEUTRAL_BANNED" | tr '\n' ' ')" >&2

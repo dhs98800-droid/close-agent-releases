@@ -203,7 +203,7 @@ fn injection_4_a_real_write_refusal_fails_at_the_write() {
     let cause = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied")
         .to_string();
     assert!(
-        cause.to_ascii_lowercase().contains("permission denied") || cause.contains("只读"),
+        cause.to_ascii_lowercase().contains("permission denied") || cause.contains("\u{53ea}\u{8bfb}"),
         "a real refusal must say so: {cause}"
     );
     assert_failed(&cause, "write");
@@ -235,7 +235,7 @@ fn an_unknown_ending_is_never_reported_as_done() {
 /// The stage classifier is what makes the log line useful; pin every rung.
 #[test]
 fn every_stage_is_reachable_from_a_real_message() {
-    assert_eq!(failure_stage("上下文窗口装不下这一次请求，已停止"), "window");
+    assert_eq!(failure_stage("The context window cannot fit this request; stopped"), "window");
     assert_eq!(failure_stage("tool write_file panicked: boom"), "tool");
     assert_eq!(failure_stage("HTTP 429 Too Many Requests"), "provider");
     assert_eq!(failure_stage("Permission denied (os error 13)"), "write");
@@ -252,9 +252,12 @@ fn the_client_renders_a_failed_line_with_three_actions() {
     )
     .expect("app-tools.js");
     assert!(js.contains("terminal === \"failed\""), "no failed spec in outcomeSpec");
-    assert!(js.contains("本轮 · 失败"), "the closing line must say 本轮 · 失败");
+    assert!(
+        js.contains("Turn \u{b7} Failed"),
+        "the closing line must say which turn failed"
+    );
     assert!(js.contains("function failureSuggestion"), "a failure needs a next step");
-    for action in ["重试", "换模型", "看详情"] {
+    for action in ["Retry", "Switch model", "Details"] {
         assert!(js.contains(action), "missing action {action}");
     }
 }

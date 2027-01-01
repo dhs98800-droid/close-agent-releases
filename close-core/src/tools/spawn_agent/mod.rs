@@ -320,7 +320,7 @@ fn run_sub_agent_inner(
 // v3.0 R8-F3: finished sub-agents outlive the live store.
 //
 // The live store is process memory and drops a finished entry after 15
-// minutes, so 已完成 emptied itself while the user was still reading it, and a
+// minutes, so Completed emptied itself while the user was still reading it, and a
 // restart lost the list entirely. One JSON line per finished sub-agent is the
 // smallest thing that makes the list true across both — and it is what the
 // 37-row paging case is measured on.
@@ -331,7 +331,7 @@ const HISTORY_FILE: &str = "subagents.jsonl";
 /// A bounded log: this is a reading list, not an audit trail.
 const HISTORY_CAP: usize = 200;
 
-/// v3.0.3 R27: one writer at a time. Appends and the user's 清除 both rewrite
+/// v3.0.3 R27: one writer at a time. Appends and the user's Clear both rewrite
 /// this file; without the lock a sub-agent that finished between the read and
 /// the atomic rename would lose its record.
 static HISTORY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -171,7 +171,7 @@ fn a_late_keychain_answer_does_not_flip_the_state() {
     assert!(
         cfg.key_errors
             .iter()
-            .any(|e| e.contains("钥匙串") && !e.contains("设置 → 安全")),
+            .any(|e| e.contains("keychain") && !e.contains("Settings -> Security")),
         "the settings pane must get the level-two sentence: {:?}",
         cfg.key_errors
     );
@@ -191,7 +191,7 @@ fn a_late_keychain_answer_does_not_flip_the_state() {
 }
 
 /// State M after the user unlocks: one retry, and the very first load
-/// afterwards carries the key (the "第一次请求即成功" criterion).
+/// afterwards carries the key (the "first request succeeds" criterion).
 #[test]
 fn after_the_keychain_answers_the_first_load_has_the_key() {
     let _guard = serial();
@@ -344,9 +344,9 @@ fn a_config_save_survives_a_hanging_keychain_and_keeps_the_plaintext() {
     );
     assert!(
         warnings.iter().any(|w| {
-            w.contains("钥匙串不可用")
-                && w.contains("key 仍在配置文件里")
-                && w.contains("迁移到钥匙串")
+            w.contains("OS keychain unavailable")
+                && w.contains("stays in config.toml")
+                && w.contains("mode 0600")
         }),
         "the caller must get the sentence the pane shows: {warnings:?}"
     );

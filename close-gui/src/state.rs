@@ -114,6 +114,46 @@ pub struct AssetToken {
 pub const ASSET_TOKEN_TTL: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Shared state for the server and the runtime worker.
+/// v5.3.1: the last Cruise chain outcome kept for one conversation, so a
+/// freshly opened window still shows why the chain ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CruiseLastOutcome {
+    /// Stable machine-readable code: "completed", "no_progress",
+    /// "max_continuations", "token_budget", "failed", "blocked", "cancelled",
+    /// "stopped", "worker_unavailable".
+    pub code: String,
+    /// Guardrail sentence (English ASCII) when there is one.
+    pub message: Option<String>,
+    /// Automatic rounds started in that chain.
+    pub round: u32,
+}
+
+/// v5.3.1: one conversation's Cruise state as the REST API and the UI see it.
+#[derive(Debug, Clone)]
+pub struct CruiseStatus {
+    pub enabled: bool,
+    /// "off" | "on" (armed) | "cruising" | "paused".
+    pub phase: &'static str,
+    /// Automatic round in flight right now (0 when not cruising).
+    pub round: u32,
+    /// Rounds of the last or current chain.
+    pub last_round: u32,
+    pub stalls: u32,
+    pub tokens_used: u64,
+    pub elapsed_secs: u64,
+    pub last: Option<CruiseLastOutcome>,
+}
+
+/// v5.3.1: the Cruise guardrails in force right now, read from the same
+/// [tools] cruise_* settings the terminal worker reads. Cached per process by
+/// Config::load_user_config, so reading it at each round boundary is cheap.
+pub fn cruise_limits_now() -> close_core::cruise::CruiseLimits {
+    close_core::config::Config::load_user_config()
+        .unwrap_or_else(|_| close_core::config::Config::load_auto())
+        .tools
+        .cruise_limits()
+}
+
 pub struct ServerState {
     pub event_tx: broadcast::Sender<AgentEvent>,
     pub command_tx: mpsc::UnboundedSender<AgentCommand>,
@@ -166,6 +206,13 @@ pub struct ServerState {
     /// P28: per-session reasoning override (None = follow profile resolution).
     /// The chat header toggle writes here; the next task run consumes it.
     pub session_reasoning: Arc<Mutex<HashMap<String, Option<bool>>>>,
+    /// v5.3.1: task ids scheduled as synthetic Cruise continuations. A Chat
+    /// command carrying one of these ids is dropped (never queued as a steer)
+    /// when Cruise was switched off or the session became busy.
+    ///
+    /// The chain itself (round, stalls, tokens, elapsed, last outcome) is
+    /// persisted in the `cruise_chains` table; there is no second copy here.
+    pub cruise_pending: Arc<Mutex<std::collections::HashSet<String>>>,
     /// v3.0.6: `session id -> the tool names whose schemas are already loaded`.
     ///
     /// The GUI builds one `Agent` per turn, so the Agent's own `loaded_tools`
@@ -213,9 +260,14 @@ impl ServerState {
         // On startup, load the most recently updated session (if any).
         let active = db.list_sessions()?.into_iter().next().map(|s| s.id).unwrap_or_default();
         // I5: no approval survives a restart. Rewrite any row a previous
-        // process left waiting; the card then says "已失效（重启）".
+        // process left waiting; the card then says "expired (restart)".
         if let Err(e) = db.invalidate_stale_approvals() {
             tracing::warn!(error = %e, "failed to invalidate stale approvals");
+        }
+        // v5.3.1: a Cruise round that was running when the process died was
+        // not a user choice; it becomes a paused chain the user can resume.
+        if let Err(e) = db.recover_cruise_chains() {
+            tracing::warn!(error = %e, "failed to recover running Cruise chains");
         }
         Ok(Self {
             event_tx,
@@ -230,6 +282,7 @@ impl ServerState {
             active_tools: Arc::new(Mutex::new(HashMap::new())),
             session_reasoning: Arc::new(Mutex::new(HashMap::new())),
             session_loaded_tools: Arc::new(Mutex::new(HashMap::new())),
+            cruise_pending: Arc::new(Mutex::new(std::collections::HashSet::new())),
             running_turns: Arc::new(Mutex::new(HashMap::new())),
             workspace: Arc::new(crate::workspace::WorkspaceRuntime::new()),
             update: close_core::update::Service::new(close_core::update::UpdatePaths::global()),
@@ -260,6 +313,9 @@ impl ServerState {
         if let Err(e) = db.invalidate_stale_approvals() {
             tracing::warn!(error = %e, "failed to invalidate stale approvals");
         }
+        if let Err(e) = db.recover_cruise_chains() {
+            tracing::warn!(error = %e, "failed to recover running Cruise chains");
+        }
         let state = Self {
             event_tx,
             command_tx,
@@ -273,6 +329,7 @@ impl ServerState {
             active_tools: Arc::new(Mutex::new(HashMap::new())),
             session_reasoning: Arc::new(Mutex::new(HashMap::new())),
             session_loaded_tools: Arc::new(Mutex::new(HashMap::new())),
+            cruise_pending: Arc::new(Mutex::new(std::collections::HashSet::new())),
             running_turns: Arc::new(Mutex::new(HashMap::new())),
             workspace: Arc::new(crate::workspace::WorkspaceRuntime::new()),
             update: close_core::update::Service::new(close_core::update::UpdatePaths::global()),
@@ -302,6 +359,9 @@ impl ServerState {
     pub fn headless(db: Db) -> Self {
         let (event_tx, _event_rx) = broadcast::channel(256);
         let (command_tx, _command_rx) = mpsc::unbounded_channel();
+        if let Err(e) = db.recover_cruise_chains() {
+            tracing::warn!(error = %e, "failed to recover running Cruise chains");
+        }
         Self {
             event_tx,
             command_tx,
@@ -315,6 +375,7 @@ impl ServerState {
             active_tools: Arc::new(Mutex::new(HashMap::new())),
             session_reasoning: Arc::new(Mutex::new(HashMap::new())),
             session_loaded_tools: Arc::new(Mutex::new(HashMap::new())),
+            cruise_pending: Arc::new(Mutex::new(std::collections::HashSet::new())),
             running_turns: Arc::new(Mutex::new(HashMap::new())),
             workspace: Arc::new(crate::workspace::WorkspaceRuntime::new()),
             update: close_core::update::Service::new(close_core::update::UpdatePaths::global()),
@@ -613,6 +674,294 @@ impl ServerState {
         self.steer_queue.lock().retain(|m| m.session != session);
         self.session_reasoning.lock().remove(session);
         self.session_loaded_tools.lock().remove(session);
+        let _ = self.db.clear_cruise_chain(session);
+    }
+
+    /// v5.3.1: a real user message starts a new Cruise chain: guard counters
+    /// reset and the previous outcome line is retired. The on/off switch is
+    /// untouched.
+    pub fn cruise_guard_reset(&self, session: &str) {
+        if session.is_empty() {
+            return;
+        }
+        if self.db.session_cruise(session).unwrap_or(false) {
+            self.cruise_save_chain(session, &crate::db::CruiseChainRow::default());
+            // Tell every window the previous outcome line (for example
+            // "Task finished") belongs to the old chain and is now retired.
+            self.broadcast(AgentEvent::CruiseStateChanged {
+                session_id: session.to_string(),
+                enabled: true,
+                phase: "on".to_string(),
+                reason: None,
+                reason_code: Some("new_task".to_string()),
+                round: 0,
+                tokens_used: 0,
+                elapsed_secs: 0,
+            });
+        } else {
+            let _ = self.db.clear_cruise_chain(session);
+        }
+    }
+
+    fn cruise_chain_or_default(&self, session: &str) -> crate::db::CruiseChainRow {
+        self.db
+            .cruise_chain(session)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    fn cruise_save_chain(&self, session: &str, row: &crate::db::CruiseChainRow) {
+        if let Err(e) = self.db.set_cruise_chain(session, row) {
+            tracing::warn!(session = %session, error = %e, "failed to persist Cruise chain");
+        }
+    }
+
+    /// v5.3.1: ask the core Cruise state machine (decide_round) what a
+    /// settled round means, then write the chain record back: state, stop
+    /// reason, note and the guard counters (rounds, stalls, tokens, elapsed).
+    pub fn cruise_decide_round(
+        &self,
+        session: &str,
+        limits: &close_core::cruise::CruiseLimits,
+        facts: &close_core::cruise::CruiseRoundFacts,
+    ) -> close_core::cruise::CruiseRoundResult {
+        let mut row = self.cruise_chain_or_default(session);
+        let mut guard = close_core::cruise::CruiseGuard {
+            continuations: row.round,
+            stalls: row.stalls,
+            tokens_used: row.tokens_used,
+            elapsed_ms: row.elapsed_ms,
+        };
+        let result = close_core::cruise::decide_round(&mut guard, limits, facts);
+        row.round = guard.continuations;
+        row.stalls = guard.stalls;
+        row.tokens_used = guard.tokens_used;
+        row.elapsed_ms = guard.elapsed_ms;
+        row.state = result.state.as_wire().to_string();
+        row.stop_code = result.stop_reason.map(|r| r.as_wire().to_string());
+        row.stop_message = if result.note.trim().is_empty() {
+            None
+        } else {
+            Some(result.note.clone())
+        };
+        self.cruise_save_chain(session, &row);
+        result
+    }
+
+    /// v5.3.1: announce the outcome of decide_round to every window:
+    /// CruiseCompleted for a finished chain (state idle), or a paused
+    /// CruiseStateChanged with the core stop reason and note.
+    pub fn cruise_announce_round_result(
+        &self,
+        session: &str,
+        result: &close_core::cruise::CruiseRoundResult,
+    ) {
+        if session.is_empty() {
+            return;
+        }
+        let st = self.cruise_status(session);
+        if result.state == close_core::cruise::CruiseChainState::Idle {
+            self.broadcast(AgentEvent::CruiseCompleted {
+                session_id: session.to_string(),
+                round: st.last_round,
+                reason: Some(result.note.clone()),
+                stop_reason: result.stop_reason.map(|r| r.as_wire().to_string()),
+                tokens_used: st.tokens_used,
+                elapsed_secs: st.elapsed_secs,
+            });
+        } else if result.state == close_core::cruise::CruiseChainState::Paused {
+            self.broadcast(AgentEvent::CruiseStateChanged {
+                session_id: session.to_string(),
+                enabled: true,
+                phase: "paused".to_string(),
+                reason: Some(result.note.clone()),
+                reason_code: result.stop_reason.map(|r| r.as_wire().to_string()),
+                round: st.last_round,
+                tokens_used: st.tokens_used,
+                elapsed_secs: st.elapsed_secs,
+            });
+        }
+    }
+
+    /// v5.3.1: true while an automatic Cruise round is running.
+    pub fn cruise_chain_running(&self, session: &str) -> bool {
+        self.cruise_chain_or_default(session).state == "running"
+    }
+
+    /// v5.3.1: true while the chain is paused (a queued synthetic continuation
+    /// must be dropped instead of starting a round).
+    pub fn cruise_chain_paused(&self, session: &str) -> bool {
+        self.cruise_chain_or_default(session).state == "paused"
+    }
+
+    /// v5.3.1: switch Cruise on for a session (persisted, fresh chain) and
+    /// tell every connected window.
+    pub fn cruise_enable(&self, session: &str) {
+        if session.is_empty() {
+            return;
+        }
+        if let Err(e) = self.db.set_session_cruise(session, true) {
+            tracing::warn!(session = %session, error = %e, "failed to persist Cruise flag");
+        }
+        self.cruise_save_chain(session, &crate::db::CruiseChainRow::default());
+        self.broadcast(AgentEvent::CruiseStateChanged {
+            session_id: session.to_string(),
+            enabled: true,
+            phase: "on".to_string(),
+            reason: None,
+            reason_code: None,
+            round: 0,
+            tokens_used: 0,
+            elapsed_secs: 0,
+        });
+    }
+
+    /// v5.3.1: switch Cruise off on purpose (persisted, chain dropped) and
+    /// tell every connected window. Nothing is resumable after this.
+    pub fn cruise_turn_off(&self, session: &str) {
+        if session.is_empty() {
+            return;
+        }
+        if let Err(e) = self.db.set_session_cruise(session, false) {
+            tracing::warn!(session = %session, error = %e, "failed to persist Cruise flag");
+        }
+        let _ = self.db.clear_cruise_chain(session);
+        self.broadcast(AgentEvent::CruiseStateChanged {
+            session_id: session.to_string(),
+            enabled: false,
+            phase: "off".to_string(),
+            reason: None,
+            reason_code: Some("turned_off".to_string()),
+            round: 0,
+            tokens_used: 0,
+            elapsed_secs: 0,
+        });
+    }
+
+    /// v5.3.1: pause the chain (keeps Cruise on, resumable) with a visible
+    /// reason, persist it, and announce it. No automatic round starts while
+    /// paused. Used for GUI environment reasons (busy, worker unavailable)
+    /// and the Stop gesture; model/runtime reasons come from decide_round.
+    pub fn cruise_pause(&self, session: &str, code: &str, message: Option<&str>) {
+        if session.is_empty() || !self.db.session_cruise(session).unwrap_or(false) {
+            return;
+        }
+        let mut row = self.cruise_chain_or_default(session);
+        row.state = "paused".to_string();
+        row.stop_code = Some(code.to_string());
+        row.stop_message = message
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty());
+        self.cruise_save_chain(session, &row);
+        self.broadcast(AgentEvent::CruiseStateChanged {
+            session_id: session.to_string(),
+            enabled: true,
+            phase: "paused".to_string(),
+            reason: row.stop_message.clone(),
+            reason_code: Some(code.to_string()),
+            round: row.round,
+            tokens_used: row.tokens_used,
+            elapsed_secs: row.elapsed_ms / 1000,
+        });
+    }
+
+    /// v5.3.1: the Stop gesture while a Cruise round is live pauses the chain
+    /// instead of switching the mode off, so the user can resume it. The
+    /// reason code is the core wire name cancelled. On an idle armed session
+    /// there is nothing to pause and the mode is left on.
+    pub fn cruise_pause_on_stop(&self, session: &str) {
+        if session.is_empty() || !self.db.session_cruise(session).unwrap_or(false) {
+            return;
+        }
+        let running = self.cruise_chain_running(session) || self.turn_running(session);
+        if !running {
+            return;
+        }
+        self.cruise_pause(
+            session,
+            close_core::cruise::CruiseStopReason::Cancelled.as_wire(),
+            Some("Cruise paused: you stopped the turn. Send a message or /cruise resume to continue."),
+        );
+    }
+
+    /// v5.3.1: start a fresh resumable chain (paused/armed/idle -> running).
+    /// The guard starts at zero: the resumed Continue round is a new chain
+    /// over the same conversation and does not consume an automatic-round
+    /// slot (the first automatic continuation after it is round 1).
+    pub fn cruise_resume(&self, session: &str) -> anyhow::Result<()> {
+        if let Err(e) = self.db.set_session_cruise(session, true) {
+            tracing::warn!(session = %session, error = %e, "failed to persist Cruise flag");
+        }
+        let row = crate::db::CruiseChainRow {
+            state: "running".to_string(),
+            stop_code: None,
+            stop_message: None,
+            round: 0,
+            stalls: 0,
+            tokens_used: 0,
+            elapsed_ms: 0,
+        };
+        self.db.set_cruise_chain(session, &row)?;
+        Ok(())
+    }
+
+    /// v5.3.1: one conversation's Cruise state as the REST API and the UI read
+    /// it: persisted on/off, live chain phase, round, guard usage and the last
+    /// chain outcome.
+    pub fn cruise_status(&self, session: &str) -> CruiseStatus {
+        let enabled = self.db.session_cruise(session).unwrap_or(false);
+        let row = self.cruise_chain_or_default(session);
+        let phase = if !enabled {
+            "off"
+        } else if row.state == "running" {
+            "cruising"
+        } else if row.state == "paused" {
+            "paused"
+        } else {
+            "on"
+        };
+        let round = if enabled && row.state == "running" {
+            row.round
+        } else {
+            0
+        };
+        let last = row.stop_code.as_ref().map(|code| CruiseLastOutcome {
+            code: code.clone(),
+            message: row.stop_message.clone(),
+            round: row.round,
+        });
+        CruiseStatus {
+            enabled,
+            phase,
+            round,
+            last_round: row.round,
+            stalls: row.stalls,
+            tokens_used: row.tokens_used,
+            elapsed_secs: row.elapsed_ms / 1000,
+            last,
+        }
+    }
+
+    /// v5.3.1: remember a task id as a synthetic Cruise continuation, so the
+    /// Chat arm can drop it instead of steering it when Cruise is off/busy.
+    pub fn mark_cruise_pending(&self, task_id: &str) {
+        self.cruise_pending.lock().insert(task_id.to_string());
+    }
+
+    /// True exactly once for a marked synthetic task id.
+    pub fn take_cruise_pending(&self, task_id: &str) -> bool {
+        self.cruise_pending.lock().remove(task_id)
+    }
+
+    /// Drop a pending marker (the command channel refused the command).
+    pub fn clear_cruise_pending(&self, task_id: &str) {
+        self.cruise_pending.lock().remove(task_id);
+    }
+
+    /// v5.3.1: the scopes of every conversation with a live turn right now.
+    pub fn running_scopes(&self) -> Vec<String> {
+        self.running_turns.lock().keys().cloned().collect()
     }
 
     /// v4.3.0: drop every queued steer message for one conversation (without
@@ -653,7 +1002,7 @@ impl ServerState {
                 // bare warn! left them watching a reply that a reload drops.
                 tracing::error!(session = %session, role = %role, error = %e, "failed to persist message");
                 self.report_write_failure(&format!(
-                    "这条消息没有写进本地数据库（{e}）：刷新后它不会出现在对话里。磁盘空间或数据库锁可能是原因。"
+                    "This message was not written to the local database ({e}): it will not appear in the conversation after a refresh. Disk space or a database lock may be the cause."
                 ));
                 0
             }
@@ -703,7 +1052,7 @@ impl ServerState {
                 // surfaced HERE, once, as a visible event.
                 tracing::error!(session = %session, role = %role, error = %e, "failed to persist message");
                 self.report_write_failure(&format!(
-                    "这条消息没有写进本地数据库（{e}）：刷新后它不会出现在对话里。磁盘空间或数据库锁可能是原因。"
+                    "This message was not written to the local database ({e}): it will not appear in the conversation after a refresh. Disk space or a database lock may be the cause."
                 ));
                 0
             }
@@ -847,7 +1196,7 @@ impl ServerState {
                 // the next reload with nothing said.
                 tracing::error!(session = %session, tool = %tool_name, error = %e, "failed to persist tool start");
                 self.report_write_failure(&format!(
-                    "这条工具记录没有写进本地数据库（{e}）：刷新后它不会出现在对话里。磁盘空间或数据库锁可能是原因。"
+                    "This tool record was not written to the local database ({e}): it will not appear in the conversation after a refresh. Disk space or a database lock may be the cause."
                 ));
                 0
             }

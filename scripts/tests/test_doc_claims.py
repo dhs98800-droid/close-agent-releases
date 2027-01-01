@@ -38,7 +38,7 @@ SOURCES = [
     # v3.0.6 (DOC-001): the two documents that described the ZIP contents, and
     # that the Ollama contradiction lived in while the gate looked past them.
     "docs/DEPENDENCIES.md",
-    "打包必讀-PACKAGING.md",
+    "PACKAGING.md",
     # v3.1.x (G05): living user docs and the search implementation the parity
     # row must agree with.
     "docs/USER_MANUAL.md",
@@ -103,7 +103,7 @@ class DocClaimsGate(unittest.TestCase):
     def test_a_sandbox_claim_the_default_build_cannot_honour_turns_it_red(self):
         install = self.tmp / "docs/v3/INSTALL.md"
         install.write_text(
-            "# Close Agent\n\n## 已知限制\n\n- 只有 macOS 有真沙箱；Linux / Windows 仅路径白名单。\n",
+            "# Close Agent\n\n## Known limitations\n\n- Only macOS has a real sandbox; Linux / Windows have a path allowlist only.\n",
             encoding="utf-8",
         )
         code, report = run_gate(self.tmp)

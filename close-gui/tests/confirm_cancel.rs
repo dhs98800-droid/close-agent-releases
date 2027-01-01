@@ -127,7 +127,7 @@ impl ModelProvider for AskOnceProvider {
                 tool_calls: vec![ModelToolCall {
                     id: "ask-1".into(),
                     name: "ask_user".into(),
-                    arguments: serde_json::json!({"question": "要覆盖旧文件吗？"}),
+                    arguments: serde_json::json!({"question": "\u{8981}\u{8986}\u{76d6}\u{65e7}\u{6587}\u{4ef6}\u{5417}\u{ff1f}"}),
                     signature: None,
                 }],
                 usage: None,
@@ -687,6 +687,7 @@ async fn a_restart_invalidates_an_awaiting_row() {
         args_summary: "a.txt".into(),
         preview: close_core::confirm::ConfirmPreview::default(),
         risk_class: Some("deletion".into()),
+        risk_explanation: close_core::safety::risk_explanation("deletion").to_string(),
         expires_at: close_core::approval::now_secs() + 60,
         expires_at_iso: String::new(),
     };

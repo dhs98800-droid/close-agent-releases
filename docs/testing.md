@@ -27,7 +27,7 @@ state; CI does the same.
 | Tree map | `python3 scripts/map-check.py .` | `AGENT_ATLAS.md` matches crates, tools and paths |
 | Workflow audit | `python3 scripts/workflow-audit.py .` | Workflows parse, are documented, and reference existing paths |
 | Local-only audit | `python3 scripts/local-only-audit.py .` | No accounts, remote sync, provider-exclusive remote channels, or remote extension-store references on user-facing surfaces |
-| Bilingual docs | `python3 scripts/i18n-docs-check.py .` | Every in-scope doc has en/zh pair, matching structure and hashes |
+| English-only check | `python3 scripts/english-only-check.py .` | No self-authored file carries text from a non-Latin writing system, no bilingual document layout (`*.zh.md`, `*.i18n.yaml`) comes back, and the locale manifest declares one locale (the bilingual-docs gate was retired in v5.3.1) |
 | Pin rule | `python3 scripts/check-pin.py --self-test` | The pin gate refuses unpinned resources and accepts pinned ones |
 | Runtime locks | `python3 scripts/generate-runtime-lock.py --verify` | Locks match the manifest |
 | Source package | `bash scripts/package-source.sh /tmp/pkg` then `python3 scripts/verify-source-package.py /tmp/pkg/Close-Agent-Source-*.zip` | Neutral ZIP layout and no leaked binaries/secrets |

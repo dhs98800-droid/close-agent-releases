@@ -1,4 +1,4 @@
-//! v5.0.0 — `close super`: the local Atelier (工坊范式) P0 slice, end to end.
+//! v5.0.0 — `close super`: the local Atelier ("workshop paradigm") P0 slice, end to end.
 //!
 //! Drives the real `close` binary against an isolated data root and a scripted
 //! loopback OpenAI-compatible endpoint. No GUI process exists in these tests:

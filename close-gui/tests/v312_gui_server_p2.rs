@@ -916,7 +916,7 @@ async fn push_history_write_failure_alerts_the_user() {
     let (task_id, message) = expect_error_event(&mut rx);
     assert!(task_id.is_none());
     assert!(
-        message.contains("数据库"),
+        message.contains("local database"),
         "user-facing failure must explain the write did not land: {message}"
     );
 }
@@ -937,7 +937,7 @@ async fn push_history_tool_start_write_failure_alerts_the_user() {
     let (task_id, message) = expect_error_event(&mut rx);
     assert!(task_id.is_none());
     assert!(
-        message.contains("数据库"),
+        message.contains("local database"),
         "user-facing failure must explain the tool row did not land: {message}"
     );
 }

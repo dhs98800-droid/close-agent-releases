@@ -65,7 +65,7 @@ pub fn start_server_with(opts: BootOptions) -> anyhow::Result<(u16, String)> {
     // read the keychain yet. After an ad-hoc re-sign the Keychain ACL no longer
     // matches the binary, and SecKeychainFindGenericPassword parks in a hidden
     // authorization prompt: the window never appeared and no port was bound.
-    // Everything below therefore runs with keys unresolved ("正在读取钥匙串…"),
+    // Everything below therefore runs with keys unresolved ("reading keychain..."),
     // and the prewarm after the runtime starts fills them in.
     close_core::config::defer_key_resolution();
 
@@ -76,7 +76,7 @@ pub fn start_server_with(opts: BootOptions) -> anyhow::Result<(u16, String)> {
     // v3.0 R14-K: the R13-B migration used to run HERE, before the first config
     // read. It writes to the keychain, so on a re-signed build it was the first
     // thing to hang — the startup freeze this release fixes. Migration is now an
-    // explicit user action: 设置 → 安全 → POST /api/settings/keyring/migrate.
+    // explicit user action: Settings -> Security -> POST /api/settings/keyring/migrate.
 
     // P33: first-run setup — write ~/.close-code/config.toml with the default
     // DeepSeek provider if no config exists, so a clean install works out of

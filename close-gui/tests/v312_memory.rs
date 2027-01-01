@@ -182,12 +182,13 @@ async fn memory_http_api_lists_adds_searches_and_deletes() {
 }
 
 #[test]
-fn memory_panel_is_embedded_and_wired_into_settings_with_both_languages() {
+fn memory_panel_is_embedded_and_wired_into_settings_with_the_english_dictionary() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let index = std::fs::read_to_string(root.join("web/index.html")).unwrap();
-    // v4.0.0: the UI string catalog lives in i18n-core.js after the
-    // eng-depth nine-locale split; the en + zh keys are still asserted.
-    let core = std::fs::read_to_string(root.join("web/i18n-core.js")).unwrap();
+    // The GUI ships one English dictionary; the memory labels live in it.
+    let dict_src = std::fs::read_to_string(root.join("web/lang/en.json")).unwrap();
+    let dict: serde_json::Value = serde_json::from_str(&dict_src).expect("en.json parses");
+    let core = dict["strings"].as_object().expect("strings object");
     let panel = std::fs::read_to_string(root.join("web/memory-panel.js")).unwrap();
     let server = std::fs::read_to_string(root.join("src/server.rs")).unwrap();
 
@@ -199,9 +200,22 @@ fn memory_panel_is_embedded_and_wired_into_settings_with_both_languages() {
     assert!(panel.contains("/api/memory") && panel.contains("/api/memory/delete"));
     assert!(server.contains("path: \"/memory-panel.js\""));
     assert!(server.contains("include_str!(\"../web/memory-panel.js\")"));
-    assert_eq!(core.matches("\"settings.memory\"").count(), 2, "en + zh label");
-    assert!(core.contains("\"memory.title\": \"长期记忆\"") && core.contains("\"memory.title\": \"Long-term memory\""));
-    assert!(core.contains("memory_write / memory_search"));
+    assert_eq!(
+        core.get("settings.memory").and_then(|v| v.as_str()),
+        Some("Memory"),
+        "the settings tab label"
+    );
+    assert_eq!(
+        core.get("memory.title").and_then(|v| v.as_str()),
+        Some("Long-term memory"),
+        "the memory pane title"
+    );
+    assert!(
+        core.get("memory.subtitle")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s.contains("memory_write / memory_search")),
+        "the memory hint must name the tools"
+    );
     assert!(panel.contains("/api/memory"));
     assert!(panel.contains("typeof isImeEvent === \"function\""));
     assert!(!panel.trim().is_empty());

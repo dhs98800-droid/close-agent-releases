@@ -64,6 +64,31 @@ impl FallbackDecision {
     }
 }
 
+/// The deterministic answer for one call, with NO model involved.
+///
+/// Returns the category when the table ALLOWS the call ("read_only",
+/// "cheap_low", "dev_command", "local_mutation"). `None` means the table has
+/// no opinion about this call, or places it as risky: only then does a judge
+/// model have to be asked.
+///
+/// v5.3.1: the gate asks this BEFORE the judge. The judge is the same model
+/// the turn is already calling, so on a slow or remote endpoint every ordinary
+/// command used to pay the full `judge_timeout_ms` deadline (2 s by default)
+/// before the table produced the very answer the fast path gives instantly.
+/// A call the table places as a local, in-workspace mutation is exactly the
+/// call the table's own timeout fallback already allows, so the fast path
+/// removes the wait without widening what runs: a dangerous verb, an outside
+/// path, a redirection or an unknown verb still returns `None` and still goes
+/// to the judge and then to the user's approval card.
+pub fn table_allows(tool: &str, args: &Value, cwd: &str) -> Option<&'static str> {
+    let decision = fallback_decide(tool, args, cwd);
+    if decision.verdict == FallbackVerdict::Allow {
+        Some(decision.category)
+    } else {
+        None
+    }
+}
+
 /// Decide one call from the deterministic tables alone.
 pub fn fallback_decide(tool: &str, args: &Value, cwd: &str) -> FallbackDecision {
     if crate::safety::risk_class(tool, args, cwd).is_some() {
@@ -178,7 +203,7 @@ fn segment_is_local_mutation(segment: &str, cwd: &str) -> bool {
     if dev_segment_has_escape(&lower) {
         return false;
     }
-    // "按目标路径判档": a mutation aimed at a path outside the workspace is not a
+    // "decided by target path": a mutation aimed at a path outside the workspace is not a
     // workspace edit; `/dev/null` is the one harmless exception.
     for token in segment.split_whitespace() {
         let t = token.trim_matches(|c| c == '"' || c == '\'' || c == ',');
@@ -269,7 +294,11 @@ fn normalized_absolute(path: &str) -> Vec<String> {
 /// Is `path` the same as, or below, `root`? Both are normalised lexically
 /// first, so `/ws/../../evil` is NOT inside `/ws`.
 fn path_is_inside(path: &str, root: &str) -> bool {
-    if root.is_empty() {
+    // v5.3.1: a relative root ("." or "sub") proves nothing about an absolute
+    // path; treating it as the filesystem root (normalized_absolute(".") is
+    // empty) made every /tmp path look "inside the workspace". Only a real
+    // absolute workspace root can contain an absolute path.
+    if root.is_empty() || !is_absolute_path_token(root) {
         return false;
     }
     let root_norm = normalized_absolute(root);

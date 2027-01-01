@@ -25,14 +25,14 @@ python3 scripts/platform-audit.py .
 python3 scripts/doc-claims.py .
 python3 scripts/map-check.py .
 python3 scripts/workflow-audit.py .
-python3 scripts/i18n-docs-check.py .
+python3 scripts/english-only-check.py .
 python3 scripts/check-pin.py --self-test
 
 # CLI/TUI and GUI unit + integration tests (isolated data dirs)
 CLOSE_CODE_DATA_DIR=/tmp/close-iso/data CLOSE_CODE_HOME=/tmp/close-iso/home \
-  cargo test -p close-cli --test v320_cli_i18n -- --test-threads=1
+  cargo test -p close-cli --test v531_lang_cli -- --test-threads=1
 CLOSE_CODE_DATA_DIR=/tmp/close-iso/data CLOSE_CODE_HOME=/tmp/close-iso/home \
-  cargo test -p close-gui --test v320_i18n_locales -- --test-threads=1
+  cargo test -p close-gui --test v531_i18n_api -- --test-threads=1
 ```
 
 The unified build entry points are `build.sh` (macOS/Linux) and `build.ps1`
@@ -58,18 +58,15 @@ The unified build entry points are `build.sh` (macOS/Linux) and `build.ps1`
 
 ## Documentation
 
-Documents under the bilingual contract are pairs: `foo.md`, `foo.zh.md` and
-`foo.i18n.yaml` in the same directory. The scope is `docs/i18n/scope.txt`.
-After editing either side run:
+The project is English-only: there are no translated document pairs and no
+`*.zh.md` / `*.i18n.yaml` files. After editing documentation run:
 
 ```bash
-python3 scripts/i18n-docs-check.py . --write
-python3 scripts/i18n-docs-check.py .
+python3 scripts/english-only-check.py .
 ```
 
-`--write` refreshes the per-section hashes in `.i18n.yaml`; the diff is the
-reviewable act of confirming that both languages say the same thing. Code blocks
-and link targets must be identical in both files.
+The interface language is still replaceable at runtime through the dictionary
+interface described in `docs/i18n.md`.
 
 ## Contributor License Agreement (ICLA)
 

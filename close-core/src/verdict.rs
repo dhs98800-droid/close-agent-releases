@@ -82,8 +82,8 @@ fn marker_shape(line: &str) -> String {
             continue;
         }
         let c = match ch {
-            '\u{FF3B}' | '\u{3010}' => '[', // full-width [ / CJK 【
-            '\u{FF3D}' | '\u{3011}' => ']', // full-width ] / CJK 】
+            '\u{FF3B}' | '\u{3010}' => '[', // full-width [ / CJK bracket
+            '\u{FF3D}' | '\u{3011}' => ']', // full-width ] / CJK bracket
             _ => ch,
         };
         out.push(c.to_ascii_lowercase());
@@ -198,7 +198,7 @@ mod tests {
             ("[done]", CompletionVerdict::Done),
             ("[ DONE ]", CompletionVerdict::Done),
             ("[D O N E]", CompletionVerdict::Done),
-            ("【DONE】", CompletionVerdict::Done),
+            ("\u{3010}DONE\u{3011}", CompletionVerdict::Done),
             ("done\n[DONE]", CompletionVerdict::Done),
             ("text\n[DONE]", CompletionVerdict::Done),
             ("[DONE] ", CompletionVerdict::Done),

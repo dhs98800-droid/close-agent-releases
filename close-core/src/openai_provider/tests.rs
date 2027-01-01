@@ -127,7 +127,7 @@ fn http_200_thinking_rejection_retries_once_and_succeeds() {
     let _serial = crate::process_registry::tests_guard();
     use std::time::Duration;
     let (port, rx) = mock_http_server(vec![
-        r#"{"error":{"code":"1210","message":"该模型始终思考，不支持关闭思考；请使用 low、high 或 max。"}}"#.to_string(),
+        "{\"error\":{\"code\":\"1210\",\"message\":\"\u{8be5}\u{6a21}\u{578b}\u{59cb}\u{7ec8}\u{601d}\u{8003}\u{ff0c}\u{4e0d}\u{652f}\u{6301}\u{5173}\u{95ed}\u{601d}\u{8003}\u{ff1b}\u{8bf7}\u{4f7f}\u{7528}\u{20}\u{6c}\u{6f}\u{77}\u{3001}\u{68}\u{69}\u{67}\u{68}\u{20}\u{6216}\u{20}\u{6d}\u{61}\u{78}\u{3002}\"}}".to_string(),
         r#"{"choices":[{"message":{"role":"assistant","content":"ok"}}]}"#.to_string(),
     ]);
     let p = review_provider(port);
@@ -837,7 +837,7 @@ fn newlines_survive_stream_parsing() {
     assert_eq!(text, "Title\n\n- a\n- b\n| x | y |");
 }
 
-/// v3.0 R10-C1 (wire matrix, OpenAI / usage 记账): the three spellings of
+/// v3.0 R10-C1 (wire matrix, OpenAI / usage accounting): the three spellings of
 /// "input served from the prompt cache" must all be understood. Before the
 /// table existed, a DeepSeek relay's cache hits were counted as ordinary
 /// input and the context calibration compressed far too late.
@@ -871,7 +871,7 @@ fn every_cache_counter_spelling_is_understood() {
     assert_eq!(both.cache_read(), 90);
 }
 
-/// v3.0 R10-C1 (wire matrix, OpenAI / 空响应与截断): a body with neither
+/// v3.0 R10-C1 (wire matrix, OpenAI / empty response and truncation): a body with neither
 /// choices nor an error is the "Empty chat response" case — it must be an
 /// error the caller can name, not a silent empty answer.
 #[test]
@@ -929,7 +929,7 @@ fn a_non_streaming_length_finish_reason_is_truncation() {
     }
 }
 
-/// v3.0 R10-C1 (wire matrix, OpenAI / 错误码映射): a gateway that answers
+/// v3.0 R10-C1 (wire matrix, OpenAI / error code mapping): a gateway that answers
 /// HTTP 200 with an `{"error": …}` body and no choices must surface THAT
 /// message. Dying with "Empty chat response" throws away the only thing the
 /// gateway said about what is wrong.
@@ -953,7 +953,7 @@ fn an_http_200_error_body_is_reported_with_its_own_message() {
     );
 }
 
-/// v3.0 R10-C1 (wire matrix, OpenAI / 空响应与截断): "length" means the model
+/// v3.0 R10-C1 (wire matrix, OpenAI / empty response and truncation): "length" means the model
 /// was cut off by the token budget. The agent has a StopReason for it, and
 /// the mapping must be the identity, not "stop".
 #[test]
@@ -1145,7 +1145,7 @@ fn sse_stream_v4pro_variants_interleaved_reasoning_empty_delta() {
     let text: String = chunks.iter().map(|c| c.text.clone()).collect();
     // The expected text below is the Chinese fixture assembled above, intentionally kept in Chinese.
     assert_eq!(
-        text, "\u{4f60}\u{597d}，\u{4e16}\u{754c}",
+        text, "\u{4f60}\u{597d}\u{ff0c}\u{4e16}\u{754c}",
         "content concatenated across interleaved reasoning"
     );
     let refl: String = chunks.iter().filter_map(|c| c.reflection.clone()).collect();
@@ -1971,4 +1971,77 @@ fn core_wire_tools_serialize_full_four_element_description_and_compact_schema() 
         assert_eq!(w.function.description, spec.description.trim());
         assert_eq!(w.function.parameters, crate::tool_docs::compact_schema(&spec.parameters));
     }
+}
+
+/// v5.3.1: a stream open that fails at the transport layer is retried ONCE
+/// before degrading to chat(). The first connection is accepted and closed
+/// without a response (the weak-network failure seen as "stream open timed
+/// out"); the second serves SSE. The turn must keep its streaming path and
+/// the server must see exactly two attempts.
+#[test]
+fn stream_open_retries_once_on_transport_failure_then_streams() {
+    let _serial = crate::process_registry::tests_guard();
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let a2 = attempts.clone();
+    let srv = std::thread::spawn(move || {
+        for i in 0..2 {
+            let Ok((mut sock, _)) = listener.accept() else { return };
+            a2.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 1024];
+            let mut got: Vec<u8> = Vec::new();
+            loop {
+                let n = match sock.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                got.extend_from_slice(&buf[..n]);
+                if got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            if i == 0 {
+                // Drop without a response: a transport failure at open.
+                drop(sock);
+                continue;
+            }
+            let _ = sock.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            );
+            let _ = sock.write_all(
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"}}]}\n\n",
+            );
+            let _ = sock.write_all(b"data: [DONE]\n\n");
+        }
+    });
+
+    crate::process_registry::reset_cancel();
+    let provider = review_provider(port);
+    let mut seen = String::new();
+    let res = provider.chat_stream_live(review_request(), &mut |chunk| {
+        seen.push_str(&chunk.text);
+    });
+    // A bounded join: if the retry regressed, the test must FAIL here with the
+    // provider error, not hang forever on a server thread that is still
+    // waiting in accept() for the second connection that never came.
+    let joined = {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = srv.join();
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(20)).is_ok()
+    };
+    assert!(
+        res.is_ok() && joined,
+        "second attempt must succeed (server thread joined={joined}): {res:?}"
+    );
+    assert_eq!(attempts.load(Ordering::SeqCst), 2, "exactly one retry after the failed open");
+    assert!(seen.contains("recovered"), "streamed text lost: {seen:?}");
 }

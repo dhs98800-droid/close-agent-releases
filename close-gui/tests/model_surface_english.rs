@@ -71,7 +71,7 @@ fn every_visible_tool_on_the_shared_surface_is_english_and_has_a_sentence() {
     let reg = tools.read();
     let specs = reg.specs();
     assert_eq!(specs.len(), MODEL_VISIBLE_TOOLS_COUNT);
-    assert_eq!(specs.len(), 79);
+    assert_eq!(specs.len(), 86);
     for name in MODEL_EXPOSED_TOOLS.iter().chain(HOST_SURFACE_TOOLS.iter()) {
         assert!(specs.iter().any(|s| s.name == *name), "missing {name}");
     }

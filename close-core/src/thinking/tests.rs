@@ -485,7 +485,7 @@ fn guessed_dialect_never_claims_a_disable_form() {
 // disable thinking (reproduced 2026-12-02, /tmp/x baseline session).
 // The old English-only matcher missed it entirely: no retry, dead end.
 fn thinking_rejection_detection_chinese_protocol_layer() {
-    let body = r#"{"error":{"code":"1210","message":"该模型始终思考，不支持关闭思考；请使用 low、high 或 max。"}}"#;
+    let body = "{\"error\":{\"code\":\"1210\",\"message\":\"\u{8be5}\u{6a21}\u{578b}\u{59cb}\u{7ec8}\u{601d}\u{8003}\u{ff0c}\u{4e0d}\u{652f}\u{6301}\u{5173}\u{95ed}\u{601d}\u{8003}\u{ff1b}\u{8bf7}\u{4f7f}\u{7528} low\u{3001}high \u{6216} max\u{3002}\"}}";
     assert!(
         is_thinking_rejected(body),
         "bigmodel 1210 zh body must be detected via the protocol layer"
@@ -495,13 +495,13 @@ fn thinking_rejection_detection_chinese_protocol_layer() {
 #[test]
 fn thinking_rejection_detection_chinese_text_layer() {
     // Plain-text zh bodies (non-JSON) from one-api / new-api style relays.
-    assert!(is_thinking_rejected("错误：不支持关闭思考"));
-    assert!(is_thinking_rejected("参数错误: thinking_config 无效"));
-    assert!(is_thinking_rejected("enable_thinking: 不支持的参数"));
+    assert!(is_thinking_rejected("\u{9519}\u{8bef}\u{ff1a}\u{4e0d}\u{652f}\u{6301}\u{5173}\u{95ed}\u{601d}\u{8003}"));
+    assert!(is_thinking_rejected("\u{53c2}\u{6570}\u{9519}\u{8bef}: thinking_config \u{65e0}\u{6548}"));
+    assert!(is_thinking_rejected("enable_thinking: \u{4e0d}\u{652f}\u{6301}\u{7684}\u{53c2}\u{6570}"));
     // Chinese unrelated errors must NOT be swallowed.
-    assert!(!is_thinking_rejected("余额不足"));
-    assert!(!is_thinking_rejected("模型不存在"));
-    assert!(!is_thinking_rejected("密钥无效"));
+    assert!(!is_thinking_rejected("\u{4f59}\u{989d}\u{4e0d}\u{8db3}"));
+    assert!(!is_thinking_rejected("\u{6a21}\u{578b}\u{4e0d}\u{5b58}\u{5728}"));
+    assert!(!is_thinking_rejected("\u{5bc6}\u{94a5}\u{65e0}\u{6548}"));
 }
 
 #[test]
@@ -512,7 +512,7 @@ fn thinking_rejection_detection_422_and_json_detail() {
     ));
     // JSON without an error envelope but naming the parameter + a zh msg.
     assert!(is_thinking_rejected(
-        r#"{"message":"reasoning_effort 参数错误"}"#
+        "{\"message\":\"reasoning_effort \u{53c2}\u{6570}\u{9519}\u{8bef}\"}"
     ));
     // Unrelated JSON must stay undetected.
     assert!(!is_thinking_rejected(

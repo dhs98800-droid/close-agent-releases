@@ -18,7 +18,7 @@ WHY THIS EXISTS
            If platform-native is NOT in the default set:
              * no Markdown file in this repo may claim a real/kernel sandbox on
                macOS (that sentence is false), UNLESS the very same claim
-               carries a correction within +-3 lines ("2026-12-13 更正: ...") --
+               carries a correction within +-3 lines ("2026-12-13 correction: ...") --
                the repo's way of retiring a stale sentence without rewriting
                history;
              * README.md and docs/v3/INSTALL.md must each contain one paragraph
@@ -47,7 +47,7 @@ WHY THIS EXISTS
            directory under close-app/resources/, or a resources/<dir>/ key of
            close-app/tauri.conf.json. This is the check the Ollama contradiction
            needed: DEPENDENCIES.md listed resources/ollama/ollama.exe in a table
-           and 打包必讀-PACKAGING.md listed resources/ollama/ as an empty
+           and PACKAGING.md listed resources/ollama/ as an empty
            placeholder, while build/README.md said the directory must not exist.
            All three were "documentation", so nothing compared them with the
            staging manifest.
@@ -76,22 +76,22 @@ import sys
 # Sentences that assert a macOS-only kernel sandbox. Every one of these is
 # FALSE whenever platform-native is not a default feature.
 KERNEL_CLAIM = [
-    re.compile(r"只有\s*macOS\s*(才)?\s*有"),
-    re.compile(r"macOS\s*(上)?\s*有\s*(真|內核級?|内核级?)"),
+    re.compile(r"only\s+macOS\s+(has|have)", re.I),
+    re.compile(r"macOS\s+(has|have)\s+(real|kernel)", re.I),
     re.compile(r"\bonly macOS has\b", re.I),
     re.compile(r"\bmacOS (?:is the only platform with|has) (?:a )?(?:real|kernel) sandbox", re.I),
     re.compile(r"macOS[^\n]{0,20}(real|kernel)[- ]level sandbox", re.I),
 ]
 # A claim is tolerated when the same statement is explicitly retired next to it.
-# "更正" is the repo's convention (docs/v3/STATUS-18.md section 更正); English
-# notes say "contradicts" / "correction".
-CORRECTION = re.compile(r"更正|不成立|与代码不符|與代碼不符|contradict|correction")
+# "correction" is the repo's convention (the correction section in
+# docs/v3/STATUS-18.md); notes say "contradicts" / "correction".
+CORRECTION = re.compile(r"correction|does not hold|does not match the code|contradict", re.I)
 CORRECTION_WINDOW = 3
 
 # The truth the docs must state when the feature is off, and when it is on.
 POLICY_ONLY = re.compile(
-    r"(?:默认构建|默認構建|default build)[\s\S]{0,400}?(?:policy-only|policy only|policyonly|路径白名单|路徑白名單)"
-    r"|(?:policy-only|policy only|policyonly|路径白名单|路徑白名單)[\s\S]{0,400}?(?:默认构建|默認構建|default build)",
+    r"(?:default build)[\s\S]{0,400}?(?:policy-only|policy only|policyonly|path allowlist)"
+    r"|(?:policy-only|policy only|policyonly|path allowlist)[\s\S]{0,400}?(?:default build)",
     re.I,
 )
 # When the feature IS default-on, the policy-only sentence becomes the false one,
@@ -111,16 +111,16 @@ PAYLOAD = {
     "ollama": (r"ollama", "ollama"),
     "python": (r"\bpython\b", "python"),
     "webview2": (r"webview2", "webview2"),
-    "tokenizer": (r"tokenizer|词表|詞表", "tokenizers"),
+    "tokenizer": (r"tokenizer|vocabulary|word list", "tokenizers"),
     "close-cli/close-mcp": (r"close-cli|close-mcp", "cli"),
 }
 # A sentence ships something only when it uses one of these verbs. Keep the list
 # to strong delivery verbs: "bundle" as a NOUN ("the Windows bundle lost the
 # tokenizer") must not look like a claim, or every changelog line matches.
-BUNDLE_VERB = re.compile(r"\bships?\b|\bshipped\b|自帶|自带|隨包|随包|附帶|附带", re.I)
+BUNDLE_VERB = re.compile(r"\bships?\b|\bshipped\b|\bbundled\b|\bincludes\b", re.I)
 # ... and it is not a sentence that retired the claim or describes the past.
 BUNDLE_ESCAPE = re.compile(
-    r"no longer|not |never|removed|dropped|used to|absent|nothing|不带|不帶|不含|不再|已移除|没有|沒有|更正|歷史|历史",
+    r"no longer|not |never|removed|dropped|used to|absent|nothing|without|correction|history",
     re.I,
 )
 # Docs that describe the CURRENT bundle (changelogs are dated historical
@@ -137,11 +137,11 @@ BUNDLE_DOCS = [
     # bundle, and neither was in any doc check - so the Ollama contradiction
     # lived in them unnoticed while build/README.md said the opposite.
     "docs/DEPENDENCIES.md",
-    "打包必讀-PACKAGING.md",
+    "PACKAGING.md",
     # v3.0.6 (P1-89 follow-up): the fill-in guide still listed ollama as a
     # REQUIRED dependency and taught how to download it, while build/README.md
     # said the directory must not exist. It was not scanned either.
-    "填写指南-FILL-IN-GUIDE.md",
+    "FILL-IN-GUIDE.md",
 ]
 
 # --------------------------------------------------------------------------
@@ -173,7 +173,7 @@ STALE_DOC_MARKERS = [
     re.compile(r"Version\*\*:\s*v1\.0\.7"),
     re.compile(r"Close-Agent-v1\.0\."),
     re.compile(r"Close Agent 1\.3\.5"),
-    re.compile(r"3\.0 预览"),
+    re.compile(r"3\.0 preview"),
     re.compile(r"# Capability coverage — what we actually have \(1\.\d+\.\d+\)"),
 ]
 SEARCH_CLAIM = re.compile(r"full[- ]text (?:history |message )?search[^\n]{0,60}\bimplemented\b", re.I)
@@ -438,7 +438,7 @@ def check_sandbox(root, problems):
                 problems.append(
                     "A: %s:%d: claims a macOS-only kernel sandbox, but platform-native is not a "
                     "default feature (default = %s) -- the default build is policy-only on every "
-                    "platform. Fix the sentence, or retire it with a dated 更正 note next to it.\n     %s"
+                    "platform. Fix the sentence, or retire it with a dated correction note next to it.\n     %s"
                     % (rel, i + 1, feats or "[]", line.strip()[:120])
                 )
 
@@ -466,7 +466,7 @@ def check_sandbox(root, problems):
         elif not any(POLICY_ONLY.search(p) for p in paragraphs):
             problems.append(
                 "A: %s must contain a paragraph stating that a DEFAULT build is in-process "
-                "policy only (policy-only / 路径白名单) -- the doc and close-core/Cargo.toml "
+                "policy only (policy-only / path allowlist) -- the doc and close-core/Cargo.toml "
                 "must agree in both directions." % rel
             )
 
@@ -480,7 +480,7 @@ def check_sandbox(root, problems):
             if any(POLICY_ONLY.search(p) for p in paragraphs):
                 problems.append(
                     "A: %s still says a DEFAULT build is policy-only -- update the living doc "
-                    "(or retire the sentence with a dated 更正 note)." % rel
+                    "(or retire the sentence with a dated correction note)." % rel
                 )
     return claims, "kernel" if kernel_default else "policy-only"
 
@@ -666,7 +666,7 @@ def main(root):
     print("userdocs: %d living doc(s) scanned; search_sessions = %s" % (e_scanned, search_mode))
     for problem in problems:
         print(problem)
-    print("文档口径：%d 处与代码不符" % len(problems))
+    print("documentation claims: %d do not match the code" % len(problems))
     return 1 if problems else 0
 
 

@@ -61,6 +61,8 @@ const JAVASCRIPT: &str = "application/javascript; charset=utf-8";
 
 const CSS: &str = "text/css; charset=utf-8";
 
+const JSON: &str = "application/json; charset=utf-8";
+
 const EMBEDDED_ASSETS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
         path: "/style.css",
@@ -75,61 +77,14 @@ const EMBEDDED_ASSETS: &[EmbeddedAsset] = &[
         content_type: JAVASCRIPT,
         source: include_str!("../web/ime_guard.js"),
     },
-    // v3.2: the base UI catalogue (en complete, zh complete, 1233 keys each).
-    // It lives in its own file so app-core.js stays under the 4000-line slice
-    // budget while additional locales overlay onto UI_STRINGS.
+    // v5.3.1: the one built-in language is English. The catalogue is a schema-v1
+    // dictionary file (see docs/i18n.md), served as-is so a third party can
+    // download it, edit it into their own language and import it back through
+    // the CLI, the TUI or the GUI settings page.
     EmbeddedAsset {
-        path: "/i18n-core.js",
-        content_type: JAVASCRIPT,
-        source: include_str!("../web/i18n-core.js"),
-    },
-    // v3.2: UI locale overlay (ja); core slice, missing keys fall back to en.
-    EmbeddedAsset {
-        path: "/i18n-ja.js",
-        content_type: JAVASCRIPT,
-        source: include_str!("../web/i18n-ja.js"),
-    },
-    // v3.2: UI locale overlay (ko); core slice, missing keys fall back to en.
-    EmbeddedAsset {
-        path: "/i18n-ko.js",
-        content_type: JAVASCRIPT,
-        source: include_str!("../web/i18n-ko.js"),
-    },
-    // v3.2: UI locale overlay (de); core slice, missing keys fall back to en.
-    EmbeddedAsset {
-        path: "/i18n-de.js",
-        content_type: JAVASCRIPT,
-        source: include_str!("../web/i18n-de.js"),
-    },
-    // v3.2: UI locale overlay (fr); core slice, missing keys fall back to en.
-    EmbeddedAsset {
-        path: "/i18n-fr.js",
-        content_type: JAVASCRIPT,
-        source: include_str!("../web/i18n-fr.js"),
-    },
-    // v3.2: UI locale overlay (es); core slice, missing keys fall back to en.
-    EmbeddedAsset {
-        path: "/i18n-es.js",
-        content_type: JAVASCRIPT,
-        source: include_str!("../web/i18n-es.js"),
-    },
-    // v3.2: UI locale overlay (pt); core slice, missing keys fall back to en.
-    EmbeddedAsset {
-        path: "/i18n-pt.js",
-        content_type: JAVASCRIPT,
-        source: include_str!("../web/i18n-pt.js"),
-    },
-    // v3.2: UI locale overlay (ru); core slice, missing keys fall back to en.
-    EmbeddedAsset {
-        path: "/i18n-ru.js",
-        content_type: JAVASCRIPT,
-        source: include_str!("../web/i18n-ru.js"),
-    },
-    // v3.2: binds the Settings -> General language selector to CloseUiLang.
-    EmbeddedAsset {
-        path: "/i18n-switch.js",
-        content_type: JAVASCRIPT,
-        source: include_str!("../web/i18n-switch.js"),
+        path: "/lang/en.json",
+        content_type: JSON,
+        source: include_str!("../web/lang/en.json"),
     },
     // v3.0: the client used to be one 14,871-line app.js. It is split into five
     // contiguous slices, loaded in this order, so one file owns one area and the
@@ -147,6 +102,27 @@ const EMBEDDED_ASSETS: &[EmbeddedAsset] = &[
         path: "/composer_state.js",
         content_type: JAVASCRIPT,
         source: include_str!("../web/composer_state.js"),
+    },
+    // v5.3.1 (T08/T09): shared local interaction helpers (secret mask, quote
+    // rendering, @ session references). Loaded right after composer_state.js
+    // and before app-core.js, matching index.html.
+    EmbeddedAsset {
+        path: "/local_ux.js",
+        content_type: JAVASCRIPT,
+        source: include_str!("../web/local_ux.js"),
+    },
+    EmbeddedAsset {
+        path: "/session_ref.js",
+        content_type: JAVASCRIPT,
+        source: include_str!("../web/session_ref.js"),
+    },
+    // v5.3.1: the approval prompt subsystem (row, floating card, Enter/Esc
+    // keys) in its own slice so app-chat.js stays under the 4000-line budget.
+    // Loaded before app-chat.js, matching index.html.
+    EmbeddedAsset {
+        path: "/approval_float.js",
+        content_type: JAVASCRIPT,
+        source: include_str!("../web/approval_float.js"),
     },
     EmbeddedAsset {
         path: "/app-chat.js",
@@ -189,6 +165,14 @@ const EMBEDDED_ASSETS: &[EmbeddedAsset] = &[
         path: "/services-panel.js",
         content_type: JAVASCRIPT,
         source: include_str!("../web/services-panel.js"),
+    },
+    // v5.3.1: Settings > General language dictionary controls (schema v1,
+    // docs/i18n.md): view the active dictionary, export English, import/apply
+    // a dictionary, restore English.
+    EmbeddedAsset {
+        path: "/language-panel.js",
+        content_type: JAVASCRIPT,
+        source: include_str!("../web/language-panel.js"),
     },
     // v3.2: sandbox capability + permission preset + project trust panel.
     EmbeddedAsset {
@@ -291,6 +275,15 @@ const EMBEDDED_ASSETS: &[EmbeddedAsset] = &[
         content_type: JAVASCRIPT,
         source: include_str!("../web/loop-status.js"),
     },
+    // v5.3.1: Cruise Mode. The runtime switch beside the Send button; the
+    // state lives on the conversation and every switch arrives as an event.
+    // Registered here because the frontend is embedded with include_str!: a
+    // file that exists on disk but not in this table is a 404.
+    EmbeddedAsset {
+        path: "/cruise.js",
+        content_type: JAVASCRIPT,
+        source: include_str!("../web/cruise.js"),
+    },
     // v3.1.1: command palette (Ctrl+K) and the help / shortcuts overlay.
     // Registered here because the frontend is embedded with include_str!: a
     // file that exists on disk but not in this table is a 404.
@@ -322,7 +315,7 @@ const EMBEDDED_ASSETS: &[EmbeddedAsset] = &[
         content_type: JAVASCRIPT,
         source: include_str!("../web/ws-tabs.js"),
     },
-    // v3.0 R7-C: 审查 — the deliverables index and the real line diff.
+    // v3.0 R7-C: Review — the deliverables index and the real line diff.
     EmbeddedAsset {
         path: "/review.js",
         content_type: JAVASCRIPT,
@@ -416,6 +409,13 @@ const EMBEDDED_ASSETS: &[EmbeddedAsset] = &[
         path: "/close-missions.js",
         content_type: JAVASCRIPT,
         source: include_str!("../web/close-missions.js"),
+    },
+    // v5.3.1: the session's user-visible git worktree chip (enter / leave,
+    // never merges). Own file; read/write over /api/worktree*.
+    EmbeddedAsset {
+        path: "/worktree.js",
+        content_type: JAVASCRIPT,
+        source: include_str!("../web/worktree.js"),
     },
 ];
 
@@ -692,17 +692,20 @@ const PANE_STATE_MAX_BYTES: usize = 256 * 1024;
 /// serde's default extractor rejects it with "expected value at line 1 column 1").
 struct BomJson<T>(T);
 
-/// The five client slices, in load order, rejoined into one text.
+/// The client slices, in load order, rejoined into one text.
 ///
 /// The split is an authoring boundary, not a runtime one: the browser receives
 /// the same concatenation it always did. Source-pinning tests (runtime.rs,
 /// v104_vendor_adaptation, v300_*) assert against the client as one document, so
 /// they read it through here instead of including a file that no longer exists.
+///
+/// The UI strings are not part of this text: the page fetches the effective
+/// dictionary from `/api/i18n/bootstrap`, which merges the active user
+/// dictionary over the built-in English catalogue.
 pub fn app_js_source() -> String {
     const SLICES: &[&str] = &[
-        // v3.2: UI_STRINGS is declared here, before the slice that reads it.
-        include_str!("../web/i18n-core.js"),
         include_str!("../web/app-core.js"),
+        include_str!("../web/approval_float.js"),
         include_str!("../web/app-chat.js"),
         include_str!("../web/app-tools.js"),
         include_str!("../web/activity.js"),
@@ -712,11 +715,13 @@ pub fn app_js_source() -> String {
     SLICES.concat()
 }
 
+mod agents;
 mod assets;
 mod atelier;
 mod automation;
 pub(crate) mod files;
 mod folders;
+mod i18n;
 mod permissions;
 mod protocol;
 mod providers;
@@ -725,6 +730,7 @@ mod services;
 mod sessions;
 mod settings;
 mod tools;
+mod worktree;
 
 use assets::api_asset;
 use assets::api_asset_token;
@@ -774,6 +780,10 @@ use automation::api_workflow_runs;
 use automation::api_workflows_delete;
 use automation::api_workflows_list;
 use automation::api_workflows_save;
+use agents::api_agents_interrupt;
+use agents::api_agents_list;
+use agents::api_agents_send;
+use agents::api_agents_wait;
 use automation::auto_session;
 use automation::auto_target_from_body;
 use automation::load_cfg_for_write;
@@ -803,6 +813,12 @@ use folders::intercept_effective;
 use folders::intercept_source;
 use folders::resolve_model;
 use folders::validate_folder_name;
+use i18n::api_i18n_activate;
+use i18n::api_i18n_bootstrap;
+use i18n::api_i18n_export;
+use i18n::api_i18n_import;
+use i18n::api_i18n_reset;
+use i18n::api_i18n_status;
 use permissions::api_allowlist_delete;
 use permissions::api_allowlist_get;
 use permissions::api_permission_rules_get;
@@ -813,6 +829,7 @@ use permissions::api_project_trust_post;
 use permissions::api_sandbox_status;
 use permissions::api_set_approval_policy;
 use permissions::api_set_permission_preset;
+use permissions::ascii_message;
 use permissions::error_response;
 use permissions::json_content_type;
 use permissions::parse_judge_timeout_value;
@@ -892,6 +909,8 @@ use sessions::api_reasoning_post;
 use sessions::api_session_active;
 use sessions::api_session_archive;
 use sessions::api_session_cancel;
+use sessions::api_session_cruise_get;
+use sessions::api_session_cruise_post;
 use sessions::api_session_delete;
 use sessions::api_session_events;
 use sessions::api_session_export;
@@ -952,6 +971,9 @@ use tools::pane_state_path;
 use tools::read_pane_state;
 use tools::workbench_path;
 use tools::write_pane_state;
+use worktree::api_worktree_enter;
+use worktree::api_worktree_exit;
+use worktree::api_worktree_get;
 
 #[cfg(test)]
 mod asset_path_tests;

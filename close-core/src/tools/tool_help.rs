@@ -370,7 +370,7 @@ mod tests {
     /// because its own body is still the answer.
     ///
     /// Note for the coordination report: `tool_docs::hidden_hint` still prints
-    /// "该工具已不可用" for a retired name, which overstates it — a retired
+    /// "this tool is no longer available" for a retired name, which overstates it - a retired
     /// built-in is hidden from the INDEX but still callable. The wording lives
     /// in `close-core/src/tool_docs.rs`, outside this task's scope.
     #[test]
@@ -437,14 +437,14 @@ mod tests {
     fn unicode_tool_name_is_reported_without_panicking() {
         let _ = registry();
         let out = ToolHelpTool
-            .run(serde_json::json!({ "tools": ["搜索工具"] }))
+            .run(serde_json::json!({ "tools": ["\u{641c}\u{7d22}\u{5de5}\u{5177}"] }))
             .unwrap();
-        assert!(out.contains("搜索工具"), "the requested name is echoed: {out}");
+        assert!(out.contains("\u{641c}\u{7d22}\u{5de5}\u{5177}"), "the requested name is echoed: {out}");
         assert!(out.contains("No such tool"), "{out}");
         // A Unicode keyword search must also stay a clean miss, not a panic or
         // a broken slice.
         let hit = ToolHelpTool
-            .run(serde_json::json!({ "query": "视频搜索" }))
+            .run(serde_json::json!({ "query": "\u{89c6}\u{9891}\u{641c}\u{7d22}" }))
             .unwrap();
         assert!(hit.contains("No tool matches"), "{hit}");
     }

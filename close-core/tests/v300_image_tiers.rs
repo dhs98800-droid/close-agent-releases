@@ -24,7 +24,7 @@ fn configuration_needs_both_an_endpoint_and_a_model() {
 #[test]
 fn the_probe_refuses_to_call_an_unconfigured_endpoint() {
     let err = probe(&ImageConfig::default()).unwrap_err();
-    assert!(err.contains("未配置"), "{err}");
+    assert!(err.contains("Not configured"), "{err}");
 }
 
 #[test]

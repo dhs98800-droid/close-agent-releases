@@ -676,7 +676,9 @@ impl Config {
         let mut sealed = self.clone();
         let warnings = sealed.seal_key_refs();
         for w in &warnings {
-            tracing::error!(target: "secrets", "{}", w);
+            // v5.3.1: a keychain that refused a write is a warning, not a
+            // process error; the save still succeeded.
+            tracing::warn!(target: "secrets", "{}", w);
         }
         sealed.write_atomic(path)?;
         Ok(warnings)
@@ -684,7 +686,7 @@ impl Config {
 
     /// v3.0 R20: save WITHOUT sealing the plaintext keys into the keychain.
     ///
-    /// 「临时用本机明文」 writes a key into config.toml on purpose, and the
+    /// "Temporary local plaintext" writes a key into config.toml on purpose, and the
     /// ordinary save seals every plaintext key it finds — so it would move
     /// that key back into the keychain one save later and undo the user's
     /// choice without asking. This variant writes the file as it is.

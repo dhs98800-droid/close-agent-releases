@@ -53,7 +53,7 @@ fn conf_version(text: &str) -> String {
 
 #[test]
 fn window_title_reads_the_compiled_version_not_a_stale_label() {
-    assert!(!LIB_RS.contains("3.0 预览"), "stale preview label is still in lib.rs");
+    assert!(!LIB_RS.contains("3.0 \u{9884}\u{89c8}"), "stale preview label is still in lib.rs");
     assert!(!LIB_RS.contains("2.2.1"), "stale VERSION face comment is still in lib.rs");
 
     let title_fn = function_block(LIB_RS, "fn window_title()");

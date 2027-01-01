@@ -66,7 +66,7 @@ fn each_wire_selects_the_single_shared_charter() {
 
 #[test]
 fn unknown_wire_falls_back_to_local_without_panicking() {
-    let junk = ["", "   ", "gemini", "OpenAIX", "some-future-wire", "本地", "openai\u{0}anthropic"];
+    let junk = ["", "   ", "gemini", "OpenAIX", "some-future-wire", "\u{672c}\u{5730}", "openai\u{0}anthropic"];
     for w in junk {
         assert_eq!(normalized(w), normalized("local"), "unknown wire {w:?} still yields Set A");
     }
@@ -142,7 +142,14 @@ fn assembled_prompt_hash_is_stable_per_wire() {
     // description neutralized (B-07: no "BEFORE planning or acting" order).
     // Intermediate 5.3.0 value before B-07: 0x0b0f_7e96_00ab_77a9.
     // Previous 5.2.1 value: 0x5b3c_6dc0_e767_e430.
-    const NEW_SNAPSHOT: u64 = 0xcc9c_b87c_68da_e0ba;
+    //
+    // 5.3.1 value: 0x5d8f_373a_c7df_7c1d (identical for all three wires).
+    // Changed by v5.3.1: the tool index grew by the seven model-visible tools
+    // added on the local-core line (mcp_invoke, enter_worktree, exit_worktree,
+    // list_agents, send_message, wait_agent, interrupt_agent), so their rows
+    // appear in the assembled prompt. No charter, manual or contract text was
+    // edited on any wire; the previous 5.3.0 value was 0xcc9c_b87c_68da_e0ba.
+    const NEW_SNAPSHOT: u64 = 0x5d8f_373a_c7df_7c1d;
     const SNAPSHOTS: &[(&str, u64)] = &[
         ("openai", NEW_SNAPSHOT),
         ("anthropic", NEW_SNAPSHOT),

@@ -173,12 +173,13 @@ fn the_rail_skips_unchanged_data_and_restores_open_blocks() {
 #[test]
 fn the_tool_group_folds_once_and_reports_its_span() {
     let app = close_gui::server::app_js_source();
+    let dict = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/lang/en.json")).expect("lang/en.json");
     assert!(
-        app.contains("\"tool.group.exec\""),
+        dict.contains("\"tool.group.exec\":"),
         "the header must show the run's elapsed time"
     );
     assert!(
-        app.contains("\"tool.group.count\""),
+        dict.contains("\"tool.group.count\":"),
         "a replayed run without timestamps falls back to the tool count"
     );
     assert!(
@@ -217,11 +218,11 @@ fn the_tool_group_folds_once_and_reports_its_span() {
     );
 }
 
-/// Both languages carry the new strings, and the sidebar entry says it is a
-/// LIST, not a new task.
+/// The English catalogue carries the new strings, and the sidebar entry says it
+/// is a LIST, not a new task.
 #[test]
-fn the_new_strings_exist_in_both_languages() {
-    let app = close_gui::server::app_js_source();
+fn the_new_strings_exist_in_the_english_catalogue() {
+    let app = web("lang/en.json");
     for key in [
         "tool.group.exec",
         "tool.group.count",
@@ -241,8 +242,8 @@ fn the_new_strings_exist_in_both_languages() {
         let needle = format!("\"{key}\":");
         assert_eq!(
             app.matches(&needle).count(),
-            2,
-            "{key} must exist in BOTH dictionaries"
+            1,
+            "{key} must exist in the English catalogue"
         );
     }
     assert!(
@@ -250,7 +251,7 @@ fn the_new_strings_exist_in_both_languages() {
         "the sidebar entry reads as a list, not as a conversation"
     );
     assert!(
-        app.contains("\"side.close.sub\": \"本地自治 · 任务\""),
+        app.contains("\"side.close.sub\": \"Local autonomy \\u00b7 missions\""),
         "the subtitle says what the entry does"
     );
 }

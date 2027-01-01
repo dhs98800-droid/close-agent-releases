@@ -203,18 +203,19 @@ fn model_page_and_bilingual_i18n_expose_video_and_audio_options() {
     assert!(html.contains("id=\"set-video-effective\""), "video effective line missing");
     assert!(html.contains("id=\"set-audio-effective\""), "audio effective line missing");
 
-    let i18n = include_str!("../web/i18n-core.js");
+    // v5.3.1: the web client ships one built-in English dictionary
+    // (close-gui/web/lang/en.json, schema v1 in docs/i18n.md); a custom
+    // dictionary overlays it at runtime.
+    let i18n = include_str!("../web/lang/en.json");
     for needle in [
         "\"set.video\": \"Enable video input (video_enabled)\"",
-        "\"set.video\": \"启用视频输入（video_enabled）\"",
         "\"set.audio\": \"Enable audio input (audio_enabled)\"",
-        "\"set.audio\": \"启用音频输入（audio_enabled）\"",
         "\"set.video.effective\"",
         "\"set.audio.effective\"",
         "\"set.video.desc\"",
         "\"set.audio.desc\"",
     ] {
-        assert!(i18n.contains(needle), "i18n-core.js missing {needle}");
+        assert!(i18n.contains(needle), "lang/en.json missing {needle}");
     }
     let shell = include_str!("../web/app-shell.js");
     assert!(shell.contains("s.video_enabled"), "settings load does not bind video_enabled");

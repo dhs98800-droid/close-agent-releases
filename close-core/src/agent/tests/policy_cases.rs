@@ -105,7 +105,7 @@ fn strip_reflect_lines_preserves_newlines() {
 #[test]
 fn extract_embedded_tool_calls_parses_fenced_json() {
     // Chinese text is a model-reply fixture — intentionally kept in Chinese.
-    let text = "\u{6211}\u{5148}\u{770b}\u{770b}\u{6587}\u{4ef6}\u{5185}\u{5bb9}。\n```json\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"calc.py\"}}\n```\n";
+    let text = "\u{6211}\u{5148}\u{770b}\u{770b}\u{6587}\u{4ef6}\u{5185}\u{5bb9}\u{3002}\n```json\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"calc.py\"}}\n```\n";
     let known = vec!["read_file".to_string(), "write_file".to_string()];
     let (calls, cleaned) = extract_embedded_tool_calls(text, &known);
     assert_eq!(calls.len(), 1);

@@ -4,7 +4,7 @@
 //! agent ReAct loop, compiler supervisor, and skill store.
 
 /// Core version
-pub const CORE_VERSION: &str = "5.3.0";
+pub const CORE_VERSION: &str = "5.3.1";
 
 /// Test-only helpers.
 #[cfg(test)]
@@ -104,6 +104,8 @@ pub mod document_kit;
 pub mod session_query;
 pub mod provider;
 pub mod agent;
+/// v5.3.1: Cruise Mode - runtime-level auto-continuation guard + decision.
+pub mod cruise;
 /// v5.0.0: model-authored narration side notes: inline tag parser, sanitisation,
 /// per-turn anti-spam guard and the unmapped-event hint.
 pub mod narration;
@@ -112,6 +114,11 @@ pub mod narration;
 pub mod strategy;
 /// v1.3.4: the second-model reviewer (advisor) and its per-turn policy.
 pub mod advisor;
+/// v5.3.1: the user-replaceable language dictionary (schema v1). The built-in
+/// language is English; a third party imports a dictionary of their own
+/// language with the same schema and every key it omits falls back to English.
+/// See docs/i18n.md.
+pub mod i18n;
 /// v1.3.4: user-authored hooks (pre/post tool, session, prompt).
 pub mod hooks;
 /// Ordered, budgeted lifecycle hook runtime (ordering, block, fail, rewrite).
@@ -175,6 +182,10 @@ pub mod process_registry;
 /// v3.0 R9-H3-4: the global ceiling on tools running at once.
 pub mod tool_gate;
 pub mod tool_timeout;
+/// v5.3.1: the LOCAL archive of oversized tool outputs. The full text stays
+/// on disk under the data directory; the conversation keeps a summary and a
+/// reference the agent can read back.
+pub mod tool_output_archive;
 /// v3.0.3 F2/F5.2: the turn wall clock — deadline → real cancellation, plus the
 /// 10-minute `turn_heartbeat`. Lives outside the step loop on purpose.
 pub mod turn_clock;
@@ -189,6 +200,13 @@ pub mod intercept;
 pub mod confirm;
 /// v1.0.126: in-place approval — the tool thread waits for the card click.
 pub mod approval;
+/// v5.3.1: remembered approval decisions ("always allow this command / tool").
+pub mod approval_memory;
+/// v5.3.1: the secret mask — credentials are hidden on screen, never sent.
+pub mod secret_mask;
+/// v5.3.1: a cross-session reference — a bounded, untrusted snapshot of
+/// another local conversation, attached with an "@session:<id>" mention.
+pub mod session_reference;
 pub mod sandbox;
 /// v3.2: structured audit events (approval/asked, approval/decided,
 /// sandbox/mode, approval/policy, permission/preset, project/trust).
@@ -201,6 +219,14 @@ pub mod audit;
 /// actual OS mechanisms inside stay behind cfg(target_os) branches.
 #[cfg(any(unix, windows))]
 pub mod sandbox_provider;
+/// v5.3.1 (B-08): targets that are neither Unix nor Windows (wasm32, bare
+/// unknown-unknown) get the same public sandbox_provider API as a fail-closed
+/// portable stub, so shared code that references the seam compiles everywhere
+/// instead of failing on an unresolved module.
+#[cfg(not(any(unix, windows)))]
+mod sandbox_provider_portable;
+#[cfg(not(any(unix, windows)))]
+pub use sandbox_provider_portable as sandbox_provider;
 /// v3.2: Linux Landlock ruleset plan + in-process pre_exec application.
 pub mod sandbox_landlock;
 /// v3.2: Windows ACL / restricted-token runner contract + Win32 runner.
@@ -223,9 +249,11 @@ pub mod repair;
 pub mod paths;
 pub mod permission_rules;
 pub mod exec_policy;
-/// macOS seatbelt 内核 profile 生成（纯文本，自校验）。v3.2: 默认构建在 macOS
-/// 编译并启用它（[crate::sandbox::Policy::profile_for] / provider 子进程包裹）；
-/// 其他平台不引用本模块（cfg(target_os = "macos")），树保持三平台可编译。
+/// macOS seatbelt kernel profile generation (plain text, self-validating). v3.2:
+/// the default build compiles and enables it on macOS
+/// ([crate::sandbox::Policy::profile_for] / provider subprocess wrapping); other
+/// platforms do not reference this module (cfg(target_os = "macos")), keeping
+/// the tree compilable on all three platforms.
 #[cfg(target_os = "macos")]
 pub mod sandbox_seatbelt;
 /// Non-macOS sibling so gate1 sees a paired platform branch; the module is
@@ -254,6 +282,7 @@ pub mod session_kernel;
 pub mod tools;
 /// Bounded sub-agent scheduling: concurrency cap, queue, aggregation, isolation.
 pub mod subagent_pool;
+pub mod subagent_registry;
 pub mod ast_scan;
 pub mod repo_map;
 pub mod document;
@@ -265,13 +294,15 @@ pub mod tool_docs;
 pub mod tool_surface;
 /// v3.0 R6-C: the one table a tool row is rendered from, shared by GUI and CLI.
 pub mod tool_text;
-/// 自然语言工具检索（对齐 the reference implementation 的 tool_search：按能力找工具，而非背名字）。
+/// Natural-language tool retrieval (aligned with the reference implementation's
+/// tool_search: find tools by capability rather than memorizing names).
 pub mod tool_search;
 pub mod tokenizer;
 pub mod util;
 pub mod categorize;
 pub mod workspace;
 pub mod worktree;
+pub mod session_worktree;
 pub mod unified_exec;
 /// Durable project/session memory plus its prompt digest.
 pub mod memory_store;

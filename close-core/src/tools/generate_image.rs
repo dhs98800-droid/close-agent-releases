@@ -14,13 +14,13 @@ use std::path::PathBuf;
 
 use crate::tool::{object_schema, str_param, Tool, ToolArgs, ToolOutput, ToolSpec};
 
-/// The same call the tool makes, exposed so Settings can offer "测试连接".
+/// The same call the tool makes, exposed so Settings can offer "Test connection".
 ///
 /// Returns the picture size on success and a human-readable, key-free reason on
 /// failure. Writes nothing: a probe must not litter the data directory.
 pub fn probe(image: &crate::config::ImageConfig) -> Result<usize, String> {
     if !image.is_configured() {
-        return Err("未配置：先填写端点与模型".to_string());
+        return Err("Not configured: set the endpoint and model first".to_string());
     }
     match generate(
         &image.base_url,

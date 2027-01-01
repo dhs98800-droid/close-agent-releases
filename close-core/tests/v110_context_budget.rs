@@ -152,36 +152,36 @@ fn estimate_ascii_is_four_characters_per_token() {
 #[test]
 fn estimate_cjk_is_one_and_a_half_characters_per_token() {
     // ceil(2/3) = 1, ceil(4/3) = 2, ceil(6/3) = 2, ceil(8/3) = 3.
-    assert_eq!(estimate_tokens("中"), 1);
-    assert_eq!(estimate_tokens("中文"), 2);
-    assert_eq!(estimate_tokens("中文测"), 2);
-    assert_eq!(estimate_tokens("中文测试"), 3);
-    assert_eq!(estimate_tokens(&"中".repeat(1500)), 1000);
-    assert_eq!(estimate_tokens(&"中".repeat(3000)), 2000);
+    assert_eq!(estimate_tokens("\u{4e2d}"), 1);
+    assert_eq!(estimate_tokens("\u{4e2d}\u{6587}"), 2);
+    assert_eq!(estimate_tokens("\u{4e2d}\u{6587}\u{6d4b}"), 2);
+    assert_eq!(estimate_tokens("\u{4e2d}\u{6587}\u{6d4b}\u{8bd5}"), 3);
+    assert_eq!(estimate_tokens(&"\u{4e2d}".repeat(1500)), 1000);
+    assert_eq!(estimate_tokens(&"\u{4e2d}".repeat(3000)), 2000);
     // Kana and Hangul ride the same bucket as ideographs.
-    assert_eq!(estimate_tokens(&"あ".repeat(300)), 200);
-    assert_eq!(estimate_tokens(&"한".repeat(300)), 200);
+    assert_eq!(estimate_tokens(&"\u{3042}".repeat(300)), 200);
+    assert_eq!(estimate_tokens(&"\u{d55c}".repeat(300)), 200);
 }
 
 #[test]
 fn estimate_mixed_text_accumulates_per_class() {
     // 400 ASCII (100 tokens) + 300 CJK (200 tokens) = 300. A "sum chars, divide
     // by 4" model would say 175; a per-character ceiling would say 700.
-    let mixed = format!("{}{}", "a".repeat(400), "中".repeat(300));
+    let mixed = format!("{}{}", "a".repeat(400), "\u{4e2d}".repeat(300));
     assert_eq!(estimate_tokens(&mixed), 300);
     // Counting is by class, so the order of the runs cannot matter.
-    let flipped = format!("{}{}", "中".repeat(300), "a".repeat(400));
+    let flipped = format!("{}{}", "\u{4e2d}".repeat(300), "a".repeat(400));
     assert_eq!(estimate_tokens(&flipped), 300);
 
     // Ceilings are per class, not merged across the boundary: 3 ASCII + 1 CJK
     // is 1 + 1 = 2, whereas (3+1)/4 would be 1.
-    assert_eq!(estimate_tokens("aaa中"), 2);
+    assert_eq!(estimate_tokens("aaa\u{4e2d}"), 2);
 }
 
 #[test]
 fn estimate_is_monotonic_and_finite_at_one_hundred_thousand_chars() {
     // ASCII + CJK + a non-CJK/non-ASCII catch-all character, cycled.
-    let seed = "The budget 上下文 * 1.5 approx tokens 🙂 ";
+    let seed = "The budget \u{4e0a}\u{4e0b}\u{6587} * 1.5 approx tokens \u{1f642} ";
     let long: String = seed.chars().cycle().take(100_000).collect();
     assert_eq!(long.chars().count(), 100_000);
 
@@ -214,5 +214,5 @@ fn estimate_charges_unknown_scripts_one_token_per_character() {
     assert_eq!(estimate_tokens("🙂"), 1);
     assert_eq!(estimate_tokens("🙂🙂"), 2);
     assert_eq!(estimate_tokens("é"), 1);
-    assert_eq!(estimate_tokens("，"), 1);
+    assert_eq!(estimate_tokens("\u{ff0c}"), 1);
 }

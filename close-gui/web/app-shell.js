@@ -128,12 +128,12 @@ const KEYRING_LIST = { expanded: false, slots: [] };
 
 // v3.0.6 (I-20): config.toml could not be parsed. Same banner shape as the
 // keychain problem, because both mean "what you see is NOT what is on disk".
-// v3.0.7: ONE line, one 详情 toggle, and the raw reason folded away.
+// v3.0.7: ONE line, one Details toggle, and the raw reason folded away.
 //
 // It used to be `box.textContent = t("set.configError", {detail: raw})`: the
 // whole English sentence was interpolated into the heading, so the banner was a
 // paragraph and the pane had no control on it. The raw text is still here — in
-// a monospace block behind 详情 — because it is evidence when a config really
+// a monospace block behind Details — because it is evidence when a config really
 // fails to parse; it is just no longer the headline.
 function renderConfigError(text) {
   const box = document.getElementById("config-error");
@@ -248,7 +248,7 @@ function renderKeyringPlaintext(slots) {
   const names = chosen.map(function (s) { return s.label || s.id; });
   const text = document.createElement("span");
   text.className = "keyring-plaintext-text";
-  text.textContent = t("set.keyring.plaintext.state") + " · " + names.join("、");
+  text.textContent = t("set.keyring.plaintext.state") + " · " + names.join(", ");
   box.appendChild(text);
   chosen.forEach(function (s) {
     const btn = document.createElement("button");
@@ -383,7 +383,7 @@ function keyringReseal(slot) {
   });
 }
 
-// 重新填写: the form appears UNDER the row, so the list stays where it was.
+// Refill: the form appears UNDER the row, so the list stays where it was.
 function keyringRefill(slot) {
   const box = document.getElementById("keyring-error");
   if (!box) return;
@@ -453,7 +453,7 @@ function refreshKeyringSlots() {
     .catch(function () {});
 }
 
-// v3.0 R14-K: the keychain state, for 设置 → 安全.
+// v3.0 R14-K: the keychain state, for Settings → Safety.
 //
 // "reading" is a REAL state — the window is up before the keys are back. Calling
 // that "no key" (what the app did while the read still blocked startup) sent
@@ -465,8 +465,14 @@ function renderKeyringStatus(s) {
   const retry = document.getElementById("keyring-retry");
   if (!state) return;
   const st = (s && s.state) || "unavailable";
+  const unavailable = !!(s && s.available === false);
   state.classList.remove("ok", "warn");
-  if (st === "ready") {
+  if (unavailable) {
+    // v5.3.1: no OS keychain on this machine — plaintext fallback is the
+    // supported path, not an error. ASCII-only capability text.
+    state.textContent = "OS keychain unavailable - keys stay in config.toml (mode 0600)";
+    state.classList.add("warn");
+  } else if (st === "ready") {
     state.textContent = t("set.keyring.ready");
     state.classList.add("ok");
   } else {
@@ -480,8 +486,9 @@ function renderKeyringStatus(s) {
     });
   }
   // A temporary store refuses migration server-side; say so before the click.
-  if (migrate) migrate.disabled = !(s && s.persistent);
-  if (retry) retry.disabled = false;
+  // No keychain at all: disable migration and retry (nothing to move into).
+  if (migrate) migrate.disabled = !(s && s.persistent) || unavailable;
+  if (retry) retry.disabled = unavailable;
 }
 
 function loadKeyringStatus() {
@@ -543,6 +550,26 @@ document.getElementById("net-egress-refresh")?.addEventListener("click", loadNet
 // data-i18n nodes. Cache the last server snapshot and refresh every injected
 // static line on close:langchange so a language switch never leaves mixed copy.
 let lastSettings = null;
+// v5.3.1 (B-04): #set-sandbox mirrors the configured tier. Only an explicit
+// user change sets this flag; saveSettings sends the tier only while dirty, so
+// a downgrade notice or a pre-filled value cannot rewrite config.toml silently.
+let sandboxDirty = false;
+
+// Apply the persisted sandbox tier to the form and clear the dirty flag.
+function applySandboxField(s) {
+  if (setSandbox) setSandbox.value = s.sandbox || "workspace";
+  if (setSandboxWarn) setSandboxWarn.textContent = s.sandbox === "danger" ? t("set.sandbox.warn") : "";
+  sandboxDirty = false;
+}
+
+// User picked a sandbox tier in the selector: mark it for the next Save.
+function markSandboxEdited() {
+  sandboxDirty = true;
+  if (setSandboxWarn) {
+    setSandboxWarn.textContent = setSandbox.value === "danger" ? t("set.sandbox.warn") : "";
+  }
+  previewEffectiveIntercept();
+}
 function updateUpdateKeyHint(s) {
   if (!setUpdateKeyHint) return;
   const src = s || lastSettings || {};
@@ -653,7 +680,7 @@ function openSettings() {
     }
     // v3.0.6 (model route): what the endpoint probe measured. The sentence is
     // written by the server (capability.summary), so its words - including
-    // 「未探测」 - are pinned in Rust; this only places it under the window line.
+    // "Not probed" - are pinned in Rust; this only places it under the window line.
     if (setContextEffective && s.capability && s.capability.summary) {
       let capEl = document.getElementById("set-capability-state");
       if (!capEl) {
@@ -672,7 +699,7 @@ function openSettings() {
     if (setNetAllow) setNetAllow.value = (s.net_allow || []).join("\n");
     if (setNetLimits) setNetLimits.textContent = s.egress_limits || "";
     // v3.0 R20: the list is rendered from the STRUCTURED slots, not from the
-    // per-slot sentences — one summary line, the rows behind 「查看」.
+    // per-slot sentences — one summary line, the rows behind "View".
     renderKeyringSlots(s.key_slots || []);
     // v3.0.6 (I-20): the backend records why a config file that EXISTS could not
     // be used. Without this banner the pane showed defaults as if they were the
@@ -681,8 +708,7 @@ function openSettings() {
     renderConfigError(s.config_error || "");
     loadNetEgress();
     loadKeyringStatus();
-    if (setSandbox) setSandbox.value = s.sandbox || "workspace";
-    if (setSandboxWarn) setSandboxWarn.textContent = s.sandbox === "danger" ? t("set.sandbox.warn") : "";
+    applySandboxField(s);
     // v1.0.126: the approval tier shows BOTH the configured value and the
     // effective one. `auto` under `danger` is `off`, and the user must see it.
     if (setIntercept) setIntercept.value = s.intercept || "auto";
@@ -995,7 +1021,9 @@ function saveSettings() {
     cap_cloud: setCapRemote.value.trim() === "" ? 0 : parseInt(setCapRemote.value, 10),
     cap_local: setCapLocal.value.trim() === "" ? 0 : parseInt(setCapLocal.value, 10),
     python_path: setPythonPath.value.trim(),
-    sandbox: setSandbox ? setSandbox.value : null,
+    // v5.3.1 (B-04): omit unless the user edited the selector; the server keeps
+    // the stored tier when the field is absent.
+    sandbox: (setSandbox && sandboxDirty) ? setSandbox.value : undefined,
     // v3.0 R13-A: the outbound tier and its allow list. Sent only when the
     // controls exist, so a slimmed-down UI never resets them.
     net_mode: setNetMode ? setNetMode.value : undefined,
@@ -1056,6 +1084,7 @@ function saveSettings() {
       return;
     }
     applyThemeValue(CURRENT_THEME);
+    sandboxDirty = false;
     // v3.0.5 (B-14): the switch takes effect NOW, not at the next reload —
     // "switch it off and it never appears again" has to be true at once.
     if (window.TodoPanel && setTodoFab) window.TodoPanel.setEnabled(setTodoFab.checked);
@@ -1789,8 +1818,8 @@ function appServerDispatch(msg, replaying) {
         // The protocol sends a bounded PREVIEW of the arguments (200 chars),
         // so a big call arrives as a truncated JSON prefix. When it cannot be
         // parsed, the command is still in there - salvaging it is the
-        // difference between a row that says "已执行 cargo test" and one that
-        // says "已执行" with nothing after it.
+        // difference between a row that says "Ran cargo test" and one that
+        // says "Ran" with nothing after it.
         try {
           args = JSON.parse(preview);
           argsComplete = !msg.args.truncated;
@@ -1935,6 +1964,10 @@ function connectEvents() {
     sseRetryCount = 0;
     sseToastShown = false;
     updateSendBtn();
+    // v5.3.1: a reconnect may have missed Cruise events; re-read the mode.
+    if (window.CruiseMode && typeof window.CruiseMode.refresh === "function") {
+      try { window.CruiseMode.refresh(); } catch (e) {}
+    }
     // Clear any stale "reconnecting" error toast the moment we are back.
     if (toastEl && toastEl.classList.contains("err")) {
       toastEl.classList.add("hidden");
@@ -1947,6 +1980,9 @@ function connectEvents() {
       if (!currentSessionId && state.active_session_id) {
         currentSessionId = state.active_session_id;
         syncSessionPanels(currentSessionId);
+        if (window.CruiseMode && typeof window.CruiseMode.setSession === "function") {
+          try { window.CruiseMode.setSession(currentSessionId); } catch (e) {}
+        }
         loadSessions();
         loadHistory(currentSessionId);
       } else if (currentSessionId && (state.status === "completed" || state.status === "failed" || state.status === "error" || state.status === "cancelled" || state.status === "idle")) {
@@ -2036,6 +2072,12 @@ function handleAgentEvent(event, fromHistoryReplay) {
   // attribute the dot to the right task row even in polling mode.
   if (!fromHistoryReplay && window.CloseRail && typeof window.CloseRail.onStreamEvent === "function") {
     try { window.CloseRail.onStreamEvent(event); } catch (e) {}
+  }
+  // v5.3.1: Cruise Mode. The backend owns the mode (it is stored on the
+  // conversation and decided at every round boundary), so the button beside
+  // Send only mirrors what the backend reports.
+  if (window.CruiseMode && typeof window.CruiseMode.onEvent === "function") {
+    try { window.CruiseMode.onEvent(event); } catch (e) {}
   }
   // P27: streamed content from a task that belongs to another session must not
   // render into the currently visible timeline. Status/cancel/global events are
@@ -2660,12 +2702,7 @@ on(usageRefresh, "click", loadUsage);
 on(sidebarSettingsBtn, "click", openSettings);
 // v1.0.119: the danger tier turns the policy off; say so the moment it is
 // picked, not only after saving.
-on(setSandbox, "change", function () {
-  if (setSandboxWarn) {
-    setSandboxWarn.textContent = setSandbox.value === "danger" ? t("set.sandbox.warn") : "";
-  }
-  previewEffectiveIntercept();
-});
+on(setSandbox, "change", markSandboxEdited);
 on(sidebarUsageBtn, "click", function () { openSettingsPane("usage"); });
 on(setWireApi, "change", updateModelPresetActive);
 if (modelPresetRow) {
@@ -3060,8 +3097,9 @@ document.addEventListener("keydown", function (e) {
 // --- boot ---
 // v1.0.68: the UI ships English-only; there is no language switcher.
 (function loadLang() {
-  // v1.0.126: the dictionary follows the OS/browser language. It used to be
-  // hardcoded to "en", which made the (partial) zh dictionary unreachable.
+  // v1.0.126: the dictionary used to follow the OS/browser language; it is
+  // hardcoded to "en" now because the project ships one built-in dictionary
+  // (an imported dictionary of the same schema is merged over it).
   applyLang();
 })();
 
@@ -3479,7 +3517,7 @@ function renderAdvisorSkipped(evt) {
   body.className = "advisor-chip-body open";
   // v3.0.6 (I-18): the backend sends a stable reason code, and four of the five
   // codes are NOT "the advisor is the worker". Rendering all of them as
-  // "顾问＝执行者，已跳过" told the user their review was configured as a
+  // "advisor = executor, skipped" told the user their review was configured as a
   // self-review when in fact the advisor had failed to start.
   var REASONS = {
     same_as_worker: "advisor.skipped.same_worker",
@@ -3572,7 +3610,6 @@ function paletteKeywords(key) {
   var tables = (typeof UI_STRINGS !== "undefined" && UI_STRINGS) || {};
   var raw = [];
   if (tables.en && tables.en[key]) raw.push(tables.en[key]);
-  if (tables.zh && tables.zh[key]) raw.push(tables.zh[key]);
   return String(raw.join(" ")).split(/\s+/).filter(Boolean);
 }
 
@@ -3726,11 +3763,11 @@ if (window.ClosePalette && typeof window.ClosePalette.boot === "function") {
 
 function catKeyOf(label) {
   var l = String(label || "").toLowerCase();
-  if (l === "\u4ee3\u7801" || l === "code") return "code";
-  if (l === "\u6587\u6863" || l === "doc" || l === "document") return "doc";
-  if (l === "\u8c03\u8bd5" || l === "debug") return "debug";
-  if (l === "\u8bbe\u8ba1" || l === "design") return "design";
-  if (l === "\u6570\u636e" || l === "data") return "data";
+  if (l === "code") return "code";
+  if (l === "doc" || l === "document") return "doc";
+  if (l === "debug") return "debug";
+  if (l === "design") return "design";
+  if (l === "data") return "data";
   return "other";
 }
 // v1.5.0: a compact relative time so the list is scannable without opening
@@ -3747,7 +3784,7 @@ function sessionRelTime(iso) {
   return (d.getMonth() + 1) + "/" + d.getDate();
 }
 // v1.6.1: one fixed row menu, positioned against the trigger. A menu nested
-// in the scrolling list was clipped at the list edges, which is the "穿模"
+// in the scrolling list was clipped at the list edges, which is the "bleeding through"
 // the user saw in Close/other conversations.
 // v2.0: the trigger of the open menu, so Esc can hand focus back and the
 // trigger's aria-expanded can follow the menu's real state.

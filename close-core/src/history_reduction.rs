@@ -1272,9 +1272,9 @@ mod tests {
 
     #[test]
     fn attachment_free_keeps_cjk_around_the_marker() {
-        let input = vec![Msg::user("看这张图 [image] 谢谢")];
+        let input = vec![Msg::user("\u{770b}\u{8fd9}\u{5f20}\u{56fe} [image] \u{8c22}\u{8c22}")];
         let out = build_attachment_free(&input);
-        assert_eq!(out[0].text, format!("看这张图 {ATTACHMENT_REMOVED} 谢谢"));
+        assert_eq!(out[0].text, format!("\u{770b}\u{8fd9}\u{5f20}\u{56fe} {ATTACHMENT_REMOVED} \u{8c22}\u{8c22}"));
     }
 
     #[test]
@@ -1567,7 +1567,7 @@ mod tests {
 
     #[test]
     fn fits_counts_cjk_by_chars_not_bytes() {
-        let input = vec![Msg::user("中文提问")];
+        let input = vec![Msg::user("\u{4e2d}\u{6587}\u{63d0}\u{95ee}")];
         assert_eq!(total_chars(&input), 4);
         assert_eq!(input[0].text.len(), 12, "the same text costs 12 bytes");
         assert!(fits(&input, 4));

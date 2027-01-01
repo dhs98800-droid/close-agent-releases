@@ -42,10 +42,10 @@ class LocalOnlyAuditTests(unittest.TestCase):
         problems, _ = mod.audit(self.root)
         self.assertTrue(any("security.md" in p for p in problems), problems)
 
-    def test_chinese_cloud_terms_in_docs_are_refused(self):
-        (self.root / "docs" / "security.zh.md").write_text("支持云端同步与账号登录。\n")
+    def test_cloud_terms_in_docs_are_refused(self):
+        (self.root / "docs" / "security.md").write_text("Supports cloud sync and account sign-in.\n")
         problems, _ = mod.audit(self.root)
-        self.assertTrue(any("security.zh.md" in p for p in problems), problems)
+        self.assertTrue(any("security.md" in p for p in problems), problems)
 
     def test_cloud_copy_in_ui_dictionary_is_refused(self):
         (self.root / "close-gui" / "web" / "i18n-core.js").write_text(

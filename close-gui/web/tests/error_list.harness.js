@@ -22,27 +22,27 @@ load("module.js");
 var EL = (typeof module === "object" && module.exports) ? module.exports : this.CloseErrorList;
 
 var ACTIONS = [
-  { id: "retry", label: "重试钥匙串" },
-  { id: "refill", label: "重新填写" },
+  { id: "retry", label: "Retry keychain" },
+  { id: "refill", label: "Refill" },
 ];
 var REASONS = {
-  unauthorized: "原因：钥匙串没有回应（未解锁，或这个版本还没拿到授权）",
-  missing: "原因：钥匙串里的条目已经被删除了",
-  unavailable: "原因：钥匙串暂时不可用",
+  unauthorized: "Reason: the keychain did not respond (locked, or this build has not been granted access)",
+  missing: "Reason: the entry has been deleted from the keychain",
+  unavailable: "Reason: the keychain is temporarily unavailable",
 };
 var STATUS = {
-  unauthorized: "未授权",
-  missing: "条目已删除",
-  unavailable: "不可用",
-  ok: "可用",
+  unauthorized: "Unauthorized",
+  missing: "Entry deleted",
+  unavailable: "Unavailable",
+  ok: "Available",
 };
-var NAMES = ["DeepSeek 主力", "GLM 4.6", "Kimi K2", "Qwen3 Max", "OpenAI o4", "本地 Ollama"];
-var TOGGLE = { collapsed: "查看", expanded: "收起" };
+var NAMES = ["Provider Alpha", "Provider Beta", "Provider Gamma", "Provider Delta", "Provider Epsilon", "Local runtime"];
+var TOGGLE = { collapsed: "Show", expanded: "Collapse" };
 
 function item(i, state) {
   return {
     id: "profile:" + i,
-    label: i < NAMES.length ? NAMES[i] : ("模型 " + (i + 1)),
+    label: i < NAMES.length ? NAMES[i] : ("Model " + (i + 1)),
     status: STATUS[state],
     reason: state,
     actions: ACTIONS,
@@ -61,12 +61,12 @@ for (var i = 0; i < 20; i++) TWENTY.push(item(i, STATES[i % 3]));
 
 function spec(items, expanded) {
   return {
-    summary: items.length + " 个模型的密钥无法从钥匙串读取",
+    summary: items.length + " model key(s) could not be read from the keychain",
     reasons: REASONS,
     items: items,
     expanded: expanded,
     toggle: TOGGLE,
-    summaryAction: { id: "retry-all", label: "一键重试" },
+    summaryAction: { id: "retry-all", label: "Retry all" },
   };
 }
 
@@ -93,8 +93,8 @@ function ok(cond, msg) {
 // a wall of errors must never be what the user sees first.
 var collapsed = EL.renderText(spec(SIX, false));
 ok(collapsed.split("\n").length === 1, "collapsed: the list is one line");
-ok(collapsed.indexOf("查看") >= 0, "collapsed: the toggle is on the line");
-ok(collapsed.indexOf("DeepSeek") < 0, "collapsed: no row is shown");
+ok(collapsed.indexOf("Show") >= 0, "collapsed: the toggle is on the line");
+ok(collapsed.indexOf("Provider") < 0, "collapsed: no row is shown");
 
 // The SAME reason is written ONCE for the whole list. Six rows with two
 // causes produce two reason lines, not six.
@@ -102,7 +102,7 @@ var sixText = EL.renderText(spec(SIX, true));
 var sixLines = sixText.split("\n");
 var reasonLines = 0;
 for (var i = 0; i < sixLines.length; i++) {
-  if (sixLines[i].indexOf("原因：") === 0) reasonLines++;
+  if (sixLines[i].indexOf("Reason:") === 0) reasonLines++;
 }
 ok(reasonLines === 2, "six rows, two causes: two reason lines, not six");
 ok(sixLines.length === 1 + 2 + 6, "six rows: summary + reasons + rows");
@@ -111,7 +111,7 @@ ok(sixLines.length === 1 + 2 + 6, "six rows: summary + reasons + rows");
 var twentyLines = EL.renderText(spec(TWENTY, true)).split("\n");
 var twentyReasons = 0;
 for (var j = 0; j < twentyLines.length; j++) {
-  if (twentyLines[j].indexOf("原因：") === 0) twentyReasons++;
+  if (twentyLines[j].indexOf("Reason:") === 0) twentyReasons++;
 }
 ok(twentyReasons === 3, "twenty rows, three causes: three reason lines");
 ok(twentyLines.length === 1 + 3 + 20, "twenty rows: summary + reasons + rows");
@@ -128,7 +128,7 @@ EL.render(box, spec(SIX, true), {
 var rows = box.querySelectorAll(".errlist-row");
 ok(rows.length === 6, "the DOM has one row per item");
 ok(box.querySelectorAll(".errlist-reason").length === 2, "the DOM writes the reason once per cause");
-ok(box.querySelector(".errlist-summary-text").textContent === "6 个模型的密钥无法从钥匙串读取", "the summary says the count");
+ok(box.querySelector(".errlist-summary-text").textContent === "6 model key(s) could not be read from the keychain", "the summary says the count");
 ok(rows[0].getAttribute("data-slot") === "profile:0", "a row knows its slot");
 ok(rows[0].querySelectorAll(".errlist-row-btn").length === 2, "a row carries its actions");
 // v3.0 R20-B: the summary line carries the ONE action that needs no input

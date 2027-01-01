@@ -128,11 +128,12 @@ fn the_settings_pane_carries_the_switch_and_the_client_applies_it() {
         app.contains("window.TodoPanel.setEnabled("),
         "the client must apply the switch to the panel"
     );
-    // Both languages carry the two new strings.
+    // The built-in English dictionary carries the two new strings.
+    let dict = web("lang/en.json");
     for key in ["\"set.todoFab\"", "\"set.todoFab.desc\""] {
         assert!(
-            app.matches(key).count() >= 2,
-            "{key} must exist in the en and the zh dictionary"
+            dict.contains(key),
+            "{key} must exist in the English dictionary"
         );
     }
 }

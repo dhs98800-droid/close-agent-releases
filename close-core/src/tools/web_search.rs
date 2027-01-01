@@ -1159,16 +1159,16 @@ mod tests {
             Some("gb18030".to_string())
         );
         assert_eq!(charset_from_content_type("text/html"), None);
-        // The bytes of "中文" in GBK: D6 D0 CE C4.
+        // The bytes of "\u{4e2d}\u{6587}" in GBK: D6 D0 CE C4.
         let gbk = [0xD6u8, 0xD0, 0xCE, 0xC4];
-        assert_eq!(decode_html(&gbk, Some("gbk")), "中文");
+        assert_eq!(decode_html(&gbk, Some("gbk")), "\u{4e2d}\u{6587}");
         // gb2312 and gb18030 are the same family; gb18030 must be recognised
         // on its own (it was missing entirely).
-        assert_eq!(decode_html(&gbk, Some("gb18030")), "中文");
+        assert_eq!(decode_html(&gbk, Some("gb18030")), "\u{4e2d}\u{6587}");
         // A <meta> declaration still works when no header is available.
         let mut page = b"<meta charset=gbk>".to_vec();
         page.extend_from_slice(&gbk);
-        assert!(decode_html(&page, None).contains("中文"));
+        assert!(decode_html(&page, None).contains("\u{4e2d}\u{6587}"));
     }
 
     /// T-P1-22: a cut body must say it was cut.

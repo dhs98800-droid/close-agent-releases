@@ -1,50 +1,68 @@
-//! unified_exec：一次请求驱动、句柄化的子进程执行。
+//! unified_exec: request-driven, handle-based child process execution.
 //!
-//! the reference implementation 的 unified_exec 把「起进程 → 轮询状态 → 取输出 → 收尾」拆成几个可重复
-//! 调用的步骤，而不是一次性 std::process::Command::output。本模块给出 Close 侧的
-//! 最小实现：调用方构造 [ExecRequest]，拿到 [ExecHandle] 后自己按节奏 [poll]，
-//! 需要中止时 [kill]，输出通过有界缓冲随时可读。
+//! The reference implementation's unified_exec splits "spawn -> poll state ->
+//! fetch output -> finish" into a few repeatable steps instead of a one-shot
+//! std::process::Command::output. This module is the minimal Close-side
+//! implementation: the caller builds an [ExecRequest], receives an [ExecHandle],
+//! then drives [poll] at its own pace, calls [kill] to abort, and can read the
+//! output from the bounded buffers at any time.
 //!
-//! # 设计约束
+//! # Design constraints
 //!
-//! - **非阻塞**：[poll] 只做 try_wait 加读缓冲，从不直接读管道，因此不会因为
-//!   子进程「先写满管道再干活」而死锁。管道由两个后台线程搬运（stdout / stderr），
-//!   stdin 也由独立线程写入。
-//! - **有界输出**：每个通道只保留前一半加后一半字节，中间用显式标记说明省略了
-//!   多少字节（见 [truncate_output]）。UTF-8 边界不会被切断。
-//! - **不 unwrap**：所有函数返回 [Result]；纯逻辑（截断、超时计算）不碰进程。
+//! - **Non-blocking**: [poll] only does try_wait plus buffer reads and never
+//!   reads the pipes directly, so it cannot deadlock on a child that "fills the
+//!   pipe before doing any work". Pipes are pumped by two background threads
+//!   (stdout / stderr); stdin is written by its own thread.
+//! - **Bounded output**: each channel keeps the first half plus the last half of
+//!   the bytes, with an explicit marker in between stating how many bytes were
+//!   omitted (see [truncate_output]). UTF-8 boundaries are never cut.
+//! - **No unwrap**: every function returns [Result]; pure logic (truncation,
+//!   timeout math) never touches a process.
 //!
-//! # 平台边界与已知局限
+//! # Platform boundaries and known limitations
 //!
-//! 0. **平台独有后端默认不编译**。真 PTY 依赖 libc，只有开启 `platform-native`
-//!    feature 才编进来；默认构建里 pty = true 统一返回 [Error::Unsupported]，三个
-//!    平台行为一致（管道 + 路径白名单），非 PTY 路径完全不受影响。
-//! 1. **PTY 是假的**（platform-native + unix 除外）。pty = true 在 macOS / Linux 上走真 PTY：
-//!    posix_openpt + grantpt + unlockpt + ptsname 拿到 master/slave，子进程的
-//!    stdin/stdout/stderr 全部接到 slave，父进程只读 master（O_NONBLOCK + poll(2)，
-//!    由后台线程搬进同一个有界缓冲）。因此行缓冲、终端 echo、isatty()、SIGWINCH
-//!    都是真的。窗口大小默认 24x80，用 [ExecHandle::resize]（ioctl TIOCSWINSZ）改。
-//!    非 unix 平台仍然返回 [Error::Unsupported]：那里没有 PTY 后端，用管道冒充
-//!    TTY 属于伪装支持，本模块拒绝伪装。
-//! 2. **进程组**：unix 下 [start] 让子进程成为新进程组的组长（管道模式用
-//!    process_group(0)，PTY 模式由子进程自己 setsid()，两种方式都保证 pgid == pid），
-//!    [kill] 用 kill(-pgid, SIGKILL) 连带杀掉它派生的孙进程。close-core 不依赖
-//!    libc crate，所以该符号以 extern "C" 直接声明（unix 目标上 libc 恒由 std
-//!    链入；同 crate 的 util::raise_fd_limit 用的就是这种写法）。进程组不可用或
-//!    调用失败时降级为 std::process::Child::kill，此时**只杀直接子进程**，孙进程
-//!    会存活。非 unix 目标没有进程组语义，永远走这条降级路径。
-//! 3. **只发 SIGKILL**，没有 SIGTERM → 宽限期 → SIGKILL 的优雅升级。
-//! 4. **stdout / stderr 分开缓冲**（管道模式），不保留两者的交错顺序。PTY 模式
-//!    下两者在 master 上已经合流，字节一律进 stdout 缓冲，stderr 缓冲恒为空。
-//! 5. 子进程退出后，[poll] 最多等 [DRAIN_GRACE] 让读线程把管道里剩余的数据搬进
-//!    缓冲；若孙进程继承了 stdout 而迟迟不退出，剩余数据会在之后的 poll 里继续
-//!    汇入，**不会阻塞调用方**。
-//! 6. background = true 只关闭 deadline 判定，不改变进程生命周期与输出采集：
-//!    调用方仍然必须自己 [kill]，否则句柄悬挂。
-//! 7. **管道模式下**子进程的 stdio 是管道不是 TTY，因此依赖 isatty 的行缓冲 /
-//!    彩色输出探测会看到 not-a-tty 的行为；pty = true 才是真终端。PTY 下没有
-//!    「关 master 表达 EOF」这条路（关掉 master 等于挂断整个会话），所以 req.stdin
-//!    的内容只是「敲进去的字节」，不附带 EOF。
+//! 0. **The platform-native backend is not compiled by default**. A real PTY
+//!    depends on libc and is only built with the `platform-native` feature; in
+//!    the default build pty = true uniformly returns [Error::Unsupported], all
+//!    three platforms behave the same (pipes + path allowlist), and the non-PTY
+//!    path is completely unaffected.
+//! 1. **A real PTY where available** (platform-native + unix). On macOS / Linux
+//!    pty = true uses a real PTY: posix_openpt + grantpt + unlockpt + ptsname
+//!    provide master/slave, the child's stdin/stdout/stderr are all wired to the
+//!    slave, and the parent only reads master (O_NONBLOCK + poll(2), pumped by a
+//!    background thread into the same bounded buffer). Line buffering, terminal
+//!    echo, isatty() and SIGWINCH are therefore all real. The window defaults to
+//!    24x80 and can be changed with [ExecHandle::resize] (ioctl TIOCSWINSZ).
+//!    Non-unix platforms still return [Error::Unsupported]: they have no PTY
+//!    backend, and passing pipes off as a TTY is fake support, which this module
+//!    refuses to do.
+//! 2. **Process groups**: on unix [start] makes the child the leader of a new
+//!    process group (pipe mode uses process_group(0), PTY mode has the child call
+//!    setsid() itself; both guarantee pgid == pid), and [kill] uses
+//!    kill(-pgid, SIGKILL) to take down the grandchildren it spawned as well.
+//!    close-core does not depend on the libc crate, so that symbol is declared
+//!    directly as extern "C" (on unix targets libc is always linked in by std;
+//!    same-crate util::raise_fd_limit uses this exact pattern). When the process
+//!    group is unavailable or the call fails, it degrades to
+//!    std::process::Child::kill, which **kills only the direct child**;
+//!    grandchildren survive. Non-unix targets have no process-group semantics
+//!    and always take that degraded path.
+//! 3. **SIGKILL only**: no graceful SIGTERM -> grace period -> SIGKILL escalation.
+//! 4. **stdout / stderr are buffered separately** (pipe mode); their interleaved
+//!    order is not preserved. In PTY mode the two already merge on master, all
+//!    bytes go into the stdout buffer, and the stderr buffer stays empty.
+//! 5. After the child exits, [poll] waits at most [DRAIN_GRACE] for the reader
+//!    thread to move the remaining pipe bytes into the buffer; if a grandchild
+//!    inherited stdout and keeps running, the remaining data keeps flowing in on
+//!    later polls, **never blocking the caller**.
+//! 6. background = true only turns off the deadline check; it does not change the
+//!    process lifecycle or output collection: the caller still has to [kill]
+//!    itself, or the handle dangles.
+//! 7. **In pipe mode** the child's stdio are pipes, not a TTY, so isatty-based
+//!    line buffering / color detection sees not-a-tty behavior; only pty = true
+//!    is a real terminal. Under a PTY there is no "close master to signal EOF"
+//!    path (closing master hangs up the whole session), so req.stdin content is
+//!    just "bytes typed in", with no EOF attached.
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -55,40 +73,47 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-/// 子进程退出后，等待读线程把管道里剩余数据搬进缓冲的上限。
+/// Cap on how long poll waits, after the child exits, for the reader thread to drain the remaining pipe bytes into the buffer.
 ///
-/// 正常子进程在这个窗口内远早于上限就 EOF 了；之所以不无限等，是因为一个继承了
-/// stdout 的后台孙进程会让管道永远不关，无限等就等于把 [poll] 变成阻塞调用。
+/// A normal child EOFs well within this window. We do not wait forever because a
+/// background grandchild that inherited stdout keeps the pipe open indefinitely,
+/// and waiting forever would turn [poll] into a blocking call.
 pub const DRAIN_GRACE: Duration = Duration::from_millis(250);
 
-/// [start] 未显式给出输出上限时的默认值（每通道 64 KiB）。
+/// Default output cap (per channel, 64 KiB) when [start] is not told one.
 pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
-/// 一次执行请求。
+/// One execution request.
 ///
-/// 字段都是公开的，调用方按需填充；[ExecRequest::new] 给出可用的默认值。
+/// All fields are public; fill in what you need. [ExecRequest::new] gives usable defaults.
 #[derive(Debug, Clone)]
 pub struct ExecRequest {
-    /// 可执行文件名或路径。空白字符串会被 [Error::EmptyProgram] 拒绝。
+    /// Program name or path. Blank strings are rejected with [Error::EmptyProgram].
     pub program: String,
-    /// 传给程序的参数（不经过 shell，按 argv 原样传递）。
+    /// Arguments for the program (no shell involved, passed as argv verbatim).
     pub args: Vec<String>,
-    /// 工作目录。Some 时启动前会校验它确实是一个存在的目录，
-    /// 否则返回 [Error::Cwd]（比等 spawn 报一个笼统的 NotFound 更好定位）。
+    /// Working directory. When Some, it is verified to be an existing directory
+    /// before spawn, returning [Error::Cwd] otherwise (easier to pin down than
+    /// a generic NotFound from spawn).
     pub cwd: Option<PathBuf>,
-    /// 追加到子进程环境里的键值对。**不清空**继承来的环境，否则连 PATH 都没了。
+    /// Key-value pairs appended to the child environment. The inherited environment
+/// is **not cleared**; clearing it would drop even PATH.
     pub env: Vec<(String, String)>,
-    /// 可选的标准输入内容，按 UTF-8 字节写入后立即关闭管道（子进程能读到 EOF）。
+    /// Optional stdin content, written as UTF-8 bytes, then the pipe is closed at
+/// once (the child sees EOF).
     pub stdin: Option<String>,
-    /// 超时毫秒数。0 表示不设超时。超时只由 [poll] 汇报为 [Poll::TimedOut]，
-    /// 不会自动杀进程 —— 收尾由调用方决定。
+    /// Timeout in milliseconds. 0 means no timeout. A timeout is only reported by
+    /// [poll] as [Poll::TimedOut]; the process is not killed automatically --
+    /// the caller decides how to finish.
     pub timeout_ms: u64,
-    /// 是否请求 PTY。unix（macOS / Linux）上是真 PTY（见 [start] 的文档）；
-    /// 非 unix 平台返回 [Error::Unsupported]。
+    /// Whether a PTY is requested. On unix (macOS / Linux) this is a real PTY (see
+    /// the [start] docs); non-unix platforms return [Error::Unsupported].
     pub pty: bool,
-    /// 后台执行：关闭 [poll] 的 deadline 判定（进程照常跑、输出照常采集）。
+    /// Run in the background: disables the [poll] deadline check (the process keeps
+/// running and output is still collected).
     pub background: bool,
-    /// 每个输出通道（stdout / stderr 各算一个）保留的最大字节数。0 表示不保留输出。
+    /// Maximum bytes kept per output channel (stdout / stderr each count as one).
+/// 0 keeps no output.
     pub max_output_bytes: usize,
 }
 
@@ -109,83 +134,88 @@ impl Default for ExecRequest {
 }
 
 impl ExecRequest {
-    /// 构造一个只指定程序的请求；其余字段取默认值（无超时、无 pty、前台、64 KiB 上限）。
+    /// Build a request that only names the program; all other fields take their
+/// defaults (no timeout, no pty, foreground, 64 KiB cap).
     pub fn new(program: impl Into<String>) -> Self {
         Self { program: program.into(), ..Self::default() }
     }
 }
 
-/// unified_exec 的错误类型。
+/// The unified_exec error type.
 ///
-/// 每个变体都带足够的上下文，方便调用方（或模型）直接照着修：
-/// 空命令、平台不支持、cwd 不可用、spawn 失败、以及其余 IO 故障。
+/// Every variant carries enough context for the caller (or the model) to fix the
+/// problem directly: empty command, unsupported platform, unusable cwd, spawn
+/// failure, and the remaining IO faults.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// program 为空或只有空白。
+    /// The program is empty or all whitespace.
     #[error("unified_exec: program must not be empty")]
     EmptyProgram,
-    /// 当前平台/构建不支持这项能力（目前只有 pty）。
+    /// The current platform / build does not support this capability (pty only, for now).
     #[error("unified_exec: this build does not support {0}")]
     Unsupported(&'static str),
-    /// cwd 不存在或不是目录。
+    /// The cwd does not exist or is not a directory.
     #[error("unified_exec: working directory {path} is unavailable: {source}")]
     Cwd {
-        /// 请求里的目录（原样回显，便于对照）。
+        /// The requested directory (echoed back for comparison).
         path: String,
-        /// 底层 IO 错误（NotFound / 不是目录）。
+        /// The underlying IO error (NotFound / not a directory).
         #[source]
         source: std::io::Error,
     },
-    /// 进程起不来（程序不存在、没有执行权限等）。
+    /// The process could not start (missing program, no execute permission, ...).
     #[error("unified_exec: failed to start {program}: {source}")]
     Spawn {
-        /// 请求里的程序名。
+        /// The requested program name.
         program: String,
-        /// spawn 返回的错误。
+        /// The error returned by spawn.
         #[source]
         source: std::io::Error,
     },
-    /// 读取输出或创建后台线程失败。
+    /// Reading output or creating a background thread failed.
     #[error("unified_exec: {0}")]
     Io(#[from] std::io::Error),
-    /// 后台线程没起来（比如线程数触顶）。
+    /// A background thread could not be started (e.g. the thread limit was hit).
     #[error("unified_exec: failed to create the {what} thread: {source}")]
     Thread {
-        /// 线程用途（stdout / stderr / stdin）。
+        /// What the thread was for (stdout / stderr / stdin).
         what: &'static str,
-        /// 底层 IO 错误。
+        /// The underlying IO error.
         #[source]
         source: std::io::Error,
     },
 }
 
-/// 本模块的 Result 别名。
+/// Result alias for this module.
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// [poll] 的一次观察结果。
+/// One observation returned by [poll].
 ///
-/// [Poll::TimedOut] 表示「仍在运行，但已越过 deadline」，不是终态：进程可能随后
-/// 自己退出，下次 poll 就会变成 [Poll::Exited]。
+/// [Poll::TimedOut] means "still running, but past its deadline" and is not
+/// final: the process may exit on its own afterwards, and the next poll turns
+/// into [Poll::Exited].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Poll {
-    /// 进程还在跑，且（若设了 deadline）没到期。
+    /// The process is still running and (when a deadline is set) has not expired.
     Running,
-    /// 进程已退出。code 为 None 表示被信号终结（unix 上是常见情况）。
+    /// The process exited. A None code means it was terminated by a signal (common
+/// on unix).
     Exited {
-        /// 退出码；被信号杀掉时为 None。
+        /// Exit code; None when killed by a signal.
         code: Option<i32>,
     },
-    /// 已越过 timeout_ms，但进程仍在运行。调用方通常接着调用 [kill]。
+    /// timeout_ms has passed but the process is still running. The caller usually
+/// calls [kill] next.
     TimedOut,
 }
 
 impl Poll {
-    /// 是否已经有终态退出信息。
+    /// Whether a final exit observation is already available.
     pub fn is_exited(&self) -> bool {
         matches!(self, Poll::Exited { .. })
     }
 
-    /// 退出码（仅在 [Poll::Exited] 且正常退出时是 Some）。
+    /// Exit code (Some only for [Poll::Exited] with a normal exit).
     pub fn exit_code(&self) -> Option<i32> {
         match self {
             Poll::Exited { code } => *code,
@@ -194,116 +224,127 @@ impl Poll {
     }
 }
 
-/// 截断后的输出。
+/// Output after truncation.
 ///
-/// text 已经插好省略标记；kept_bytes / omitted_bytes 是字节口径的账，
-/// 便于调用方在上层再决策（比如据此提示模型去读文件而不是翻日志）。
+/// text already carries the omission marker; kept_bytes / omitted_bytes are the
+/// byte-level accounting so the caller can decide upstream (e.g. nudge the model
+/// to read a file instead of scrolling logs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TruncatedOutput {
-    /// 可直接展示的文本（头 + 省略标记 + 尾）。
+    /// Display-ready text (head + omission marker + tail).
     pub text: String,
-    /// 实际保留的字节数（已扣掉为对齐 UTF-8 边界而丢掉的字节）。
+    /// Bytes actually kept (already reduced by bytes dropped to align to UTF-8
+/// boundaries).
     pub kept_bytes: usize,
-    /// 被省略的字节数，和 text 里的标记数字一致。
+    /// Bytes omitted; matches the number shown in the text marker.
     pub omitted_bytes: usize,
 }
 
 impl TruncatedOutput {
-    /// 是否发生了截断。
+    /// Whether truncation happened.
     pub fn is_truncated(&self) -> bool {
         self.omitted_bytes > 0
     }
 }
 
-/// 一个在跑的（或已结束的）执行句柄。
+/// A handle to a running (or already finished) execution.
 ///
-/// stdout / stderr 是各自独立的有界缓冲，可随时通过 [ExecHandle::stdout] /
-/// [ExecHandle::stderr] 读取，不必等进程退出。
+/// stdout / stderr are separate bounded buffers, readable at any time via
+/// [ExecHandle::stdout] / [ExecHandle::stderr], without waiting for the process
+/// to exit.
 ///
-/// 句柄 Drop 时不会杀进程：std::process::Child 的既定语义是「不 wait 也不 kill」。
-/// 需要收尾就显式 [kill]，否则会留下一个孤儿进程和两个读线程。
+/// Dropping the handle does not kill the process: the documented
+/// std::process::Child semantics are "no wait, no kill". Call [kill] explicitly
+/// to finish, or an orphan process and two reader threads are left behind.
 #[derive(Debug)]
 pub struct ExecHandle {
-    /// 本次执行的唯一 id（exec-本进程pid-序号），便于日志里对齐。
+    /// Unique id for this execution (exec-<pid>-<seq>), handy for log correlation.
     pub id: String,
-    /// 直接子进程。公开出来是为了让调用方在必要时拿到 pid 或自己做 try_wait。
+    /// The direct child. Public so the caller can grab the pid or run try_wait
+/// itself when needed.
     pub child: Child,
-    /// 挂钟启动时刻。
+    /// Wall-clock start time.
     pub started_at: SystemTime,
-    /// 挂钟退出时刻；未退出为 None。
+    /// Wall-clock exit time; None until exited.
     pub ended_at: Option<SystemTime>,
-    /// 单调时钟起点，用于 deadline 比较（挂钟可能被 NTP 拨动）。
+    /// Monotonic clock start, used for deadline comparison (the wall clock can be
+/// shifted by NTP).
     start_instant: Instant,
-    /// 实际运行时长（退出后才有值）。
+    /// Actual run duration (set once exited).
     ran_for: Option<Duration>,
-    /// 请求里的超时（0 = 不设）。
+    /// The requested timeout (0 = none).
     timeout_ms: u64,
-    /// 请求里是否声明为后台执行（关闭 deadline 判定）。
+    /// Whether the request declared background execution (deadline check off).
     background: bool,
-    /// 本次执行是否跑在 PTY 上（[ExecRequest::pty] 的落地结果）。
+    /// Whether this execution runs on a PTY (the materialized [ExecRequest::pty]).
     ///
-    /// true 时 stdout / stderr 在 master 上合流，字节都进 stdout 缓冲，
-    /// stderr 缓冲恒为空；也只有这种句柄支持 [ExecHandle::resize]。
+    /// When true, stdout / stderr merge on master, all bytes go into the stdout
+    /// buffer and the stderr buffer stays empty; only such handles support
+    /// [ExecHandle::resize].
     pub pty: bool,
-    /// PTY master（platform-native + unix only）。句柄活着期间一直持有，
-    /// [ExecHandle::resize] 从这里拿 fd；它也是「会话仍然连着」的凭据 —— drop 它
-    /// 等于挂断终端。
+    /// PTY master (platform-native + unix only). Held for as long as the handle
+    /// lives; [ExecHandle::resize] takes its fd. It also stands for "the session
+    /// is still connected" -- dropping it hangs up the terminal.
     pty_master: Option<std::fs::File>,
-    /// 有界 stdout 缓冲，与读线程共享。
+    /// Bounded stdout buffer, shared with the reader thread.
     stdout_buf: Arc<Mutex<OutputBuffer>>,
-    /// 有界 stderr 缓冲，与读线程共享。
+    /// Bounded stderr buffer, shared with the reader thread.
     stderr_buf: Arc<Mutex<OutputBuffer>>,
-    /// 后台搬运线程（stdout / stderr / stdin）。
+    /// Background pump threads (stdout / stderr / stdin).
     threads: Vec<ThreadSlot>,
-    /// 缓存下来的退出状态，保证 poll 幂等。
+    /// Cached exit state so that poll stays idempotent.
     status: Option<ExitStatus>,
 }
 
 impl ExecHandle {
-    /// 进程 id。
+    /// Process id.
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
 
-    /// 已运行时长：退出后是全程时长，未退出则持续增长。
+    /// Run time so far: the full duration after exit, still growing before that.
     pub fn duration(&self) -> Duration {
         self.ran_for.unwrap_or_else(|| self.start_instant.elapsed())
     }
 
-    /// 改窗口大小（rows 行 × cols 列），走 ioctl(master, TIOCSWINSZ)。
+    /// Resize the window (rows x cols) via ioctl(master, TIOCSWINSZ).
     ///
-    /// 只有 pty = true 的句柄可 resize；管道模式返回 [Error::Unsupported]（管道没有
-    /// 窗口概念，静默成功才是撒谎）。默认构建与非 unix 平台没有 PTY 后端，同样返回
-    /// [Error::Unsupported]。内核允许 0，此时窗口变成 0x0（很多程序会当成「未知」），
-    /// 本函数不做钳制，原样下发。
+    /// Only pty = true handles can resize; pipe mode returns [Error::Unsupported]
+    /// (pipes have no window concept, and silently succeeding would be a lie).
+    /// The default build and non-unix platforms have no PTY backend and also
+    /// return [Error::Unsupported]. The kernel allows 0, which makes the window
+    /// 0x0 (many programs treat that as "unknown"); this function does not clamp
+    /// and passes the values through as given.
     ///
-    /// 顺带说明：改大小本身会让内核给前台进程组发 SIGWINCH，但 shell 在 -c 模式下
-    /// 通常不装 handler，所以不要指望目标程序一定重绘。
+    /// Side note: resizing itself makes the kernel send SIGWINCH to the foreground
+    /// process group, but a shell in -c mode usually installs no handler, so do
+    /// not expect the target program to necessarily redraw.
     pub fn resize(&self, rows: u16, cols: u16) -> Result<()> {
         pty::resize(self.pty_master.as_ref(), rows, cols)
     }
 
-    /// stdout 的当前内容（有界，含省略标记）。随时可读，不要求进程已退出。
+    /// Current stdout content (bounded, with the omission marker). Readable at any
+/// time; the process need not have exited.
     pub fn stdout(&self) -> TruncatedOutput {
         lock(&self.stdout_buf).rendered()
     }
 
-    /// stderr 的当前内容（有界，含省略标记）。
+    /// Current stderr content (bounded, with the omission marker).
     pub fn stderr(&self) -> TruncatedOutput {
         lock(&self.stderr_buf).rendered()
     }
 
-    /// stdout 累计收到的字节数（截断前的总量）。
+    /// Total bytes ever received on stdout (before truncation).
     pub fn captured_stdout_bytes(&self) -> u64 {
         lock(&self.stdout_buf).total
     }
 
-    /// stderr 累计收到的字节数（截断前的总量）。
+    /// Total bytes ever received on stderr (before truncation).
     pub fn captured_stderr_bytes(&self) -> u64 {
         lock(&self.stderr_buf).total
     }
 
-    /// 记下终态并尽量把管道里剩余的数据收进来。
+    /// Record the final state and drain whatever pipe bytes remain.
     fn finish(&mut self, status: ExitStatus) {
         self.status = Some(status);
         self.ended_at = Some(SystemTime::now());
@@ -311,10 +352,12 @@ impl ExecHandle {
         self.drain(DRAIN_GRACE);
     }
 
-    /// 有上限地等读线程结束，然后 join。
+    /// Wait for the reader thread to finish with a bound, then join it.
     ///
-    /// 之所以加时限：子进程可能把 stdout 交给一个后台孙进程继承，管道迟迟不关。
-    /// 到点就放弃等待，剩下的数据留给后续 poll 的 settle 惰性收尾。
+    /// The bound exists because the child may have handed stdout to a background
+    /// grandchild, keeping the pipe open indefinitely. When the bound expires we
+    /// give up waiting; the remaining data is left to the lazy settle performed
+    /// by later polls.
     fn drain(&mut self, grace: Duration) {
         let deadline = Instant::now() + grace;
         loop {
@@ -331,7 +374,7 @@ impl ExecHandle {
         }
     }
 
-    /// 只做「已经结束的线程就 join」，绝不等待。
+    /// Only joins threads that already finished; never waits.
     fn settle(&mut self) {
         for slot in self.threads.iter_mut() {
             slot.try_join();
@@ -339,30 +382,36 @@ impl ExecHandle {
     }
 }
 
-/// 启动一个进程并返回句柄。调用方随后自己 [poll]，需要中止时 [kill]。
+/// Start a process and return its handle. The caller then drives [poll] itself
+/// and calls [kill] to abort.
 ///
-/// # PTY（pty = true）
+/// # PTY (pty = true)
 ///
-/// unix（macOS / Linux）上是**真 PTY**：posix_openpt + grantpt + unlockpt + ptsname
-/// 拿到 master/slave，stdin/stdout/stderr 三个 stdio 都指向 slave，子进程在 exec
-/// 前 setsid() 再对 stdin 做 ioctl(TIOCSCTTY)，于是它是新会话的首领、拥有控制
-/// 终端，isatty(0/1/2) 全为真。master 设 O_NONBLOCK，由后台线程 poll(2) + read
-/// 搬进有界缓冲，所以 [poll] 依旧不阻塞。初始窗口 24x80，之后用
-/// [ExecHandle::resize] 改。
+/// On unix (macOS / Linux) this is a **real PTY**: posix_openpt + grantpt +
+/// unlockpt + ptsname provide master/slave, all three stdio point at the slave,
+/// and the child runs setsid() before exec plus ioctl(TIOCSCTTY) on stdin, so
+/// it becomes the leader of a new session that owns the controlling terminal
+/// and isatty(0/1/2) are all true. master is set O_NONBLOCK and pumped by a
+/// background thread via poll(2) + read into a bounded buffer, so [poll] stays
+/// non-blocking. The initial window is 24x80, changeable afterwards with
+/// [ExecHandle::resize].
 ///
-/// 之所以不顺手用 openpty(3)：它 glibc < 2.34 上位于 libutil，只链 libc 会链接
-/// 失败；posix_openpt 这一族全在 libc 里，macOS 与 Linux 都能直接用。
+/// We do not use openpty(3) because on glibc < 2.34 it lives in libutil and
+/// linking libc only would fail; the posix_openpt family lives entirely in
+/// libc, which macOS and Linux both provide out of the box.
 ///
-/// 非 unix 平台直接返回 [Error::Unsupported]：那里没有 PTY 后端，用管道冒充终端
-/// 只能骗过自己（行缓冲、SIGWINCH、终端 echo、isatty() 全都不成立）。
+/// Non-unix platforms return [Error::Unsupported] right away: they have no PTY
+/// backend, and pipes posing as a terminal only fool yourself (line buffering,
+/// SIGWINCH, terminal echo and isatty() would all be lies).
 ///
-/// # 错误
+/// # Errors
 ///
-/// - [Error::EmptyProgram]：program 为空或只有空白。
-/// - [Error::Cwd]：cwd 不存在或不是目录。
-/// - [Error::Spawn]：程序起不来（不存在、无执行权限……）。
-/// - [Error::Unsupported]：非 unix 平台上 pty = true（unix 走真 PTY）。
-/// - [Error::Thread]：管道搬运线程创建失败（此时子进程已被收掉，不会泄漏）。
+/// - [Error::EmptyProgram]: the program is empty or all whitespace.
+/// - [Error::Cwd]: the cwd does not exist or is not a directory.
+/// - [Error::Spawn]: the program could not start (missing, no execute permission, ...).
+/// - [Error::Unsupported]: pty = true on a non-unix platform (unix uses a real PTY).
+/// - [Error::Thread]: a pump thread could not be created (the child is reaped in
+///   that case, so nothing leaks).
 pub fn start(req: ExecRequest) -> Result<ExecHandle> {
     let program = req.program.trim().to_string();
     if program.is_empty() {
@@ -380,18 +429,22 @@ pub fn start(req: ExecRequest) -> Result<ExecHandle> {
     spawn_handle(cmd, req)
 }
 
-/// 适配器：用调用方**已经构造好**的 [Command] 启动，其余语义与 [start] 完全一致。
+/// Adapter: start from a [Command] the caller has **already built**; all other
+/// semantics match [start] exactly.
 ///
-/// 存在的理由：策略必须在构造期就烙进 Command。`sandbox::command` 会做程序允许
-/// 列表、脚本筛查、环境清洗（env_clear + 白名单环境），这些都写在 Command 上，
-/// 无法事后复制到另一个 Command 里。如果让 unified_exec 自己 `Command::new`
-/// 一次，沙箱就被绕过了。所以这里接受一个现成的 Command：谁需要策略，谁负责
-/// 在构造时套上策略。
+/// Rationale: policy must be baked into the Command at construction time.
+/// `sandbox::command` applies the program allowlist, script screening and
+/// environment scrubbing (env_clear + allowlisted env), all of which live on the
+/// Command itself and cannot be copied onto another Command afterwards. If
+/// unified_exec ran its own `Command::new`, the sandbox would be bypassed. So
+/// this entry point accepts a ready-made Command: whoever needs policy is
+/// responsible for applying it at construction time.
 ///
-/// req 中仍然生效的字段：cwd（覆盖 Command 上已有的工作目录）、env、stdin、
-/// timeout_ms、background、max_output_bytes、pty（见 [start] 的文档）。被忽略的
-/// 字段：program / args（以 cmd 为准）、以及 cmd 上原有的 stdio 设置 —— PTY 模式
-/// 必须由本模块接管三个 stdio，否则子进程拿不到 slave。
+/// Fields of req that still apply: cwd (overriding any working directory already
+/// on the Command), env, stdin, timeout_ms, background, max_output_bytes and
+/// pty (see the [start] docs). Ignored fields: program / args (cmd wins) and
+/// the stdio configuration already on cmd -- PTY mode must take over all three
+/// stdio or the child never sees the slave.
 pub fn start_prepared(mut cmd: Command, req: ExecRequest) -> Result<ExecHandle> {
     if let Some(dir) = req.cwd.as_ref() {
         ensure_dir(dir)?;
@@ -400,10 +453,12 @@ pub fn start_prepared(mut cmd: Command, req: ExecRequest) -> Result<ExecHandle> 
     spawn_handle(cmd, req)
 }
 
-/// [start] 与 [start_prepared] 的共同后半段：按 pty 分流到两条真实实现。
+/// Shared tail of [start] and [start_prepared]: dispatch to one of the two real
+/// implementations based on pty.
 ///
-/// 两条路都遵守同一条对外契约：起进程 → 后台线程搬运输出 → 句柄交还调用方；
-/// 差别只在「子进程看到的是管道还是终端」。
+/// Both paths honor the same outward contract: start the process, pump output
+/// from background threads, hand the handle back to the caller; the only
+/// difference is whether the child sees pipes or a terminal.
 fn spawn_handle(cmd: Command, req: ExecRequest) -> Result<ExecHandle> {
     if req.pty {
         return pty::start(cmd, req);
@@ -411,8 +466,8 @@ fn spawn_handle(cmd: Command, req: ExecRequest) -> Result<ExecHandle> {
     spawn_handle_pipe(cmd, req)
 }
 
-/// 管道模式：配 stdio、进进程组、spawn、起 stdout / stderr / stdin 三个搬运线程，
-/// 然后把句柄交给调用方。
+/// Pipe mode: configure stdio, join a process group, spawn, start the three pump
+/// threads (stdout / stderr / stdin), then hand the handle to the caller.
 fn spawn_handle_pipe(mut cmd: Command, req: ExecRequest) -> Result<ExecHandle> {
     let program = cmd.get_program().to_string_lossy().into_owned();
     cmd.stdin(if req.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -469,20 +524,25 @@ fn spawn_handle_pipe(mut cmd: Command, req: ExecRequest) -> Result<ExecHandle> {
     })
 }
 
-/// 观察一次进度。**非阻塞**：只做 try_wait 加上读一把内存里的缓冲。
+/// Observe progress once. **Non-blocking**: only try_wait plus one read of the in-memory buffers.
 ///
-/// 进程退出后返回 [Poll::Exited]，并且这个结果可以反复取（幂等）；退出时还会
-/// 在 [DRAIN_GRACE] 内等读线程把管道里剩下的字节搬完，所以第一次拿到 Exited
-/// 时通常已经能读到完整输出。
+/// After the process exits, returns [Poll::Exited]; the result can be taken
+/// repeatedly (idempotent). On exit it also waits up to [DRAIN_GRACE] for the
+/// reader thread to finish moving the remaining pipe bytes, so the first
+/// Exited observation usually already carries the complete output.
 ///
-/// 若设了 timeout_ms 且已越过、进程仍在跑，返回 [Poll::TimedOut] —— 它不杀进程，
-/// 由调用方决定是继续等还是 [kill]。background = true 的请求不做这项判定。
+/// If timeout_ms is set, has already passed, and the process is still running,
+/// returns [Poll::TimedOut] -- it does not kill the process; the caller decides
+/// whether to keep waiting or to [kill]. Requests with background = true skip
+/// this check.
 ///
-/// PTY 模式同理：master 由后台线程用 poll(2) + 非阻塞 read 搬进 stdout 缓冲，
-/// [poll] 只是读内存里的缓冲，不直接碰 fd，所以不会因为终端静默而卡住。
+/// PTY mode works the same way: a background thread pumps master via poll(2) +
+/// non-blocking read into the stdout buffer, and [poll] only reads the in-memory
+/// buffer without touching the fd, so a silent terminal cannot stall it.
 pub fn poll(handle: &mut ExecHandle) -> Result<Poll> {
     if let Some(status) = handle.status {
-        // 已经收过尾：只做不阻塞的惰性收拢，避免每次 poll 都睡满 DRAIN_GRACE。
+        // Already settled: do the non-blocking lazy collect only, so every poll
+        // does not sleep the full DRAIN_GRACE.
         handle.settle();
         return Ok(Poll::Exited { code: status.code() });
     }
@@ -504,17 +564,20 @@ pub fn poll(handle: &mut ExecHandle) -> Result<Poll> {
     }
 }
 
-/// 终止进程并收尾（等待 + 收割 + 把输出收干净）。
+/// Terminate the process and finish (wait + reap + drain the output).
 ///
-/// unix 下先按进程组发 SIGKILL（见模块文档第 2 条），失败则降级为只杀直接子进程；
-/// 非 unix 目标直接走降级路径。对**已经退出**的句柄调用是空操作（幂等），
-/// 只会补一次不阻塞的收尾。
+/// On unix it first SIGKILLs the process group (see module doc item 2) and falls
+/// back to killing only the direct child if that fails; non-unix targets go
+/// straight to the fallback. Calling it on an **already exited** handle is a
+/// no-op (idempotent) that just performs one non-blocking settle.
 ///
-/// PTY 模式下同样杀整个进程组 —— 这也正是 PTY 里「Ctrl-C 之后 shell 的孙进程跟着
-/// 走」的机制。唯一的边角情况：spawn 刚返回、子进程还没跑到 setsid 时 kill(-pid)
-/// 会 ESRCH，此时自动降级为 Child::kill（只杀直接子进程）。
+/// In PTY mode the whole process group is killed too -- which is exactly the
+/// mechanism behind "after Ctrl-C the shell's grandchildren go away as well".
+/// One corner case: right after spawn returns, before the child has reached its
+/// setsid, kill(-pid) gets ESRCH, and we automatically fall back to Child::kill
+/// (direct child only).
 ///
-/// kill 只发 SIGKILL，没有 SIGTERM 宽限期。
+/// kill sends SIGKILL only; there is no SIGTERM grace period.
 pub fn kill(handle: &mut ExecHandle) -> Result<()> {
     if handle.status.is_some() {
         handle.settle();
@@ -522,12 +585,13 @@ pub fn kill(handle: &mut ExecHandle) -> Result<()> {
     }
 
     let group = process_group::terminate(&mut handle.child);
-    // 无论进程组那一步结果如何，都补一次直接 kill：进程组已消失而子进程还在的
-    // 边角情况下，这是唯一能保证句柄不悬挂的动作。
+    // Regardless of how the process-group step went, follow up with a direct
+    // kill: in the corner case where the group is gone but the child lives, it
+    // is the only action that keeps the handle from dangling.
     let direct = handle.child.kill();
     match (group, direct) {
         (Ok(()), _) => {}
-        // 进程组 kill 失败但直接 kill 成功：已降级，属于可接受路径。
+        // Process-group kill failed but the direct kill succeeded: degraded and acceptable.
         (Err(_), Ok(())) => {}
         (Err(_), Err(source)) => return Err(Error::Io(source)),
     }
@@ -537,14 +601,16 @@ pub fn kill(handle: &mut ExecHandle) -> Result<()> {
     Ok(())
 }
 
-/// 纯函数：按字节上限保留**头 + 尾**，中间插入说明省略了多少字节的标记。
+/// Pure function: keep **head + tail** within the byte cap, inserting a marker
+/// in the middle that states how many bytes were omitted.
 ///
-/// - bytes.len() <= max_bytes 时原样返回，不做任何标记。
-/// - 否则头保留 max_bytes / 2、尾保留剩余部分；为不切断 UTF-8 字符，切点会向内
-///   回退到字符边界，被回退掉的字节计入 omitted_bytes。
-/// - max_bytes = 0 时不保留任何内容，omitted_bytes 等于全长。
+/// - When bytes.len() <= max_bytes the input is returned as-is, no marker.
+/// - Otherwise the head keeps max_bytes / 2 and the tail keeps the rest; to
+///   avoid cutting a UTF-8 character, the cut points move inward to character
+///   boundaries and the dropped bytes count into omitted_bytes.
+/// - With max_bytes = 0 nothing is kept and omitted_bytes equals the full length.
 ///
-/// 不依赖任何进程，纯逻辑，可单独测试。
+/// Depends on no process; pure logic, unit-testable on its own.
 pub fn truncate_output(bytes: &[u8], max_bytes: usize) -> TruncatedOutput {
     if bytes.len() <= max_bytes {
         return TruncatedOutput {
@@ -560,7 +626,8 @@ pub fn truncate_output(bytes: &[u8], max_bytes: usize) -> TruncatedOutput {
     render_truncated(head, tail, bytes.len())
 }
 
-/// 纯函数：elapsed 是否已越过 timeout_ms。timeout_ms = 0 表示不设超时，永远 false。
+/// Pure function: whether elapsed has passed timeout_ms. timeout_ms = 0 means no
+/// timeout, always false.
 pub fn has_timed_out(elapsed: Duration, timeout_ms: u64) -> bool {
     if timeout_ms == 0 {
         return false;
@@ -568,10 +635,11 @@ pub fn has_timed_out(elapsed: Duration, timeout_ms: u64) -> bool {
     elapsed >= Duration::from_millis(timeout_ms)
 }
 
-/// 纯函数：距离超时还剩多久。不设超时（0）或已超时返回 None。
+/// Pure function: how long until the timeout hits. Returns None when no timeout
+/// (0) is set or it already expired.
 ///
-/// 与 [has_timed_out] 自洽：timeout_ms > 0 时，has_timed_out 为 true 当且仅当
-/// timeout_remaining 为 None。
+/// Consistent with [has_timed_out]: for timeout_ms > 0, has_timed_out is true if
+/// and only if timeout_remaining is None.
 pub fn timeout_remaining(elapsed: Duration, timeout_ms: u64) -> Option<Duration> {
     if timeout_ms == 0 {
         return None;
@@ -580,20 +648,21 @@ pub fn timeout_remaining(elapsed: Duration, timeout_ms: u64) -> Option<Duration>
 }
 
 // ---------------------------------------------------------------------------
-// 输出缓冲
+// Output buffers
 // ---------------------------------------------------------------------------
 
-/// 头 + 尾的有界字节缓冲。
+/// A bounded byte buffer that keeps head + tail.
 ///
-/// 写入先填 head，填满后进 tail 环形队列并从头挤出。这样内存恒定为
-/// head_cap + tail_cap，且永远不会因为「输出太多」把调用方 OOM 掉。
+/// Writes fill head first; once full they spill into the tail ring queue,
+/// evicting from its front. Memory stays bounded at head_cap + tail_cap, so a
+/// chatty child can never OOM the caller.
 #[derive(Debug)]
 struct OutputBuffer {
     head: Vec<u8>,
     tail: VecDeque<u8>,
     head_cap: usize,
     tail_cap: usize,
-    /// 累计收到多少字节（截断前的真相）。
+    /// Total bytes received (the truth before truncation).
     total: u64,
 }
 
@@ -640,7 +709,7 @@ impl OutputBuffer {
             // v3.0.6 (P1): the head ends at an arbitrary BYTE (half the budget),
             // so a multi-byte character can straddle head/tail. Decoding the two
             // halves separately turned that character into replacement glyphs --
-            // "中文" became three U+FFFD -- even though nothing was omitted.
+            // a CJK word came out as three U+FFFD -- even though nothing was omitted.
             // Nothing is lost here, so the bytes are joined and decoded ONCE.
             let mut all = Vec::with_capacity(self.head.len() + tail.len());
             all.extend_from_slice(&self.head);
@@ -655,7 +724,8 @@ impl OutputBuffer {
     }
 }
 
-/// 拼出「头 + 省略标记 + 尾」，切点对齐 UTF-8 字符边界。
+/// Assemble "head + omission marker + tail" with cut points aligned to UTF-8
+/// character boundaries.
 fn render_truncated(head: &[u8], tail: &[u8], total_len: usize) -> TruncatedOutput {
     let head = utf8_head_prefix(head);
     let tail = utf8_tail_suffix(tail);
@@ -669,7 +739,7 @@ fn render_truncated(head: &[u8], tail: &[u8], total_len: usize) -> TruncatedOutp
     TruncatedOutput { text, kept_bytes: kept, omitted_bytes: omitted }
 }
 
-/// 取 bytes 里最长的、以合法 UTF-8 字符边界结尾的前缀。
+/// Take the longest prefix of bytes that ends on a valid UTF-8 character boundary.
 fn utf8_head_prefix(bytes: &[u8]) -> &[u8] {
     match std::str::from_utf8(bytes) {
         Ok(_) => bytes,
@@ -677,11 +747,12 @@ fn utf8_head_prefix(bytes: &[u8]) -> &[u8] {
     }
 }
 
-/// 取 bytes 里最长的、以合法 UTF-8 字符边界开头的后缀。
+/// Take the longest suffix of bytes that starts on a valid UTF-8 character boundary.
 ///
-/// 丢弃点最多出现在开头 1..=3 字节处（一个被截断的多字节字符的残片）。如果整体
-/// 都不是合法 UTF-8（二进制输出），返回空切片 —— 宁可整段计入「已省略」，
-/// 也不要往文本里塞替换字符冒充内容。
+/// The discard point falls within the first 1..=3 bytes (the remains of a
+/// truncated multibyte character). If the whole thing is not valid UTF-8
+/// (binary output), return an empty slice -- better to count it all as omitted
+/// than to stuff replacement characters into the text pretending it is content.
 fn utf8_tail_suffix(bytes: &[u8]) -> &[u8] {
     let max_skip = bytes.len().min(3);
     for skip in 0..=max_skip {
@@ -693,13 +764,14 @@ fn utf8_tail_suffix(bytes: &[u8]) -> &[u8] {
 }
 
 // ---------------------------------------------------------------------------
-// 管道搬运线程
+// Pipe pump threads
 // ---------------------------------------------------------------------------
 
-/// 一个后台线程的「已结束」标志加 join 句柄。
+/// A background thread's "finished" flag plus its join handle.
 ///
-/// 用标志而不是直接 join，是为了能区分「线程已经自己结束，join 立刻返回」和
-/// 「线程还卡在管道上」——后者绝不能 join，否则会把调用方一起拖死。
+/// A flag instead of a bare join lets us tell "the thread already ended on its
+/// own, join returns at once" from "the thread is still stuck on the pipe" --
+/// the latter must never be joined, or the caller gets dragged down with it.
 #[derive(Debug)]
 struct ThreadSlot {
     done: Arc<AtomicBool>,
@@ -711,18 +783,19 @@ impl ThreadSlot {
         self.handle.is_none()
     }
 
-    /// 线程自己声明结束了才 join（因此不会阻塞）。
+    /// Join only after the thread declared itself finished (so it cannot block).
     fn try_join(&mut self) {
         if self.handle.is_some() && self.done.load(Ordering::Acquire) {
             if let Some(handle) = self.handle.take() {
-                // 线程体内的 panic 只影响该读线程，不该传染给调用方。
+                // A panic inside the thread body only affects that reader thread;
+                // it must not infect the caller.
                 let _ = handle.join();
             }
         }
     }
 }
 
-/// 起一个线程把 pipe 读进共享缓冲。
+/// Spawn a thread that reads a pipe into the shared buffer.
 fn spawn_reader<R>(what: &'static str, mut pipe: R, sink: Arc<Mutex<OutputBuffer>>) -> Result<ThreadSlot>
 where
     R: Read + Send + 'static,
@@ -738,7 +811,8 @@ where
                     Ok(0) => break,
                     Ok(n) => lock(&sink).push(&chunk[..n]),
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    // 管道断开（子进程退出或被 kill）：已读到的部分保留，线程正常结束。
+                    // Pipe closed (child exited or killed): keep what was read;
+                    // the thread ends normally.
                     Err(_) => break,
                 }
             }
@@ -748,17 +822,19 @@ where
     Ok(ThreadSlot { done, handle: Some(handle) })
 }
 
-/// 起一个线程写 stdin 然后关管道，让子进程读到 EOF。
+/// Spawn a thread that writes stdin and then closes the pipe so the child sees EOF.
 ///
-/// 必须异步：子进程若一直不读 stdin，同步 write_all 会在管道缓冲（通常 64 KiB）
-/// 满了之后阻塞，start 就永远回不来。
+/// Must be async: if the child never reads stdin, a synchronous write_all
+/// blocks once the pipe buffer (usually 64 KiB) fills, and start would never
+/// return.
 fn spawn_stdin_writer(payload: String, mut pipe: std::process::ChildStdin) -> Result<ThreadSlot> {
     let done = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&done);
     let handle = thread::Builder::new()
         .name("unified_exec-stdin".to_string())
         .spawn(move || {
-            // 子进程提前退出时 write 会失败，属于正常收敛路径，不往上抛。
+            // The write fails when the child exits early; that is a normal
+            // settling path, not an error to propagate upward.
             let _ = pipe.write_all(payload.as_bytes());
             let _ = pipe.flush();
             drop(pipe);
@@ -768,7 +844,8 @@ fn spawn_stdin_writer(payload: String, mut pipe: std::process::ChildStdin) -> Re
     Ok(ThreadSlot { done, handle: Some(handle) })
 }
 
-/// 线程起不来时把已经 spawn 的子进程收掉，避免留下一个没有出口的进程。
+/// Reap the already-spawned child when a thread could not be started, so no
+/// process is left without an exit path.
 fn bind_thread(child: &mut Child, spawned: Result<ThreadSlot>) -> Result<ThreadSlot> {
     spawned.or_else(|err| {
         let _ = child.kill();
@@ -778,31 +855,32 @@ fn bind_thread(child: &mut Child, spawned: Result<ThreadSlot>) -> Result<ThreadS
 }
 
 // ---------------------------------------------------------------------------
-// 进程组（unix 才有；PTY 与管道两条路都走它）
+// Process group (unix only; both the PTY and pipe paths use it)
 // ---------------------------------------------------------------------------
 
 #[cfg(unix)]
 mod process_group {
     use super::*;
 
-    /// 把子进程放进它自己的进程组（组长即子进程），这样一次 kill(-pgid) 能连带
-    /// 收掉它派生的孙进程。
+    /// Put the child into its own process group (the child is the leader), so one
+    /// kill(-pgid) also takes down the grandchildren it spawned.
     pub(crate) fn configure(cmd: &mut Command) {
         use std::os::unix::process::CommandExt;
         let _ = cmd.process_group(0);
     }
 
-    /// unix：按进程组发 SIGKILL。
+    /// unix: SIGKILL the whole process group.
     ///
-    /// kill(2) 是 C 符号，close-core 不依赖 libc crate，所以这里直接 extern "C"
-    /// 声明 —— unix 目标上 libc 由 std 恒定链入，不需要额外依赖（同 crate
-    /// util::raise_fd_limit 里的 getrlimit 就是这么写的）。若进程组已消失或调用
-    /// 失败，返回 IO 错误，由 [kill] 降级为直接杀子进程。
+    /// kill(2) is a C symbol; close-core does not depend on the libc crate, so it is
+    /// declared directly as extern "C" -- on unix targets libc is always linked
+    /// in by std, no extra dependency needed (the same-crate util::raise_fd_limit
+    /// does exactly this with getrlimit). If the group is gone or the call fails,
+    /// an IO error is returned and [kill] falls back to killing the child directly.
     pub(crate) fn terminate(child: &mut Child) -> Result<()> {
         extern "C" {
             fn kill(pid: i32, sig: i32) -> i32;
         }
-        /// POSIX 上 SIGKILL 在 macOS 与 Linux 两个 ABI 里都是 9。
+        /// On POSIX SIGKILL is 9 in both the macOS and Linux ABIs.
         const SIGKILL: i32 = 9;
 
         let pid = child.id();
@@ -812,7 +890,7 @@ mod process_group {
             return Err(Error::Unsupported("process id is 0, so the process group cannot be resolved"));
         }
 
-        // start 时用了 process_group(0)，组 id 等于子进程 pid，故目标写 -pid。
+        // start used process_group(0), so the group id equals the child pid; target -pid.
         let rc = unsafe { kill(-signed, SIGKILL) };
         if rc == 0 {
             Ok(())
@@ -822,8 +900,8 @@ mod process_group {
     }
 }
 
-/// 非 unix 目标没有进程组语义：configure 什么都不做，terminate 返回
-/// [Error::Unsupported]，[kill] 随即降级为 Child::kill。
+/// Non-unix targets have no process-group semantics: configure does nothing,
+/// terminate returns [Error::Unsupported], and [kill] falls back to Child::kill.
 #[cfg(not(unix))]
 mod process_group {
     use super::*;
@@ -836,16 +914,19 @@ mod process_group {
 }
 
 // ---------------------------------------------------------------------------
-// PTY 后端
+// PTY backend
 // ---------------------------------------------------------------------------
 //
-// 真 PTY 依赖 libc（可选依赖，只有 platform-native 会打开），所以整块实现只在
-// unix + platform-native 下编译。其余组合（unix 未开 feature、Windows）拿到同
-// 名同签名的空实现，一律返回 [Error::Unsupported]：用管道冒充终端会让 isatty /
-// 行缓冲 / SIGWINCH 全部撒谎。
+// A real PTY depends on libc (an optional dependency only enabled by
+// platform-native), so the whole implementation compiles only on
+// unix + platform-native. Other combinations (unix without the feature,
+// Windows) get a stub with the same names and signatures that always returns
+// [Error::Unsupported]: pipes posing as a terminal make isatty / line
+// buffering / SIGWINCH all lie.
 //
-// 本文件里的平台专属符号只允许出现在下面这两个模块内，模块外一个字都没有
-// —— 这是 platform-audit.py 要求的不变量。
+// Platform-specific symbols in this file are only allowed inside the two
+// modules below; not a single one lives outside them -- that is the invariant
+// platform-audit.py enforces.
 
 #[cfg(unix)]
 mod pty {
@@ -856,18 +937,22 @@ mod pty {
 
         use super::super::*;
 
-        // ---- 真 PTY：起进程（三个 stdio 都接到 slave，master 非阻塞搬运）----
+        // ---- Real PTY: spawn (all three stdio on the slave, master pumped non-blocking) ----
 
-        /// PTY 模式（unix）：真 PTY 起进程，master 由后台线程非阻塞搬运。
+        /// PTY mode (unix): spawn via a real PTY, master pumped by a background thread without blocking.
         ///
-        /// 与管道模式的三处关键差别：
+        /// Three key differences from pipe mode:
         ///
-        /// 1. **不做 process_group(0)**。子进程在 exec 前自己 setsid()，而 setsid() 对
-        ///    「已经是进程组组长」的进程会 EPERM —— 先让父侧把它设成组长就正好踩这个坑。
-        ///    setsid 之后 pgid == pid，process_group::terminate 的 kill(-pid) 依然成立。
-        /// 2. **stderr 不单独分流**：三个 stdio 全是 slave，内核在 master 上把 stdout 与
-        ///    stderr 合流，所以只起一个 reader，字节全进 stdout 缓冲。
-        /// 3. **stdin 内容写进 master**，就像人在终端里敲字；不附加 EOF（见模块文档第 7 条）。
+        /// 1. **No process_group(0)**. The child runs setsid() itself before exec,
+        ///    and setsid() fails with EPERM for a process that is already a group
+        ///    leader -- pre-making it a leader on the parent side would step right
+        ///    on that rake. After setsid pgid == pid, so process_group::terminate's
+        ///    kill(-pid) still holds.
+        /// 2. **stderr is not split out**: all three stdio are the slave, the kernel
+        ///    merges stdout and stderr on master, so only one reader thread runs and
+        ///    all bytes land in the stdout buffer.
+        /// 3. **stdin content is written to master**, like a human typing; no EOF is
+        ///    attached (see module doc item 7).
         pub(crate) fn start(mut cmd: Command, req: ExecRequest) -> Result<ExecHandle> {
             use std::os::unix::process::CommandExt;
 
@@ -884,23 +969,27 @@ mod pty {
                 cmd.env(key, value);
             }
 
-            // 三个 stdio 都指向同一个 slave 终端实例。用 try_clone（dup）而不是重复 open：
-            // 重复 open 会拿到三个「不同的」终端实例语义，控制终端判定会变得很脆。
+            // All three stdio point at the same slave terminal instance. Use
+            // try_clone (dup) instead of opening again: re-opening yields three
+            // "different" terminal-instance semantics and makes controlling-
+            // terminal detection flaky.
             let slave_out = slave.try_clone().map_err(Error::Io)?;
             let slave_err = slave.try_clone().map_err(Error::Io)?;
             cmd.stdin(Stdio::from(slave))
                 .stdout(Stdio::from(slave_out))
                 .stderr(Stdio::from(slave_err));
 
-            // SAFETY: 闭包里只调用 async-signal-safe 的 setsid(2) 与 ioctl(2)，不分配内存、
-            // 不碰 Rust 运行时状态 —— fork 与 exec 之间只允许这类动作。
+            // SAFETY: the closure only calls the async-signal-safe setsid(2) and
+            // ioctl(2); no allocation, no touching Rust runtime state -- that is
+            // all that is allowed between fork and exec.
             unsafe {
                 cmd.pre_exec(|| {
                     if libc::setsid() < 0 {
                         return Err(std::io::Error::last_os_error());
                     }
-                    // std 在跑 pre_exec 之前已经把 slave dup2 到 0/1/2，所以对 fd 0 调
-                    // TIOCSCTTY 就等价于 login_tty()：把 slave 立为控制终端。
+                    // std already dup2'd the slave onto 0/1/2 before running
+                    // pre_exec, so TIOCSCTTY on fd 0 is equivalent to login_tty():
+                    // making the slave the controlling terminal.
                     if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0) < 0 {
                         return Err(std::io::Error::last_os_error());
                     }
@@ -914,8 +1003,9 @@ mod pty {
             let stdout_buf = Arc::new(Mutex::new(OutputBuffer::new(max_bytes)));
             let stderr_buf = Arc::new(Mutex::new(OutputBuffer::new(max_bytes)));
 
-            // try_clone 失败（EMFILE 之类）也走 bind_thread：那种情况下子进程已经在跑，
-            // 必须收掉，否则句柄拿到 Err 却留下一棵孤儿进程树。
+            // A try_clone failure (EMFILE and friends) also goes through
+            // bind_thread: the child is already running by then and must be
+            // reaped, or the handle gets Err while an orphan process tree lives on.
             let mut threads: Vec<ThreadSlot> = Vec::with_capacity(2);
             let reader = master
                 .try_clone()
@@ -949,10 +1039,10 @@ mod pty {
             })
         }
 
-        /// 改窗口大小：ExecHandle::resize 的统一入口。
+        /// Resize the window: the single entry point behind ExecHandle::resize.
         ///
-        /// master = None 说明这个句柄走的是管道（管道没有窗口概念），报错而不是
-        /// 静默成功。
+        /// master = None means this handle runs on pipes (no window concept):
+        /// error out instead of silently succeeding.
         pub(crate) fn resize(master: Option<&File>, rows: u16, cols: u16) -> Result<()> {
             let master = master.ok_or(Error::Unsupported(
                 "resize (this handle is not a PTY; a pipe has no window size)",
@@ -960,23 +1050,29 @@ mod pty {
             apply_winsize(master.as_raw_fd(), rows, cols)
         }
 
-        // ---- 真 PTY：底层设施（打开 pty、fcntl、ioctl、读线程、写线程）----
+        // ---- Real PTY: plumbing (open pty, fcntl, ioctl, reader thread, writer thread) ----
 
-        /// PTY 未显式指定窗口大小时用的初始值：24 行 × 80 列，即经典终端尺寸。
+        /// Initial window when the PTY request does not specify one: 24 rows x 80
+        /// columns, the classic terminal size.
         ///
-        /// 必须给个非零值：0x0 会让一堆 TUI 在启动时算出负数布局然后 panic 或画歪。
+        /// The value must be non-zero: 0x0 makes a bunch of TUIs compute negative
+        /// layouts on startup and panic or draw garbage.
         const DEFAULT_PTY_ROWS: u16 = 24;
-        /// 见 [DEFAULT_PTY_ROWS]。80 列的来历见 Cargo 之外的常识：VT100 以来的默认值。
+        /// See [DEFAULT_PTY_ROWS]. For the 80 columns: common knowledge beyond Cargo --
+        /// the default since VT100.
         const DEFAULT_PTY_COLS: u16 = 80;
 
-        /// 读线程等 master 可读时，poll(2) 单次最长阻塞。
+        /// How long the reader thread's poll(2) may block at most while waiting for
+        /// master to become readable.
         ///
-        /// 50ms 是「子进程退出后 [DRAIN_GRACE]（250ms）之内一定来得及收尾」与「空转不
-        /// 烧 CPU」之间的折中：poll 返回 0 就再等一轮，不做任何 read，因此空闲的 PTY
-        /// 每秒只有 20 次唤醒。
+        /// 50ms is the compromise between "after the child exits, settling must
+        /// always fit inside [DRAIN_GRACE] (250ms)" and "idle must not burn CPU":
+        /// when poll returns 0 the thread just waits another round without any
+        /// read, so an idle PTY wakes 20 times per second.
         const PTY_POLL_TIMEOUT_MS: i32 = 50;
 
-        /// 把 errno 包成带 syscall 名字的 IO 错误，避免调用方只看到一个光秃秃的 EIO。
+        /// Wrap errno into an IO error carrying the syscall name, so the caller does
+        /// not see a bare EIO.
         fn pty_io(what: &'static str) -> Error {
             let source = std::io::Error::last_os_error();
             Error::Io(std::io::Error::new(
@@ -985,25 +1081,28 @@ mod pty {
             ))
         }
 
-        /// 打开一对（master, slave）。
+        /// Open a (master, slave) pair.
         ///
-        /// 走 posix_openpt 而不是 openpty(3)：后者在 glibc < 2.34 上位于 libutil，只链
-        /// libc 会链接失败；posix_openpt / grantpt / unlockpt / ptsname 全在 libc 里，
-        /// macOS 与 Linux 都能直接用。
+        /// Use posix_openpt rather than openpty(3): the latter lives in libutil on
+        /// glibc < 2.34 and linking libc only would fail; posix_openpt / grantpt /
+        /// unlockpt / ptsname all live in libc, which macOS and Linux provide.
         fn open_pty_pair() -> Result<(File, File)> {
             use std::ffi::CString;
 
-            // O_NOCTTY：master 不该成为「本进程」的控制终端，我们只需要读写它。
+            // O_NOCTTY: master must not become this process's controlling terminal;
+            // we only read and write it.
             let master_fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
             if master_fd < 0 {
                 return Err(pty_io("posix_openpt"));
             }
-            // 先接管 fd：后面任何一步失败都由 File::drop 关掉它，不会泄漏描述符。
+            // Take ownership of the fd first: any later failure gets closed by
+            // File::drop, so nothing leaks.
             let master = unsafe { File::from_raw_fd(master_fd) };
             set_cloexec(master_fd)?;
 
-            // grantpt/unlockpt 失败说明这个 PTY 拿不到（权限或内核资源问题）。这里必须
-            // 报错而不是继续去 open 一个打不开的 slave 路径。
+            // grantpt/unlockpt failure means this PTY is unobtainable (permission
+            // or kernel resource problem). Error out here instead of trying to
+            // open a slave path that cannot open.
             if unsafe { libc::grantpt(master_fd) } != 0 {
                 return Err(pty_io("grantpt"));
             }
@@ -1020,16 +1119,19 @@ mod pty {
             }
             let slave = unsafe { File::from_raw_fd(slave_fd) };
 
-            // master 必须非阻塞：这是「poll 不阻塞、read 也绝不阻塞」的前提。
+            // master must be non-blocking: that is the precondition for "poll does
+            // not block and read never blocks either".
             set_nonblocking(master_fd)?;
             Ok((master, slave))
         }
 
-        /// 取 slave 的 /dev 路径。
+        /// Get the slave's /dev path.
         ///
-        /// ptsname(3) 返回的是库内静态缓冲，POSIX 并不保证线程安全；用一个进程级锁把它
-        /// 串起来，取完立刻拷成 String。Linux 上有 ptsname_r，但它不在 POSIX 里，macOS
-        /// 的可用性也随版本变，统一走锁 + 拷贝更省事。
+        /// ptsname(3) returns a static buffer inside the library and POSIX does not
+        /// guarantee thread safety; serialize it with a process-wide lock and copy
+        /// into a String immediately. Linux has ptsname_r but it is not POSIX and
+        /// its macOS availability varies by version; lock + copy is the simplest
+        /// uniform approach.
         fn slave_name(master_fd: RawFd) -> Result<String> {
             static NAME_LOCK: Mutex<()> = Mutex::new(());
             let _guard = NAME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1043,10 +1145,12 @@ mod pty {
                 .map_err(|_| Error::Unsupported("slave pty path is not valid UTF-8"))
         }
 
-        /// 标记 fd 为 exec 时关闭。
+        /// Mark the fd close-on-exec.
         ///
-        /// posix_openpt 回来的 fd 默认**不**带 CLOEXEC。不处理的话 master 会被子进程继承：
-        /// 句柄泄漏是小事，真正的问题是它让「谁会关掉最后一个 slave」变得难以推理。
+        /// The fd from posix_openpt does **not** carry CLOEXEC by default. Left
+        /// alone, the child would inherit master: the leak is the small problem;
+        /// the real one is that reasoning about "who closes the last slave"
+        /// becomes impossible.
         fn set_cloexec(fd: RawFd) -> Result<()> {
             let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
             if flags < 0 {
@@ -1058,7 +1162,7 @@ mod pty {
             Ok(())
         }
 
-        /// 给 fd 打开 O_NONBLOCK。
+        /// Turn on O_NONBLOCK for the fd.
         fn set_nonblocking(fd: RawFd) -> Result<()> {
             let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
             if flags < 0 {
@@ -1070,7 +1174,7 @@ mod pty {
             Ok(())
         }
 
-        /// 用 ioctl(TIOCSWINSZ) 设窗口大小。rows/cols 原样下发，不做钳制。
+        /// Set the window size via ioctl(TIOCSWINSZ). rows/cols pass through as given, no clamping.
         fn apply_winsize(fd: RawFd, rows: u16, cols: u16) -> Result<()> {
             let size = libc::winsize {
                 ws_row: rows,
@@ -1078,7 +1182,7 @@ mod pty {
                 ws_xpixel: 0,
                 ws_ypixel: 0,
             };
-            // 第三个参数按指针传：内核只读这个结构，不做回写。
+            // The third argument is passed as a pointer: the kernel only reads the struct, no writeback.
             let rc = unsafe { libc::ioctl(fd, libc::TIOCSWINSZ as _, &size as *const libc::winsize) };
             if rc == 0 {
                 Ok(())
@@ -1087,11 +1191,13 @@ mod pty {
             }
         }
 
-        /// PTY 的读线程：poll(2) 等可读 → 非阻塞 read → 进有界缓冲，直到 EOF。
+        /// PTY reader thread: poll(2) for readability -> non-blocking read -> bounded buffer, until EOF.
         ///
-        /// 为什么 poll + 非阻塞 read 而不是「阻塞 read」：阻塞 read 会在子进程静默时把
-        /// 线程钉死在内核里，无法在 [ExecHandle] 收尾时判断「是不是该退出了」；非阻塞
-        /// read 单用又要忙等。两件结合起来既不忙等，也能在 slave 全关时干净退出。
+        /// Why poll + non-blocking read rather than a blocking read: a blocking read
+        /// nails the thread inside the kernel while the child is silent, and
+        /// [ExecHandle] settle-time cannot tell "should this thread exit now"; a
+        /// non-blocking read alone would busy-wait. Combining the two neither
+        /// busy-waits nor prevents a clean exit once all slaves are closed.
         fn spawn_pty_reader(mut master: File, sink: Arc<Mutex<OutputBuffer>>) -> Result<ThreadSlot> {
             let done = Arc::new(AtomicBool::new(false));
             let flag = Arc::clone(&done);
@@ -1116,26 +1222,28 @@ mod pty {
                             break;
                         }
                         if rc == 0 {
-                            // 超时：既没数据也没挂断。交互式 shell 静默几分钟是常态，
-                            // 这里继续等，不做任何记账。
+                            // Timeout: no data and no hangup. Interactive shells sit
+                            // silent for minutes all the time; keep waiting, no
+                            // accounting to do.
                             continue;
                         }
                         let hung_up = pfd.revents & libc::POLLHUP != 0;
-                        // POLLHUP / POLLERR 也要再读一遍：master 上常常还压着最后几个字节，
-                        // 读空之后 read 才给出 0（macOS）或 EIO（Linux）。
+                        // POLLHUP / POLLERR still warrant one more read: master often
+                        // still holds the last few bytes, and only after reading
+                        // empty does read give 0 (macOS) or EIO (Linux).
                         match master.read(&mut chunk) {
                             Ok(0) => break,
                             Ok(n) => lock(&sink).push(&chunk[..n]),
                             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                            // 非阻塞 + 已挂断 = 真的没东西了；不加这个判断会在 POLLHUP
-                            // 常驻时原地空转。
+                            // Non-blocking + hangup = really nothing left; without
+                            // this check a persistent POLLHUP spins in place.
                             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                                 if hung_up {
                                     break;
                                 }
                                 continue;
                             }
-                            // 其余错误（Linux 上 slave 全关是 EIO）当作流结束。
+                            // Other errors (all slaves closed gives EIO on Linux) mean end of stream.
                             Err(_) => break,
                         }
                     }
@@ -1145,15 +1253,18 @@ mod pty {
             Ok(ThreadSlot { done, handle: Some(handle) })
         }
 
-        /// 把 req.stdin 的内容写进 master，等价于「人把这几行敲进终端」。
+        /// Write req.stdin content to master, i.e. "a human typed these lines into the terminal".
         ///
-        /// 三条与管道模式不同的规矩：
+        /// Three rules that differ from pipe mode:
         ///
-        /// - master 是非阻塞的，写满（子进程不读）会得到 EAGAIN，所以这里轮询重试，
-        ///   而不是像管道那样一次 write_all 了事。
-        /// - **不额外发 EOF**：EOF 在终端上没有「关一半」的表达，关掉 master 等于挂断整个
-        ///   会话；要结束交互式程序，请在 payload 里自己写 exit / Ctrl-D 对应的自结命令。
-        /// - 有 5 秒硬上限：子进程可能永远不读 stdin，线程不能因此悬着。
+        /// - master is non-blocking; writing when full (the child is not reading)
+        ///   yields EAGAIN, so poll-and-retry here instead of one write_all like
+        ///   the pipe path.
+        /// - **No extra EOF**: a terminal has no "close one half" way to express
+        ///   EOF; closing master hangs up the whole session. To end an interactive
+        ///   program, put the exit command / Ctrl-D equivalent into the payload.
+        /// - A hard 5-second cap: the child may never read stdin, and the thread
+        ///   must not hang on that forever.
         fn spawn_pty_stdin_writer(payload: String, mut master: File) -> Result<ThreadSlot> {
             const WRITE_BUDGET: Duration = Duration::from_secs(5);
             let done = Arc::new(AtomicBool::new(false));
@@ -1174,7 +1285,7 @@ mod pty {
                                 }
                                 thread::sleep(Duration::from_millis(2));
                             }
-                            // 子进程已退出或终端被挂断：正常收敛，不往上抛。
+                            // Child already exited or the terminal hung up: normal settling, do not propagate.
                             Err(_) => break,
                         }
                     }
@@ -1186,8 +1297,8 @@ mod pty {
         }
     }
 
-    /// unix 但没开 platform-native：libc 与 PTY API 都没编进来，保持同名同签名，
-    /// 一律 [Error::Unsupported]。
+    /// unix without platform-native: libc and the PTY APIs are not compiled in;
+    /// same names, same signatures, always [Error::Unsupported].
     #[cfg(not(feature = "platform-native"))]
     mod imp {
         use super::super::*;
@@ -1208,8 +1319,9 @@ mod pty {
     pub(crate) use imp::*;
 }
 
-/// 非 unix：没有 PTY 后端（Windows 需要 ConPTY 那一套句柄与线程模型），老实返回
-/// [Error::Unsupported]，不拿管道冒充终端。
+/// Non-unix: no PTY backend (Windows needs the whole ConPTY handle + thread
+/// model), so honestly return [Error::Unsupported] instead of passing pipes off
+/// as a terminal.
 #[cfg(not(unix))]
 mod pty {
     use super::*;
@@ -1228,15 +1340,17 @@ mod pty {
 }
 
 // ---------------------------------------------------------------------------
-// 小工具
+// Small utilities
 // ---------------------------------------------------------------------------
 
-/// 锁一个缓冲区，容忍中毒（读线程 panic 不该让整个句柄不可用；缓冲本身仍是自洽的）。
+/// Lock a buffer, tolerating poisoning (a reader-thread panic must not make the
+/// whole handle unusable; the buffer itself stays self-consistent).
 fn lock(buffer: &Arc<Mutex<OutputBuffer>>) -> std::sync::MutexGuard<'_, OutputBuffer> {
     buffer.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// cwd 必须在启动前就确认可用，否则 spawn 只会给一个不带路径的 NotFound。
+/// The cwd must be confirmed usable before spawn; otherwise spawn only gives a
+/// NotFound without a path.
 fn ensure_dir(dir: &Path) -> Result<()> {
     let meta = std::fs::metadata(dir).map_err(|source| Error::Cwd {
         path: dir.display().to_string(),
@@ -1251,7 +1365,8 @@ fn ensure_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 生成句柄 id：exec-本进程pid-自增序号。不引 uuid，够用且易读。
+/// Generate the handle id: exec-<pid>-<seq> with a process-local counter. No
+/// uuid dependency; good enough and easy to read.
 fn next_id() -> String {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let n = SEQ.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1262,7 +1377,7 @@ fn next_id() -> String {
 mod tests {
     use super::*;
 
-    /// 测试默认请求：10 秒超时、8 KiB 输出上限、无 pty、前台。
+    /// Default test request: 10s timeout, 8 KiB output cap, no pty, foreground.
     fn spec(program: &str, args: &[&str]) -> ExecRequest {
         ExecRequest {
             program: program.to_string(),
@@ -1273,11 +1388,11 @@ mod tests {
         }
     }
 
-    /// 轮询到非 Running，或者到时限为止。
+    /// Poll until not Running, or until the deadline.
     fn poll_until_done(handle: &mut ExecHandle, limit: Duration) -> Poll {
         let deadline = Instant::now() + limit;
         loop {
-            let seen = poll(handle).expect("poll 在正常子进程上不应失败");
+            let seen = poll(handle).expect("poll must not fail on a normal child");
             if !matches!(seen, Poll::Running) {
                 return seen;
             }
@@ -1288,7 +1403,7 @@ mod tests {
         }
     }
 
-    // -- 纯逻辑：截断 ------------------------------------------------------
+    // -- Pure logic: truncation --------------------------------------------
 
     #[test]
     fn truncate_keeps_short_output_intact() {
@@ -1307,12 +1422,12 @@ mod tests {
         assert_eq!(out.omitted_bytes, 100 - 20);
         assert_eq!(out.kept_bytes, 20);
         assert!(out.is_truncated());
-        // 头 10 字节与尾 10 字节必须原样保留。
-        let head = String::from_utf8(body[..10].to_vec()).expect("ascii 头");
-        let tail = String::from_utf8(body[90..].to_vec()).expect("ascii 尾");
-        assert!(out.text.starts_with(&head), "头被破坏: {:?}", out.text);
-        assert!(out.text.ends_with(&tail), "尾被破坏: {:?}", out.text);
-        assert!(out.text.contains("80 bytes omitted"), "标记必须写清省略量: {:?}", out.text);
+        // The first and last 10 bytes must survive verbatim.
+        let head = String::from_utf8(body[..10].to_vec()).expect("ascii head");
+        let tail = String::from_utf8(body[90..].to_vec()).expect("ascii tail");
+        assert!(out.text.starts_with(&head), "head corrupted: {:?}", out.text);
+        assert!(out.text.ends_with(&tail), "tail corrupted: {:?}", out.text);
+        assert!(out.text.contains("80 bytes omitted"), "marker must state the omitted amount: {:?}", out.text);
     }
     /// v3.0.6 (P1): the head stops at an arbitrary BYTE (half the budget), so a
     /// multi-byte character can straddle head/tail. Decoding the halves
@@ -1320,10 +1435,10 @@ mod tests {
     #[test]
     fn a_character_split_at_the_head_boundary_is_not_mangled() {
         let mut buf = OutputBuffer::new(32 * 1024);
-        // head_cap is 16 KiB; stop one byte short so 1 byte of "中" lands in
+        // head_cap is 16 KiB; stop one byte short so 1 byte of a CJK char lands in
         // the head and the other 2 in the tail.
         let mut body = vec![b'a'; 16 * 1024 - 1];
-        body.extend_from_slice("中".as_bytes());
+        body.extend_from_slice("\u{4e2d}".as_bytes());
         let len = body.len();
         buf.push(&body);
         let out = buf.rendered();
@@ -1333,19 +1448,19 @@ mod tests {
             "a character split across the buffer boundary must not become U+FFFD: {:?}",
             &out.text[out.text.len().saturating_sub(12)..]
         );
-        assert!(out.text.ends_with('中'), "the character must survive whole");
+        assert!(out.text.ends_with('\u{4e2d}'), "the character must survive whole");
         assert_eq!(out.text.len(), len);
     }
 
     #[test]
     fn truncate_does_not_split_utf8_characters() {
-        // 8 个三字节字符，共 24 字节；切点必然落在字符中间。
-        let body = "世界世界世界世界".as_bytes();
+        // 8 three-byte characters, 24 bytes total; the cut must land mid-character.
+        let body = "\u{4e16}\u{754c}\u{4e16}\u{754c}\u{4e16}\u{754c}\u{4e16}\u{754c}".as_bytes();
         let out = truncate_output(body, 8);
 
-        assert!(!out.text.contains('\u{FFFD}'), "不能出现替换字符: {:?}", out.text);
-        assert!(out.text.starts_with('世'), "头应从完整字符开始: {:?}", out.text);
-        assert!(out.text.ends_with('界'), "尾应落在完整字符边界: {:?}", out.text);
+        assert!(!out.text.contains('\u{FFFD}'), "must not contain replacement characters: {:?}", out.text);
+        assert!(out.text.starts_with('\u{4e16}'), "head must start on a whole character: {:?}", out.text);
+        assert!(out.text.ends_with('\u{754c}'), "tail must end on a whole character boundary: {:?}", out.text);
         assert!(out.omitted_bytes > 0);
     }
 
@@ -1365,7 +1480,7 @@ mod tests {
         assert!(!out.text.contains("omitted"));
     }
 
-    // -- 纯逻辑：超时 ------------------------------------------------------
+    // -- Pure logic: timeouts ----------------------------------------------
 
     #[test]
     fn has_timed_out_treats_zero_as_unlimited() {
@@ -1382,20 +1497,20 @@ mod tests {
             Some(Duration::from_millis(60))
         );
         assert_eq!(timeout_remaining(Duration::from_millis(140), 100), None);
-        // 两个纯函数必须自洽。
+        // The two pure functions must agree.
         assert_eq!(
             has_timed_out(Duration::from_millis(140), 100),
             timeout_remaining(Duration::from_millis(140), 100).is_none()
         );
     }
 
-    // -- 真实进程 ----------------------------------------------------------
+    // -- Real processes ----------------------------------------------------
 
     #[test]
     fn echo_stdout_is_captured_and_exit_zero() {
-        let mut handle = start(spec("echo", &["hello-close"])).expect("echo 应当能启动");
+        let mut handle = start(spec("echo", &["hello-close"])).expect("echo should start");
         let seen = poll_until_done(&mut handle, Duration::from_secs(5));
-        assert!(matches!(seen, Poll::Exited { code: Some(0) }), "实际: {seen:?}");
+        assert!(matches!(seen, Poll::Exited { code: Some(0) }), "got: {seen:?}");
         assert!(handle.stdout().text.contains("hello-close"));
         assert_eq!(handle.stderr().text, "");
         assert!(handle.duration() > Duration::ZERO);
@@ -1404,15 +1519,15 @@ mod tests {
 
     #[test]
     fn non_zero_exit_code_is_reported() {
-        let mut handle = start(spec("sh", &["-c", "exit 3"])).expect("sh 应当能启动");
+        let mut handle = start(spec("sh", &["-c", "exit 3"])).expect("sh should start");
         let seen = poll_until_done(&mut handle, Duration::from_secs(5));
-        assert_eq!(seen.exit_code(), Some(3), "实际: {seen:?}");
+        assert_eq!(seen.exit_code(), Some(3), "got: {seen:?}");
         assert!(seen.is_exited());
     }
 
     #[test]
     fn stderr_is_captured_separately() {
-        let mut handle = start(spec("sh", &["-c", "printf err-text >&2"])).expect("sh 应当能启动");
+        let mut handle = start(spec("sh", &["-c", "printf err-text >&2"])).expect("sh should start");
         let _ = poll_until_done(&mut handle, Duration::from_secs(5));
         assert!(
             handle.stderr().text.contains("err-text"),
@@ -1428,7 +1543,7 @@ mod tests {
     fn sleep_past_timeout_reports_timed_out() {
         let mut request = spec("sleep", &["5"]);
         request.timeout_ms = 150;
-        let mut handle = start(request).expect("sleep 应当能启动");
+        let mut handle = start(request).expect("sleep should start");
 
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut timed_out = false;
@@ -1439,45 +1554,46 @@ mod tests {
                     break;
                 }
                 Poll::Running => thread::sleep(Duration::from_millis(5)),
-                Poll::Exited { code } => panic!("sleep 5 不该在 150ms 内退出: {code:?}"),
+                Poll::Exited { code } => panic!("sleep 5 must not exit within 150ms: {code:?}"),
             }
         }
-        assert!(timed_out, "150ms 之后必须报 TimedOut");
-        assert!(handle.ended_at.is_none(), "TimedOut 不是终态，不应记退出时间");
+        assert!(timed_out, "TimedOut must be reported after 150ms");
+        assert!(handle.ended_at.is_none(), "TimedOut is not final; no exit time should be recorded");
 
-        kill(&mut handle).expect("kill 应当成功");
-        match poll(&mut handle).expect("kill 后 poll") {
-            Poll::Exited { code } => assert_ne!(code, Some(0), "被 SIGKILL 的进程不应报 0"),
-            other => panic!("kill 后应为 Exited，实际 {other:?}"),
+        kill(&mut handle).expect("kill should succeed");
+        match poll(&mut handle).expect("poll after kill") {
+            Poll::Exited { code } => assert_ne!(code, Some(0), "a SIGKILLed process must not report 0"),
+            other => panic!("after kill the state must be Exited, got {other:?}"),
         }
     }
 
     #[test]
     fn kill_preserves_output_produced_before_it() {
-        // 用 /bin/echo（外部程序，write 不经过 shell 的 stdio 缓冲），确保这行
-        // 在 kill 之前确实已经进了管道。
+        // Use /bin/echo (an external program; its write does not go through the
+        // shell's stdio buffering) to make sure the line is already in the pipe
+        // before the kill.
         let mut handle =
-            start(spec("sh", &["-c", "/bin/echo before-sleep; sleep 5"])).expect("sh 应当能启动");
+            start(spec("sh", &["-c", "/bin/echo before-sleep; sleep 5"])).expect("sh should start");
         thread::sleep(Duration::from_millis(150));
-        kill(&mut handle).expect("kill 应当成功");
+        kill(&mut handle).expect("kill should succeed");
 
         match poll(&mut handle).expect("poll") {
             Poll::Exited { code } => assert_ne!(code, Some(0)),
-            other => panic!("kill 后应为 Exited，实际 {other:?}"),
+            other => panic!("after kill the state must be Exited, got {other:?}"),
         }
         assert!(
             handle.stdout().text.contains("before-sleep"),
-            "kill 前已产生的输出必须保留，实际: {:?}",
+            "output produced before the kill must be kept, got: {:?}",
             handle.stdout().text
         );
     }
 
     #[test]
     fn kill_after_exit_is_a_noop() {
-        let mut handle = start(spec("echo", &["done"])).expect("echo 应当能启动");
+        let mut handle = start(spec("echo", &["done"])).expect("echo should start");
         let _ = poll_until_done(&mut handle, Duration::from_secs(5));
-        // 已经退出：kill 必须幂等且不丢输出。
-        kill(&mut handle).expect("对已退出的句柄 kill 应当是空操作");
+        // Already exited: kill must be idempotent and must not lose output.
+        kill(&mut handle).expect("kill on an exited handle should be a no-op");
         assert!(handle.stdout().text.contains("done"));
         assert!(matches!(poll(&mut handle).expect("poll"), Poll::Exited { code: Some(0) }));
     }
@@ -1492,25 +1608,25 @@ mod tests {
             ],
         );
         request.max_output_bytes = 1024;
-        let mut handle = start(request).expect("sh 应当能启动");
+        let mut handle = start(request).expect("sh should start");
         let seen = poll_until_done(&mut handle, Duration::from_secs(20));
-        assert_eq!(seen.exit_code(), Some(0), "实际: {seen:?}");
+        assert_eq!(seen.exit_code(), Some(0), "got: {seen:?}");
 
         let out = handle.stdout();
-        assert!(handle.captured_stdout_bytes() > 1024, "总量应远超上限");
-        assert!(out.is_truncated(), "必须标记截断");
-        assert!(out.kept_bytes <= 1024, "保留量不能超过上限: {}", out.kept_bytes);
-        assert!(out.text.contains("line 0 "), "头部必须保留首行");
-        assert!(out.text.contains("line 2999"), "尾部必须保留末行");
-        assert!(out.text.contains("omitted"), "必须有省略标记");
+        assert!(handle.captured_stdout_bytes() > 1024, "total must far exceed the cap");
+        assert!(out.is_truncated(), "truncation must be flagged");
+        assert!(out.kept_bytes <= 1024, "kept bytes must not exceed the cap: {}", out.kept_bytes);
+        assert!(out.text.contains("line 0 "), "head must keep the first line");
+        assert!(out.text.contains("line 2999"), "tail must keep the last line");
+        assert!(out.text.contains("omitted"), "an omission marker is required");
     }
 
     #[test]
     fn unicode_output_survives_round_trip() {
-        let mut handle = start(spec("echo", &["héllo 世界 ✓"])).expect("echo 应当能启动");
+        let mut handle = start(spec("echo", &["h\u{e9}llo \u{4e16}\u{754c} \u{2713}"])).expect("echo should start");
         let _ = poll_until_done(&mut handle, Duration::from_secs(5));
         let text = handle.stdout().text;
-        assert!(text.contains("héllo 世界 ✓"), "实际: {text:?}");
+        assert!(text.contains("h\u{e9}llo \u{4e16}\u{754c} \u{2713}"), "actual: {text:?}");
         assert!(!text.contains('\u{FFFD}'));
     }
 
@@ -1538,7 +1654,7 @@ mod tests {
                 assert_eq!(program, "close-no-such-binary-xyz");
                 assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
             }
-            other => panic!("应当是 Spawn 错误，实际: {other:?}"),
+            other => panic!("expected a Spawn error, got: {other:?}"),
         }
     }
 
@@ -1547,7 +1663,7 @@ mod tests {
         let mut request = spec("sh", &["-c", "printf %s \"$CLOSE_UNIFIED_EXEC_PROBE\""]);
         request.env =
             vec![("CLOSE_UNIFIED_EXEC_PROBE".to_string(), "probe-value".to_string())];
-        let mut handle = start(request).expect("sh 应当能启动");
+        let mut handle = start(request).expect("sh should start");
         let _ = poll_until_done(&mut handle, Duration::from_secs(5));
         assert!(
             handle.stdout().text.contains("probe-value"),
@@ -1560,9 +1676,9 @@ mod tests {
     fn stdin_is_written_to_the_child() {
         let mut request = spec("sh", &["-c", "cat"]);
         request.stdin = Some("ping-pong\n".to_string());
-        let mut handle = start(request).expect("sh 应当能启动");
+        let mut handle = start(request).expect("sh should start");
         let seen = poll_until_done(&mut handle, Duration::from_secs(5));
-        assert_eq!(seen.exit_code(), Some(0), "stdin 关闭后 cat 应当正常退出");
+        assert_eq!(seen.exit_code(), Some(0), "cat should exit normally once stdin closes");
         assert!(
             handle.stdout().text.contains("ping-pong"),
             "stdout: {:?}",
@@ -1575,19 +1691,19 @@ mod tests {
         let dir = tempfile::Builder::new()
             .prefix("close-unified-exec-cwd-")
             .tempdir_in("/tmp")
-            .expect("在 /tmp 下建临时目录");
+            .expect("create temp dir under /tmp");
         let mut request = spec("sh", &["-c", "pwd -P"]);
         request.cwd = Some(dir.path().to_path_buf());
 
-        let mut handle = start(request).expect("sh 应当能启动");
+        let mut handle = start(request).expect("sh should start");
         let _ = poll_until_done(&mut handle, Duration::from_secs(5));
 
-        let expected = std::fs::canonicalize(dir.path()).expect("canonicalize 临时目录");
+        let expected = std::fs::canonicalize(dir.path()).expect("canonicalize temp dir");
         let printed = handle.stdout().text.trim().to_string();
         assert_eq!(
             Path::new(&printed),
             expected.as_path(),
-            "pwd 应当落在指定 cwd，实际: {printed:?}"
+            "pwd should land in the requested cwd, got: {printed:?}"
         );
     }
 
@@ -1596,15 +1712,15 @@ mod tests {
         let mut request = spec("sleep", &["5"]);
         request.timeout_ms = 50;
         request.background = true;
-        let mut handle = start(request).expect("sleep 应当能启动");
+        let mut handle = start(request).expect("sleep should start");
 
         thread::sleep(Duration::from_millis(200));
         assert!(
             matches!(poll(&mut handle).expect("poll"), Poll::Running),
-            "background 执行不应因为越过 deadline 报 TimedOut"
+            "background runs must not report TimedOut for a passed deadline"
         );
 
-        kill(&mut handle).expect("kill 应当成功");
+        kill(&mut handle).expect("kill should succeed");
     }
 
     #[test]
@@ -1613,41 +1729,43 @@ mod tests {
         for i in 0..3u32 {
             let token = format!("worker-{i}");
             let request = spec("echo", &[token.as_str()]);
-            handles.push(start(request).expect("并发启动应当成功"));
+            handles.push(start(request).expect("concurrent starts should succeed"));
         }
 
         for (i, mut handle) in handles.into_iter().enumerate() {
             let seen = poll_until_done(&mut handle, Duration::from_secs(10));
-            assert_eq!(seen.exit_code(), Some(0), "第 {i} 个进程: {seen:?}");
+            assert_eq!(seen.exit_code(), Some(0), "process {i}: {seen:?}");
             let expected = format!("worker-{i}");
             assert!(
                 handle.stdout().text.contains(&expected),
-                "第 {i} 个进程的输出串了: {:?}",
+                "output of process {i} got crossed: {:?}",
                 handle.stdout().text
             );
         }
     }
 
-    // -- PTY（unix 走真 PTY；非 unix 必须是 Unsupported）--------------------
+    // -- PTY (unix uses a real PTY; non-unix must be Unsupported) -----------
 
-    /// 在默认请求上打开 pty：其余字段（10 秒超时、8 KiB 上限、前台）保持不变。
+    /// Turn on pty on the default request: all other fields (10s timeout, 8 KiB
+/// cap, foreground) stay unchanged.
     fn pty_spec(program: &str, args: &[&str]) -> ExecRequest {
         ExecRequest { pty: true, ..spec(program, args) }
     }
 
-    /// 用 ps 判断进程是否还活着。僵尸（stat 以 Z 开头）算已死 —— 被 SIGKILL 之后
-    /// 进程会短暂以 zombie 存在，直到父进程 reap；那不是「残留」。
+    /// Use ps to check whether the process is alive. A zombie (stat starts with Z)
+    /// counts as dead -- after SIGKILL the process briefly exists as a zombie
+    /// until the parent reaps it; that is not a survivor.
     #[cfg(all(feature = "platform-native", unix))]
     fn process_is_running(pid: u32) -> bool {
         let out = std::process::Command::new("ps")
             .args(["-o", "stat=", "-p", &pid.to_string()])
             .output()
-            .expect("ps 应当可用");
+            .expect("ps should be available");
         let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
         !stat.is_empty() && !stat.starts_with('Z')
     }
 
-    /// 等到 pid 文件里出现一个可解析的 pid，返回它；超时返回 None。
+    /// Wait until the pid file holds a parseable pid and return it; None on timeout.
     #[cfg(all(feature = "platform-native", unix))]
     fn read_pid_file(path: &Path, limit: Duration) -> Option<u32> {
         let deadline = Instant::now() + limit;
@@ -1665,10 +1783,10 @@ mod tests {
     #[cfg(all(feature = "platform-native", unix))]
     #[test]
     fn pty_echo_runs_and_captures_output() {
-        let mut handle = start(pty_spec("sh", &["-c", "echo hello"])).expect("PTY 应当能启动");
-        assert!(handle.pty, "句柄必须记住这是 PTY");
+        let mut handle = start(pty_spec("sh", &["-c", "echo hello"])).expect("PTY should start");
+        assert!(handle.pty, "the handle must remember this is a PTY");
         let seen = poll_until_done(&mut handle, Duration::from_secs(5));
-        assert_eq!(seen.exit_code(), Some(0), "实际: {seen:?}");
+        assert_eq!(seen.exit_code(), Some(0), "got: {seen:?}");
         assert!(
             handle.stdout().text.contains("hello"),
             "stdout: {:?}",
@@ -1679,14 +1797,15 @@ mod tests {
     #[cfg(all(feature = "platform-native", unix))]
     #[test]
     fn pty_children_see_a_real_tty() {
-        // test -t 是 isatty(3)。管道模式这条永远失败，所以它同时证明「没有撒谎」。
+        // test -t is isatty(3). This fails forever in pipe mode, which also proves
+        // the "no lying" property.
         let mut handle = start(pty_spec("sh", &["-c", "test -t 0 && test -t 1 && echo tty-ok"]))
-            .expect("PTY 应当能启动");
+            .expect("PTY should start");
         let seen = poll_until_done(&mut handle, Duration::from_secs(5));
         assert_eq!(
             seen.exit_code(),
             Some(0),
-            "isatty 判定为假，说明 stdio 没接到 slave: {:?}",
+            "isatty says false, so stdio is not on the slave: {:?}",
             handle.stdout().text
         );
         assert!(handle.stdout().text.contains("tty-ok"));
@@ -1695,29 +1814,29 @@ mod tests {
     #[cfg(all(feature = "platform-native", unix))]
     #[test]
     fn pty_has_a_controlling_terminal_and_default_window_size() {
-        // tty 打印控制终端路径；stty size 从终端读行/列。
-        let mut handle = start(pty_spec("sh", &["-c", "tty; stty size"])).expect("PTY 应当能启动");
+        // tty prints the controlling terminal path; stty size reads rows/columns.
+        let mut handle = start(pty_spec("sh", &["-c", "tty; stty size"])).expect("PTY should start");
         let _ = poll_until_done(&mut handle, Duration::from_secs(5));
         let text = handle.stdout().text.clone();
-        assert!(text.contains("/dev/tty"), "拿不到控制终端: {text:?}");
-        assert!(text.contains("24 80"), "默认窗口应为 24x80，实际: {text:?}");
+        assert!(text.contains("/dev/tty"), "controlling terminal not available: {text:?}");
+        assert!(text.contains("24 80"), "default window should be 24x80, got: {text:?}");
     }
 
     #[cfg(all(feature = "platform-native", unix))]
     #[test]
     fn pty_interactive_shell_reads_stdin_and_exits_on_exit() {
-        // 输出必须与回显不同：终端 echo 会把输入原样打回来，只有真的执行了
-        // printf 才会出现 "pty-ran"。
+        // The output must differ from the echo: terminal echo repeats the input
+        // verbatim, and "pty-ran" only appears when printf actually ran.
         let mut request = pty_spec("sh", &[]);
         request.stdin = Some("printf 'pty-ran %s\\n' ok\nexit\n".to_string());
-        let mut handle = start(request).expect("交互式 sh 应当能启动");
+        let mut handle = start(request).expect("interactive sh should start");
 
         let seen = poll_until_done(&mut handle, Duration::from_secs(10));
-        assert!(seen.is_exited(), "输入 exit 之后必须结束，实际: {seen:?}");
-        assert_eq!(seen.exit_code(), Some(0), "exit 应当返回 0");
+        assert!(seen.is_exited(), "must exit after the exit input, got: {seen:?}");
+        assert_eq!(seen.exit_code(), Some(0), "exit should return 0");
         assert!(
             handle.stdout().text.contains("pty-ran ok"),
-            "stdin 没送到子进程: {:?}",
+            "stdin did not reach the child: {:?}",
             handle.stdout().text
         );
     }
@@ -1726,19 +1845,20 @@ mod tests {
     #[test]
     fn pty_resize_updates_the_window_size() {
         let mut handle =
-            start(pty_spec("sh", &["-c", "sleep 0.4; stty size"])).expect("PTY 应当能启动");
-        handle.resize(30, 100).expect("resize 应当成功");
+            start(pty_spec("sh", &["-c", "sleep 0.4; stty size"])).expect("PTY should start");
+        handle.resize(30, 100).expect("resize should succeed");
         let seen = poll_until_done(&mut handle, Duration::from_secs(5));
-        assert_eq!(seen.exit_code(), Some(0), "实际: {seen:?}");
+        assert_eq!(seen.exit_code(), Some(0), "got: {seen:?}");
         assert!(
             handle.stdout().text.contains("30 100"),
-            "resize 没生效: {:?}",
+            "resize did not take effect: {:?}",
             handle.stdout().text
         );
-        // 0x0 是内核允许的边界值：不能 panic，也不该被静默拒绝。
+        // 0x0 is a kernel-allowed boundary value: it must not panic and must not
+        // be silently rejected.
         assert!(
             handle.resize(0, 0).is_ok(),
-            "0 行 0 列必须原样下发而不是报错"
+            "0 rows x 0 cols must pass through as given instead of erroring"
         );
     }
 
@@ -1747,7 +1867,7 @@ mod tests {
     fn pty_timeout_reports_timed_out_then_kill_ends_it() {
         let mut request = pty_spec("sh", &["-c", "sleep 5"]);
         request.timeout_ms = 200;
-        let mut handle = start(request).expect("PTY 应当能启动");
+        let mut handle = start(request).expect("PTY should start");
 
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut timed_out = false;
@@ -1758,16 +1878,16 @@ mod tests {
                     break;
                 }
                 Poll::Running => thread::sleep(Duration::from_millis(5)),
-                Poll::Exited { code } => panic!("sleep 5 不该在 200ms 内退出: {code:?}"),
+                Poll::Exited { code } => panic!("sleep 5 must not exit within 200ms: {code:?}"),
             }
         }
-        assert!(timed_out, "越过 deadline 之后必须报 TimedOut");
-        assert!(handle.ended_at.is_none(), "TimedOut 不是终态");
+        assert!(timed_out, "TimedOut must be reported once past the deadline");
+        assert!(handle.ended_at.is_none(), "TimedOut is not final");
 
-        kill(&mut handle).expect("kill 应当成功");
-        let seen = poll(&mut handle).expect("kill 后 poll");
-        assert!(seen.is_exited(), "kill 之后应当是终态: {seen:?}");
-        assert_ne!(seen.exit_code(), Some(0), "被 SIGKILL 的进程不该报 0");
+        kill(&mut handle).expect("kill should succeed");
+        let seen = poll(&mut handle).expect("poll after kill");
+        assert!(seen.is_exited(), "state after kill must be final: {seen:?}");
+        assert_ne!(seen.exit_code(), Some(0), "a SIGKILLed process must not report 0");
     }
 
     #[cfg(all(feature = "platform-native", unix))]
@@ -1776,20 +1896,21 @@ mod tests {
         let dir = tempfile::Builder::new()
             .prefix("close-unified-exec-pty-pg-")
             .tempdir_in("/tmp")
-            .expect("在 /tmp 下建临时目录");
+            .expect("create temp dir under /tmp");
         let pidfile = dir.path().join("grandchild.pid");
-        // 非交互 sh 不开 job control，所以后台 sleep 与 sh 同组；sh 自己 setsid 之后
-        // 组 id == sh 的 pid，于是 kill(-pid) 必须连它一起收掉。
+        // A non-interactive sh does not enable job control, so the background sleep
+        // shares sh's group; after sh runs setsid itself the group id == sh's pid,
+        // so kill(-pid) must take it down too.
         let script = format!("sleep 30 & echo $! > {}; wait", pidfile.display());
-        let mut handle = start(pty_spec("sh", &["-c", &script])).expect("PTY 应当能启动");
+        let mut handle = start(pty_spec("sh", &["-c", &script])).expect("PTY should start");
 
-        let grandchild = read_pid_file(&pidfile, Duration::from_secs(5)).expect("孙进程没写出 pid");
+        let grandchild = read_pid_file(&pidfile, Duration::from_secs(5)).expect("grandchild did not write its pid");
         assert!(
             process_is_running(grandchild),
-            "kill 之前孙进程 {grandchild} 应当是活的"
+            "grandchild {grandchild} should be alive before the kill"
         );
 
-        kill(&mut handle).expect("kill 应当成功");
+        kill(&mut handle).expect("kill should succeed");
 
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -1798,7 +1919,7 @@ mod tests {
             }
             assert!(
                 Instant::now() < deadline,
-                "进程组 kill 之后孙进程 {grandchild} 仍在运行（kill 只杀了直接子进程）"
+                "grandchild {grandchild} still running after the process-group kill (kill only took the direct child)"
             );
             thread::sleep(Duration::from_millis(20));
         }
@@ -1808,37 +1929,37 @@ mod tests {
     #[test]
     fn pty_unicode_output_round_trips() {
         let mut handle =
-            start(pty_spec("sh", &["-c", "printf 'héllo 世界 ✓\\n'"])).expect("PTY 应当能启动");
+            start(pty_spec("sh", &["-c", "printf 'h\u{e9}llo \u{4e16}\u{754c} \u{2713}\\n'"])).expect("PTY should start");
         let _ = poll_until_done(&mut handle, Duration::from_secs(5));
         let text = handle.stdout().text.clone();
-        assert!(text.contains("héllo 世界 ✓"), "实际: {text:?}");
-        assert!(!text.contains('\u{FFFD}'), "不能出现替换字符: {text:?}");
+        assert!(text.contains("h\u{e9}llo \u{4e16}\u{754c} \u{2713}"), "actual: {text:?}");
+        assert!(!text.contains('\u{FFFD}'), "must not contain replacement characters: {text:?}");
     }
 
     #[cfg(all(feature = "platform-native", unix))]
     #[test]
     fn pty_folds_stderr_into_the_master() {
         let mut handle =
-            start(pty_spec("sh", &["-c", "printf err-only >&2"])).expect("PTY 应当能启动");
+            start(pty_spec("sh", &["-c", "printf err-only >&2"])).expect("PTY should start");
         let _ = poll_until_done(&mut handle, Duration::from_secs(5));
         assert!(
             handle.stdout().text.contains("err-only"),
-            "PTY 下 stderr 必须汇入 master: {:?}",
+            "under a PTY stderr must merge into master: {:?}",
             handle.stdout().text
         );
         assert_eq!(
             handle.stderr().text, "",
-            "PTY 模式没有独立的 stderr 通道，不该两处都记"
+            "PTY mode has no separate stderr channel; it must not be recorded twice"
         );
     }
 
     #[cfg(all(feature = "platform-native", unix))]
     #[test]
     fn pty_kill_after_exit_is_a_noop() {
-        let mut handle = start(pty_spec("sh", &["-c", "echo done"])).expect("PTY 应当能启动");
+        let mut handle = start(pty_spec("sh", &["-c", "echo done"])).expect("PTY should start");
         let seen = poll_until_done(&mut handle, Duration::from_secs(5));
-        assert_eq!(seen.exit_code(), Some(0), "实际: {seen:?}");
-        kill(&mut handle).expect("对已退出的 PTY 句柄 kill 应当是空操作");
+        assert_eq!(seen.exit_code(), Some(0), "got: {seen:?}");
+        kill(&mut handle).expect("kill on an exited PTY handle should be a no-op");
         assert!(handle.stdout().text.contains("done"));
     }
 
@@ -1848,14 +1969,14 @@ mod tests {
         let mut request = pty_spec("sh", &["-c", "sleep 5"]);
         request.timeout_ms = 50;
         request.background = true;
-        let mut handle = start(request).expect("PTY 应当能启动");
+        let mut handle = start(request).expect("PTY should start");
 
         thread::sleep(Duration::from_millis(200));
         assert!(
             matches!(poll(&mut handle).expect("poll"), Poll::Running),
-            "background 执行不应因为越过 deadline 报 TimedOut"
+            "background runs must not report TimedOut for a passed deadline"
         );
-        kill(&mut handle).expect("kill 应当成功");
+        kill(&mut handle).expect("kill should succeed");
     }
 
     #[cfg(all(feature = "platform-native", unix))]
@@ -1864,21 +1985,21 @@ mod tests {
         let dir = tempfile::Builder::new()
             .prefix("close-unified-exec-pty-cwd-")
             .tempdir_in("/tmp")
-            .expect("在 /tmp 下建临时目录");
+            .expect("create temp dir under /tmp");
         let mut request =
             pty_spec("sh", &["-c", "printf '%s@%s\\n' \"$CLOSE_PTY_PROBE\" \"$(pwd -P)\""]);
         request.env = vec![("CLOSE_PTY_PROBE".to_string(), "pty-env".to_string())];
         request.cwd = Some(dir.path().to_path_buf());
 
-        let mut handle = start(request).expect("PTY 应当能启动");
+        let mut handle = start(request).expect("PTY should start");
         let _ = poll_until_done(&mut handle, Duration::from_secs(5));
 
         let text = handle.stdout().text.clone();
-        assert!(text.contains("pty-env@"), "env 没传进去: {text:?}");
-        let expected = std::fs::canonicalize(dir.path()).expect("canonicalize 临时目录");
+        assert!(text.contains("pty-env@"), "env did not reach the child: {text:?}");
+        let expected = std::fs::canonicalize(dir.path()).expect("canonicalize temp dir");
         assert!(
             text.contains(expected.to_string_lossy().as_ref()),
-            "cwd 没生效（实际: {text:?}，期望含 {}）",
+            "cwd did not take effect (got: {text:?}, expected to contain {})",
             expected.display()
         );
     }
@@ -1886,59 +2007,63 @@ mod tests {
     #[cfg(all(feature = "platform-native", unix))]
     #[test]
     fn pty_works_through_start_prepared() {
-        // 策略必须在构造 Command 时套上，所以 start_prepared + pty 是真实调用路径。
+        // Policy must be applied while constructing the Command, so start_prepared
+        // + pty is a real call path.
         let mut cmd = Command::new(TEST_SHELL);
         cmd.arg("-c").arg("echo prepared-pty");
         let mut handle = start_prepared(cmd, pty_spec("ignored", &[]))
-            .expect("start_prepared 应当支持 pty");
+            .expect("start_prepared should support pty");
         assert!(handle.pty);
         let seen = poll_until_done(&mut handle, Duration::from_secs(5));
-        assert_eq!(seen.exit_code(), Some(0), "实际: {seen:?}");
+        assert_eq!(seen.exit_code(), Some(0), "got: {seen:?}");
         assert!(handle.stdout().text.contains("prepared-pty"));
     }
 
     #[cfg(all(feature = "platform-native", unix))]
     #[test]
     fn pty_poll_reports_running_before_exit() {
-        let mut handle = start(pty_spec("sh", &["-c", "sleep 0.3"])).expect("PTY 应当能启动");
+        let mut handle = start(pty_spec("sh", &["-c", "sleep 0.3"])).expect("PTY should start");
         assert!(matches!(poll(&mut handle).expect("poll"), Poll::Running));
         let seen = poll_until_done(&mut handle, Duration::from_secs(5));
-        assert_eq!(seen.exit_code(), Some(0), "实际: {seen:?}");
+        assert_eq!(seen.exit_code(), Some(0), "got: {seen:?}");
     }
 
-    /// 非 PTY 路径的回归：管道模式下 isatty 必须是假，pty 标记必须是 false。
+    /// Regression for the non-PTY path: in pipe mode isatty must be false and the
+/// pty flag must be false.
     #[test]
     fn pipe_mode_is_not_a_tty() {
         let mut handle = start(spec("sh", &["-c", "test -t 1 || echo pipe-ok"]))
-            .expect("sh 应当能启动");
-        assert!(!handle.pty, "管道句柄不该自称 PTY");
+            .expect("sh should start");
+        assert!(!handle.pty, "a pipe handle must not claim to be a PTY");
         let _ = poll_until_done(&mut handle, Duration::from_secs(5));
         assert!(handle.stdout().text.contains("pipe-ok"));
     }
 
-    /// 管道句柄没有窗口可改：必须是 Unsupported，而不是假装成功。
+    /// A pipe handle has no window to resize: it must be Unsupported, not fake success.
     #[test]
     fn resize_on_a_pipe_handle_is_unsupported() {
-        let mut handle = start(spec("sleep", &["5"])).expect("sleep 应当能启动");
+        let mut handle = start(spec("sleep", &["5"])).expect("sleep should start");
         match handle.resize(24, 80) {
             Err(Error::Unsupported(_)) => {}
-            other => panic!("管道句柄 resize 应当是 Unsupported，实际: {other:?}"),
+            other => panic!("pipe-handle resize must be Unsupported, got: {other:?}"),
         }
-        kill(&mut handle).expect("kill 应当成功");
+        kill(&mut handle).expect("kill should succeed");
     }
 
-    /// 开了 feature 但非 unix：pty 请求必须老实拒绝（与 unix 的真实现成对守卫）。
+    /// With the feature enabled but on non-unix: a pty request must be honestly
+/// rejected (a guard paired with the unix real implementation).
     #[cfg(all(feature = "platform-native", not(unix)))]
     #[test]
     fn pty_is_unsupported_off_unix() {
         match start(pty_spec("sh", &["-c", "echo hi"])) {
             Err(Error::Unsupported(_)) => {}
-            other => panic!("非 unix 平台 pty 必须是 Unsupported，实际: {other:?}"),
+            other => panic!("pty on a non-unix platform must be Unsupported, got: {other:?}"),
         }
     }
 
-    /// 默认构建：PTY 后端没编进来，pty 请求必须带着 feature 名字明确报错；
-    /// 同一构建里非 PTY 路径照常工作（下面 pipe_mode_is_not_a_tty 覆盖）。
+    /// Default build: no PTY backend compiled in, so a pty request must fail naming
+    /// the missing feature; the non-PTY path in the same build keeps working
+    /// (covered by pipe_mode_is_not_a_tty below).
     #[cfg(not(feature = "platform-native"))]
     #[test]
     fn pty_without_the_feature_is_an_explicit_error() {
@@ -1946,30 +2071,30 @@ mod tests {
         match start(request) {
             Err(Error::Unsupported(message)) => assert!(
                 message.contains("platform-native"),
-                "错误信息必须点明缺失的 feature，实际: {message}"
+                "the error must name the missing feature, got: {message}"
             ),
-            other => panic!("未开启 platform-native 时 pty 必须是 Unsupported，实际: {other:?}"),
+            other => panic!("pty without platform-native must be Unsupported, got: {other:?}"),
         }
-        // resize 同样诚实：没有 PTY 后端就没有窗口可改。
-        let mut handle = start(spec("echo", &["ok"])).expect("非 PTY 路径必须照常可用");
+        // resize is equally honest: without a PTY backend there is no window to resize.
+        let mut handle = start(spec("echo", &["ok"])).expect("the non-PTY path must keep working");
         match handle.resize(24, 80) {
             Err(Error::Unsupported(message)) => {
-                assert!(message.contains("platform-native"), "实际: {message}")
+                assert!(message.contains("platform-native"), "actual: {message}")
             }
-            other => panic!("默认构建 resize 必须报 Unsupported，实际: {other:?}"),
+            other => panic!("resize in the default build must report Unsupported, got: {other:?}"),
         }
-        kill(&mut handle).expect("kill 应当成功");
+        kill(&mut handle).expect("kill should succeed");
     }
 
     #[test]
     fn poll_is_idempotent_after_exit() {
-        let mut handle = start(spec("echo", &["stable"])).expect("echo 应当能启动");
+        let mut handle = start(spec("echo", &["stable"])).expect("echo should start");
         let first = poll_until_done(&mut handle, Duration::from_secs(5));
-        let second = poll(&mut handle).expect("重复 poll 不应失败");
+        let second = poll(&mut handle).expect("repeated poll should not fail");
 
         assert_eq!(first, second);
         assert_eq!(second.exit_code(), Some(0));
-        assert_eq!(handle.captured_stdout_bytes(), 7, "stable\\n 共 7 字节");
+        assert_eq!(handle.captured_stdout_bytes(), 7, "stable\\n is 7 bytes total");
     }
 }
 

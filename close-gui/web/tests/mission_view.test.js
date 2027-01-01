@@ -83,7 +83,7 @@ function makeHarness(opts) {
   function load(file) {
     vm.runInContext(fs.readFileSync(path.join(WEB, file), "utf8"), sandbox, { filename: file });
   }
-  load("i18n-core.js");
+  sandbox.UI_STRINGS = { en: JSON.parse(fs.readFileSync(path.join(WEB, "lang", "en.json"), "utf8")).strings };
   load("app-core.js");
   load("close-missions.js");
   return {
@@ -421,7 +421,7 @@ test("status badges cover ready, leased, landed, blocked and repaired", () => {
   assert.strictEqual(box2.querySelector(".atelier-detail-title-row .atelier-pill").textContent, "mystery");
 });
 
-test("every atelier.* i18n key exists in en and zh with matching key sets", () => {
+test("every atelier.* i18n key exists in the built-in English dictionary", () => {
   const h = makeHarness();
   const src = fs.readFileSync(path.join(WEB, "close-missions.js"), "utf8");
   const keys = new Set();
@@ -436,26 +436,17 @@ test("every atelier.* i18n key exists in en and zh with matching key sets", () =
   assert.ok(keys.size >= 50, "expected the full atelier key family, saw " + keys.size);
   assert.ok(src.indexOf('"atelier.status."') >= 0 && src.indexOf('"atelier.contract.inspector."') >= 0);
   const en = h.sandbox.UI_STRINGS.en;
-  const zh = h.sandbox.UI_STRINGS.zh;
   const cjk = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af\uff00-\uffef]/;
   keys.forEach(function (k) {
     assert.strictEqual(typeof en[k], "string", "en missing " + k);
     assert.ok(en[k].length > 0, "en empty for " + k);
     assert.ok(!cjk.test(en[k]), "en must stay CJK-free: " + k + " = " + en[k]);
-    assert.strictEqual(typeof zh[k], "string", "zh missing " + k);
-    assert.ok(zh[k].length > 0, "zh empty for " + k);
   });
   const enAtelier = Object.keys(en).filter(function (k) { return k.indexOf("atelier.") === 0; }).sort();
-  const zhAtelier = Object.keys(zh).filter(function (k) { return k.indexOf("atelier.") === 0; }).sort();
-  assert.deepStrictEqual(zhAtelier, enAtelier, "en and zh carry the same atelier.* key set");
   for (const k of keys) assert.ok(enAtelier.indexOf(k) >= 0, "key used in JS but absent from catalogue: " + k);
-  // zh values actually translated (at least some CJK).
-  const translated = enAtelier.filter(function (k) { return cjk.test(zh[k]); }).length;
-  assert.ok(translated >= enAtelier.length - 2, "zh atelier keys should carry Chinese text (" + translated + "/" + enAtelier.length + ")");
   // The title/toggle labels referenced from index.html also exist.
   for (const k of ["atelier.toggle", "atelier.toggleTitle", "atelier.title", "atelier.aria", "atelier.refresh", "atelier.close"]) {
     assert.strictEqual(typeof en[k], "string", "index.html key missing from en: " + k);
-    assert.strictEqual(typeof zh[k], "string", "index.html key missing from zh: " + k);
   }
 });
 
@@ -603,11 +594,9 @@ test("no Beta label in the mission view sources or atelier strings", () => {
   const h = makeHarness();
   const src = fs.readFileSync(path.join(WEB, "close-missions.js"), "utf8");
   const en = h.sandbox.UI_STRINGS.en;
-  const zh = h.sandbox.UI_STRINGS.zh;
   assert.ok(!/\bbeta\b/i.test(src), "close-missions.js must not mention Beta");
   Object.keys(en).filter(function (k) { return k.indexOf("atelier.") === 0; }).forEach(function (k) {
     assert.ok(!/\bbeta\b/i.test(en[k]), "en atelier string mentions Beta: " + k);
-    assert.ok(!/\bbeta\b/i.test(zh[k]), "zh atelier string mentions Beta: " + k);
   });
   const html = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
   assert.ok(html.indexOf('id="atelier-missions-toggle"') >= 0, "top bar exposes the missions toggle");

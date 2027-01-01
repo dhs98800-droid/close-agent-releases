@@ -47,7 +47,7 @@ fn market_e2e_install_upgrade_provenance_and_uninstall() {
     manifest_pkg(&root, "pkg-v2", "hello-plugin", "2.0.0");
     let index_doc = json!({
         "format": 1,
-        "title": {"en": "Test Market", "zh": "测试市场"},
+        "title": {"en": "Test Market", "zh": "\u{6d4b}\u{8bd5}\u{5e02}\u{573a}"},
         "metadata": {
             "categories": {"demo": {"title": "Demo"}},
             "labels": {"official": {"title": "Official"}},

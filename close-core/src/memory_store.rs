@@ -1242,11 +1242,11 @@ mod tests {
         let tmp = temp_dir();
         let store = MemoryStore::open(tmp.path()).expect("open");
         store
-            .add(entry("zh", MemoryScope::Global, "构建使用 nextest，不要用 cargo test"))
+            .add(entry("zh", MemoryScope::Global, "\u{6784}\u{5efa}\u{4f7f}\u{7528} nextest\u{ff0c}\u{4e0d}\u{8981}\u{7528} cargo test"))
             .expect("add");
-        assert_eq!(store.search("构建", 5).len(), 1);
-        assert_eq!(store.search("不要用", 5).len(), 1);
-        assert_eq!(store.search("数据库", 5).len(), 0);
+        assert_eq!(store.search("\u{6784}\u{5efa}", 5).len(), 1);
+        assert_eq!(store.search("\u{4e0d}\u{8981}\u{7528}", 5).len(), 1);
+        assert_eq!(store.search("\u{6570}\u{636e}\u{5e93}", 5).len(), 0);
     }
 
     #[test]
@@ -1630,7 +1630,7 @@ mod tests {
     fn render_truncates_at_a_character_boundary_within_budget() {
         let tmp = temp_dir();
         let store = MemoryStore::open(tmp.path()).expect("open");
-        let long = "这是一个很长的中文记忆条目，用来测试截断".repeat(12);
+        let long = "\u{8fd9}\u{662f}\u{4e00}\u{4e2a}\u{5f88}\u{957f}\u{7684}\u{4e2d}\u{6587}\u{8bb0}\u{5fc6}\u{6761}\u{76ee}\u{ff0c}\u{7528}\u{6765}\u{6d4b}\u{8bd5}\u{622a}\u{65ad}".repeat(12);
         let mut hot = entry("long", MemoryScope::Global, long.as_str());
         hot.hits = 5; // ranks first, so the cut lands on it and drops the rest
         store.add(hot).expect("add");

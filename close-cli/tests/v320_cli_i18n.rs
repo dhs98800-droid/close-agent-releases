@@ -146,7 +146,7 @@ fn library_receipts_and_tool_rows_are_english_for_every_language() {
         );
         for key in ["tui.plan", "tui.picker.title", "tui.status.stopped", "automation.title"] {
             assert_eq!(i18n::t(l, key), i18n::t(Lang::En, key), "{key} for {}", l.code());
-            assert!(!has_cjk(i18n::t(l, key)));
+            assert!(!has_cjk(&i18n::t(l, key)));
         }
     }
     assert_eq!(i18n::detect(), Lang::En);

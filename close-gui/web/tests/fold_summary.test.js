@@ -44,27 +44,27 @@ test("live summary counts deduped edits, thoughts and the running action", () =>
   h.toolEnd("c3", "write_file", "ok", "ok");
   let label = heading(h);
   assert.ok(label, "the activity head exists");
-  assert.ok(/已编辑 2 个文件/.test(label.textContent), "the same file edited twice counts once: " + label.textContent);
+  assert.ok(/Edited 2 files/.test(label.textContent), "the same file edited twice counts once: " + label.textContent);
 
   h.sandbox.handleReflection({ text: "**plan** the change" });
   h.runTimers();
   h.sandbox.CloseActivity.onEvent({ type: "reflection", task_id: "t1" });
   label = heading(h);
-  assert.ok(/思考 1 次/.test(label.textContent), "thought segments are counted: " + label.textContent);
+  assert.ok(/Thought once|Thought 1 times/.test(label.textContent), "thought segments are counted: " + label.textContent);
 
   h.toolStart("c4", "run_command", { command: "cargo test -p close-gui" });
   label = heading(h);
-  assert.ok(/正在执行 cargo test/.test(label.textContent), "running action drives the live fragment: " + label.textContent);
+  assert.ok(/Running cargo test/.test(label.textContent), "running action drives the live fragment: " + label.textContent);
   assert.strictEqual(h.messageList.querySelector(".turn-head").dataset.liveKind, "run");
   assert.strictEqual(heading(h).querySelector(".act-live").getAttribute("data-live-kind"), "tool");
   h.toolEnd("c4", "run_command", "ok", "ok");
   label = heading(h);
-  assert.ok(/已执行 1 条命令/.test(label.textContent), "finished run joins the completed parts: " + label.textContent);
+  assert.ok(/Ran 1 command/.test(label.textContent), "finished run joins the completed parts: " + label.textContent);
   assert.notStrictEqual(h.messageList.querySelector(".turn-head").dataset.liveKind, "tool", "the running tool fragment clears once the call finished");
 
   // read + edit live targets name the file / command
   h.toolStart("c5", "read_file", { path: "/repo/utils.js" });
-  assert.ok(/正在查看 utils.js/.test(heading(h).textContent), "read live names the file: " + heading(h).textContent);
+  assert.ok(/Reading utils.js/.test(heading(h).textContent), "read live names the file: " + heading(h).textContent);
   h.toolEnd("c5", "read_file", "ok", "ok");
 });
 
@@ -160,7 +160,7 @@ test("user expand persists per session-independent block key and survives reload
   assert.strictEqual(rhead.dataset.activityKey, "seq:42");
   assert.strictEqual(rhead.dataset.fold, "expanded", "stored user expansion restores on replay");
   assert.strictEqual(rhead.querySelector(".turn-head-toggle").getAttribute("aria-expanded"), "true");
-  assert.ok(/已执行 1 条命令/.test(rhead.querySelector(".turn-head-label").textContent), "replay summary is built from the replayed cards");
+  assert.ok(/Ran 1 command/.test(rhead.querySelector(".turn-head-label").textContent), "replay summary is built from the replayed cards");
 });
 
 test("replayed turns without a stored expansion open collapsed", () => {
@@ -175,18 +175,18 @@ test("replayed turns without a stored expansion open collapsed", () => {
   const head = h.messageList.querySelector(".turn-head");
   assert.ok(head && head.classList.contains("collapsed"), "replay defaults to folded");
   assert.strictEqual(head.dataset.fold, "collapsed");
-  assert.ok(/已读取 1 个文件/.test(head.querySelector(".turn-head-label").textContent));
+  assert.ok(/Read 1 file/.test(head.querySelector(".turn-head-label").textContent));
   head.querySelector(".turn-head-toggle").click();
   assert.ok(!head.classList.contains("collapsed"), "clicking a replayed block expands it");
   const stored = JSON.parse(h.store["close.trace-fold.v1"]);
   assert.ok(stored.open["seq:7"], "expanding a replayed block persists too");
 });
 
-test("wiring contract: activity.js is the slice, app-shell calls it, i18n en+zh keys exist", () => {
+test("wiring contract: activity.js is the slice, app-shell calls it, English catalogue keys exist", () => {
   const shell = fs.readFileSync(path.join(WEB, "app-shell.js"), "utf8");
   const html = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
   const act = fs.readFileSync(path.join(WEB, "activity.js"), "utf8");
-  const core = fs.readFileSync(path.join(WEB, "i18n-core.js"), "utf8");
+  const core = fs.readFileSync(path.join(WEB, "lang/en.json"), "utf8");
   assert.ok(html.indexOf('src="activity.js"') > html.indexOf('src="app-tools.js"'), "activity.js loads after app-tools.js");
   assert.ok(html.indexOf('src="activity.js"') < html.indexOf('src="app-shell.js"'), "activity.js loads before app-shell.js");
   assert.ok(shell.includes("CloseActivity.onEvent(event)"), "handleAgentEvent feeds CloseActivity");
@@ -196,14 +196,13 @@ test("wiring contract: activity.js is the slice, app-shell calls it, i18n en+zh 
   const tools = fs.readFileSync(path.join(WEB, "app-tools.js"), "utf8");
   assert.ok(!/^function ensureTurnHead\(/m.test(tools), "app-tools.js no longer duplicates the migrated head builder");
   for (const key of ["activity.expand", "activity.collapse", "activity.jump", "activity.autoFold", "activity.narration.label", "activity.narration.title", "activity.blockAria"]) {
-    assert.strictEqual(core.split(`"${key}":`).length - 1, 2, key + " must exist in both en and zh");
+    assert.strictEqual(core.split(`"${key}":`).length - 1, 1, key + " must exist in the English catalogue");
   }
   const table = h => h.sandbox.CloseToolText;
   const h = makeHarness();
   const T = table(h);
-  assert.ok(T.zh["act.sep"] && T.en["act.sep"], "act templates exist in both columns");
-  assert.strictEqual(Object.keys(T.zh).length, Object.keys(T.en).length, "zh/en act key sets stay paired");
+  assert.ok(T.en["act.sep"], "the act templates exist in the English table");
   for (const key of ["act.sum.edit", "act.sum.edit.one", "act.live.stalled", "act.badge.failed.one", "act.item.module"]) {
-    assert.ok(T.zh[key] && T.en[key], key + " present in zh and en");
+    assert.ok(T.en[key], key + " present in the English table");
   }
 });

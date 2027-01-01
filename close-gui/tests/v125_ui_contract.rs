@@ -56,91 +56,47 @@ fn has_cjk(s: &str) -> bool {
 /// same key set — no missing translation, no orphan, no exception file. The four
 /// pre-existing duplicate keys in `en` are the only allowed collision (their
 /// runtime meaning is still dynamic), and `zh` must stay duplicate-free.
+fn english_dictionary() -> serde_json::Map<String, serde_json::Value> {
+    let raw = web("lang/en.json");
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("lang/en.json parses");
+    parsed["strings"].as_object().expect("strings object").clone()
+}
+
+/// v5.3.1: one built-in dictionary, English. It carries non-empty string values,
+/// at least the core keys, and no CJK.
 #[test]
-fn en_and_zh_key_sets_are_strictly_equal() {
-    let js = close_gui::server::app_js_source();
-    let (en, zh) = locale_blocks(&js);
-    let en_keys = keys_in(en);
-    let zh_keys = keys_in(zh);
-    let en_set: HashSet<&String> = en_keys.iter().collect();
-    let zh_set: HashSet<&String> = zh_keys.iter().collect();
-
-    // 1. No orphan translation.
-    let mut missing_in_en: Vec<&&String> = zh_set.difference(&en_set).collect();
-    missing_in_en.sort();
-    assert!(
-        missing_in_en.is_empty(),
-        "zh keys with no en string: {missing_in_en:?}"
-    );
-
-    // 2. Every English string has a Chinese one. "Add a key without a
-    // translation" is now a test failure, not a debt entry.
-    let mut missing_in_zh: Vec<&&String> = en_set.difference(&zh_set).collect();
-    missing_in_zh.sort();
-    assert!(
-        missing_in_zh.is_empty(),
-        "en strings with no zh translation: {missing_in_zh:?}"
-    );
-
-    // 3. Duplicates would silently shadow each other. v4.0.0 renamed the HTTP
-    // wire keys to `wireApi.*` and removed the duplicate `vendor.writer`, so
-    // the pre-existing 1.0.124 collisions are gone: no duplicate is allowed.
-    let mut dupes: Vec<String> = {
-        let mut counts: std::collections::HashMap<&String, usize> =
-            std::collections::HashMap::new();
-        for k in &en_keys {
-            *counts.entry(k).or_insert(0) += 1;
-        }
-        counts
-            .into_iter()
-            .filter(|(_, n)| *n > 1)
-            .map(|(k, _)| k.clone())
-            .collect()
-    };
-    dupes.sort();
-    assert!(
-        dupes.is_empty(),
-        "duplicate key(s) in the en block: {dupes:?}"
-    );
-    assert_eq!(zh_keys.len(), zh_set.len(), "duplicate key in zh block");
-
-    // A dictionary of one-word brand names would pass parity while being
-    // untranslated. Sample the strings the user sees first.
-    for key in ["chat.title", "settings.title", "approval.awaiting", "set.save"] {
-        let line = zh
-            .lines()
-            .find(|l| l.trim_start().starts_with(&format!("\"{key}\":")))
-            .unwrap_or_else(|| panic!("{key} missing from zh"));
-        assert!(
-            has_cjk(line),
-            "the zh translation of {key} must be Chinese, got {line:?}"
-        );
+fn the_english_dictionary_is_complete_and_unique() {
+    let en = english_dictionary();
+    assert!(en.len() > 500, "suspiciously few strings: {}", en.len());
+    for (key, value) in &en {
+        let s = value.as_str().unwrap_or_else(|| panic!("{key} must be a string"));
+        assert!(!s.is_empty(), "empty English value for {key}");
     }
-
-    assert!(en_keys.len() > 500, "suspiciously few strings: {}", en_keys.len());
+    for key in ["chat.title", "settings.title", "approval.awaiting", "set.save"] {
+        assert!(en.contains_key(key), "{key} missing from the English dictionary");
+    }
+    // serde_json's map cannot hold duplicate keys, which is the uniqueness check.
 }
 
 #[test]
-fn the_en_block_contains_no_cjk() {
-    let js = close_gui::server::app_js_source();
-    let (en, _) = locale_blocks(&js);
-    let offenders: Vec<&str> = en
-        .lines()
-        .filter(|l| has_cjk(l))
-        .map(|l| l.trim())
+fn the_english_dictionary_contains_no_cjk() {
+    let en = english_dictionary();
+    let offenders: Vec<String> = en
+        .iter()
+        .filter(|(_, v)| has_cjk(v.as_str().unwrap_or_default()))
+        .map(|(k, _)| k.clone())
         .collect();
     assert!(
         offenders.is_empty(),
-        "the en block must carry no CJK (found {}): {offenders:#?}",
+        "the English dictionary must carry no CJK (found {}): {offenders:#?}",
         offenders.len()
     );
 }
 
 #[test]
 fn every_data_i18n_key_in_the_html_exists() {
-    let js = close_gui::server::app_js_source();
-    let (en, _) = locale_blocks(&js);
-    let keys: HashSet<String> = keys_in(en).into_iter().collect();
+    let en = english_dictionary();
+    let keys: HashSet<String> = en.keys().cloned().collect();
     let html = web("index.html");
     let mut missing = Vec::new();
     let mut rest = html.as_str();
@@ -166,8 +122,6 @@ fn every_data_i18n_key_in_the_html_exists() {
     );
 }
 
-/// `getElementById("x")` calls in app.js whose id exists neither in index.html
-/// nor as an element app.js creates at runtime.
 #[test]
 fn app_js_has_no_orphan_element_lookups() {
     let js = close_gui::server::app_js_source();

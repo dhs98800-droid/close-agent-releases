@@ -865,6 +865,8 @@ fn run_queued_turn(core: &Arc<Core>, rt: &Arc<SessionRuntime>, row: TurnRow) {
         turn_id: Some(turn_id.clone()),
         ask_router: None,
         approval_router: Some(approval_router),
+        // v5.3.1: protocol front ends do not expose the worktree flag.
+        worktree: None,
     };
 
     let result = headless::run_turn(&opts, emit, cancel.clone());

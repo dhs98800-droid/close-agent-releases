@@ -286,7 +286,7 @@
   // A spec that does not parse is shown as its own source, with a notice: the
   // user still sees what the model wrote and can copy it out.
   function degraded(source) {
-    var note = typeof t === "function" ? t("chart.parseFailed") : "图表解析失败，下面是原始内容";
+    var note = typeof t === "function" ? t("chart.parseFailed") : "Could not parse the chart; showing the raw content below";
     return "<figure class=\"close-chart close-chart-bad\">" +
       "<figcaption class=\"cc-bad-note\">" + esc(note) + "</figcaption>" +
       "<pre><code>" + esc(source) + "</code></pre></figure>";

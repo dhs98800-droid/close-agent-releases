@@ -11,7 +11,7 @@ fn the_ladder_budget_charges_the_arguments_that_never_shrink() {
     let body = "x".repeat(100_000);
     let msgs = vec![
         ChatMessage::system("SYS"),
-        ChatMessage::user("归档 docs，必须保留映射"),
+        ChatMessage::user("\u{5f52}\u{6863} docs\u{ff0c}\u{5fc5}\u{987b}\u{4fdd}\u{7559}\u{6620}\u{5c04}"),
         ChatMessage::assistant_with_tools(
             String::new(),
             vec![ModelToolCall {
@@ -63,7 +63,7 @@ fn a_full_decision_ledger_keeps_the_newest_decisions() {
     let mut msgs = vec![ChatMessage::system("SYS")];
     for i in 0..(LEDGER_MAX_DECISIONS + 3) {
         msgs.push(ChatMessage::user(format!(
-            "决定 {i}: 必须保留第 {i} 条映射"
+            "\u{51b3}\u{5b9a} {i}: \u{5fc5}\u{987b}\u{4fdd}\u{7559}\u{7b2c} {i} \u{6761}\u{6620}\u{5c04}"
         )));
     }
     let idx: Vec<usize> = (0..msgs.len()).collect();
@@ -71,12 +71,12 @@ fn a_full_decision_ledger_keeps_the_newest_decisions() {
     let back = DecisionLedger::parse(&text);
     assert_eq!(back.decisions.len(), LEDGER_MAX_DECISIONS);
     assert!(
-        back.decisions.iter().any(|d| d.contains("第 14 条")),
+        back.decisions.iter().any(|d| d.contains("\u{7b2c} 14 \u{6761}")),
         "the newest decision was never recorded: {:?}",
         back.decisions
     );
     assert!(
-        !back.decisions.iter().any(|d| d.contains("第 0 条")),
+        !back.decisions.iter().any(|d| d.contains("\u{7b2c} 0 \u{6761}")),
         "the oldest decision should be the one evicted: {:?}",
         back.decisions
     );

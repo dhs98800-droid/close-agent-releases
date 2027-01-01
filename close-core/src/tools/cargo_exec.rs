@@ -310,7 +310,7 @@ mod tests {
         assert!(over.is_empty());
         // A CJK log over the BYTE ceiling but under the CHAR count used to slip
         // through the cut entirely.
-        let cjk = "中".repeat(20_000); // 60 000 bytes, 20 000 chars
+        let cjk = "\u{4e2d}".repeat(20_000); // 60 000 bytes, 20 000 chars
         let (head, over) = truncate_output(&cjk);
         assert!(head.len() <= 50_000, "the byte ceiling must hold: {}", head.len());
         assert!(!over.is_empty(), "the rest must go to the overflow file");

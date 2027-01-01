@@ -543,15 +543,18 @@ fn legacy_close_list_is_retired_and_atelier_entry_replaces_it() {
     assert!(!html.contains("new-close-option"), "the old Close option must be gone");
     assert!(!html.contains("data-kind=\"close\""), "the old Close list tab must be gone");
     let app = close_gui::server::app_js_source();
+    let catalogue = std::fs::read_to_string(web.join("lang/en.json")).unwrap();
     assert_eq!(
-        app.matches("\"side.close.new\":").count(),
-        2,
-        "side.close.new must exist in both dictionaries"
+        catalogue.matches("\"side.close.new\":").count(),
+        1,
+        "side.close.new must exist in the English catalogue"
     );
-    assert!(app.contains("\"side.close.new\": \"New Atelier session\""), "en label names Atelier");
-    assert!(app.contains("\"side.close.new\": \"新建 Atelier 会话\""), "zh label names Atelier");
     assert!(
-        !app.contains("dispatch one below") && !app.contains("在下面派一个"),
+        catalogue.contains("\"side.close.new\": \"New Atelier session\""),
+        "the label names Atelier"
+    );
+    assert!(
+        !app.contains("dispatch one below"),
         "the read-only rail has no dispatch form below; the old copy was misleading"
     );
 }

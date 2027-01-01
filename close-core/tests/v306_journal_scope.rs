@@ -4,7 +4,7 @@
 //! has no "path" argument recorded nothing:
 //!
 //!   * D-01: apply_patch changed a file, the turn recorded no file change, and
-//!     the settle step downgraded the outcome to NeedsInput with "没有文件改动"
+//!     the settle step downgraded the outcome to NeedsInput with "no file changes"
 //!     - while the tool card showed no +N/-M and the review view showed nothing.
 //!     write_file was fine only because its argument happens to be named path.
 //!   * D-02: run_shell changed a file in a subdirectory and the journal never
@@ -409,7 +409,7 @@ fn a_foreign_file_created_in_the_command_directory_is_reported() {
         "documented behaviour at root scope: the observed creation is removed ({summary})"
     );
     assert!(
-        summary.contains("按指纹删除"),
+        summary.contains("deleted by fingerprint"),
         "and the user is TOLD which file went and why: {summary}"
     );
     assert!(summary.contains("Cargo.lock"), "named in the summary: {summary}");

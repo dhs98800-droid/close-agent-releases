@@ -264,7 +264,8 @@ impl Policy {
             return Ok(());
         }
         let target = resolve(path);
-        if self.is_protected(&target) && !under_attachments(&target) {
+        if self.is_protected(&target) && !under_attachments(&target) && !under_tool_outputs(&target)
+        {
             return Err(Denied {
                 operation: "read".into(),
                 target: target.display().to_string(),
@@ -478,6 +479,17 @@ pub(super) fn under_attachments(p: &Path) -> bool {
     let att = crate::journal::data_root().join("attachments");
     let att = resolve(&att);
     p.starts_with(&att)
+}
+
+/// v5.3.1: the LOCAL archive of oversized tool outputs.
+///
+/// A read-only tool may read an archived output back - that is what the
+/// archive is for. Writes stay blocked: the archive is Close's own
+/// bookkeeping, not a workspace.
+pub(super) fn under_tool_outputs(p: &Path) -> bool {
+    let dir = crate::tool_output_archive::archive_dir();
+    let dir = resolve(&dir);
+    p.starts_with(&dir)
 }
 
 /// Resolve a path for comparison: canonicalize when possible, otherwise

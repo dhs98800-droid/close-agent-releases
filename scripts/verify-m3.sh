@@ -34,7 +34,7 @@ LIVE_LOG="$OUTDIR/m3-live.log"
 CTRL_LOG="$OUTDIR/m3-live-no-map.log"
 BIN="$ROOT/target/debug/close"
 PROVIDER="${CLOSE_M3_PROVIDER:-}"
-QUESTION="会话置顶状态在哪定义？给出文件路径和符号名。End with [DONE]."
+QUESTION="Where is the session pinned state defined? Give the file path and the symbol name. End with [DONE]."
 
 GREEN=$'\033[32m'; RED=$'\033[31m'; YEL=$'\033[33m'; OFF=$'\033[0m'
 ok()      { printf '%sPASS%s %s\n' "$GREEN" "$OFF" "$*"; }
@@ -96,7 +96,7 @@ if [ "$LIVE" = 1 ]; then
   note "live: first hit on the correct file (limit 3 tool calls)"
   : >"$LIVE_LOG"
   "${BIN}" "${ARGS[@]}" "$QUESTION" >"$LIVE_LOG" 2>&1
-  if grep -qiE "额度不足|FreeUsageLimitError|HTTP 403|Too many requests|HTTP 429|Authentication Fails" "$LIVE_LOG"; then
+  if grep -qiE "insufficient quota|quota exceeded|FreeUsageLimitError|HTTP 403|Too many requests|HTTP 429|Authentication Fails" "$LIVE_LOG"; then
     blocked "provider quota/rate limit — the agent step count is UNVERIFIED ($LIVE_LOG)"
   elif ! grep -q "Answer:" "$LIVE_LOG"; then
     bad "live run produced no answer — see $LIVE_LOG"

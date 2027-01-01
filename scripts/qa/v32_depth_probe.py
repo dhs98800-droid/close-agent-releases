@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""v3.2 engineering-depth red probe.
+"""Engineering-depth red probe.
 
-Checks that a source tree actually carries the v3.2 depth deliverables (CI
-workflow matrix, bilingual docs, nine-locale UI, benchmarks, terminal i18n) and,
-when --binary is given, that the compiled close CLI answers in the requested
-locale. Run it against a git-archive baseline to see it red, then against the
-fixed tree/binary to see it green.
+Checks that a source tree actually carries the depth deliverables (CI workflow
+matrix, English-only documentation, one built-in language plus a public
+dictionary interface, benchmarks, terminal catalogue) and, when --binary is
+given, that the compiled close CLI answers in English whatever the environment
+locale says. Run it against a git-archive baseline to see it red, then against
+the fixed tree/binary to see it green.
 
 Usage: python3 scripts/qa/v32_depth_probe.py --root TREE [--binary CLOSE]
 Exit: 0 all checks pass, 1 any check fails.
@@ -82,41 +83,52 @@ def main():
     missing_wf = [w for w in WORKFLOWS if w not in wf_files]
     add("workflow_matrix_complete", not missing_wf, "missing=%s" % missing_wf)
 
-    # 2. bilingual docs
-    pairs = 0
-    pair_bad = []
+    # 2. the repository is English-only: no bilingual document pairs are left
+    leftovers = []
     for base in ("docs", "benchmarks", "."):
         d = root if base == "." else root / base
         if not d.is_dir():
             continue
-        for zh in d.rglob("*.zh.md"):
-            rel = zh.relative_to(root)
-            if any(part in ("evidence", "v3", "samples", ".git", "target") for part in rel.parts):
-                continue
-            en = zh.with_name(zh.name[:-6] + ".md")
-            rec = zh.with_name(zh.name[:-6] + ".i18n.yaml")
-            if en.is_file() and rec.is_file() and base != ".":
-                pairs += 1
-            elif base != ".":
-                pair_bad.append(rel.as_posix())
-    add("bilingual_doc_pairs", pairs >= 24 and not pair_bad, "pairs=%d bad=%s" % (pairs, pair_bad[:3]))
+        for pattern in ("*.zh.md", "*.i18n.yaml"):
+            for path in d.rglob(pattern):
+                rel = path.relative_to(root)
+                if any(part in ("evidence", "v3", "samples", ".git", "target") for part in rel.parts):
+                    continue
+                leftovers.append(rel.as_posix())
+    add("no_bilingual_docs", not leftovers, "leftovers=%s" % leftovers[:3])
 
-    # 3. locales
+    # 3. one built-in language plus the public dictionary interface
     locale_files = sorted(p.name for p in (root / "close-gui" / "web").glob("i18n-*.js"))
     manifest = root / "close-gui" / "i18n.manifest.json"
-    add("ui_locales", len(locale_files) >= 7 and manifest.is_file(),
-        "overlays=%s manifest=%s" % (locale_files, manifest.is_file()))
+    manifest_codes = []
+    if manifest.is_file():
+        try:
+            manifest_codes = [entry.get("code") for entry in json.loads(
+                manifest.read_text(encoding="utf-8")).get("locales", [])]
+        except Exception:
+            manifest_codes = []
+    add("one_built_in_language", not locale_files and manifest_codes == ["en"],
+        "overlays=%s manifest=%s" % (locale_files, manifest_codes))
+    english_dict = root / "close-gui" / "web" / "lang" / "en.json"
+    add("english_dictionary", english_dict.is_file(), "path=%s" % english_dict)
+    docs_i18n = root / "docs" / "i18n.md"
+    add("dictionary_schema_doc", docs_i18n.is_file(), "path=%s" % docs_i18n)
 
     # 4. benchmarks
     bench_dirs = [b for b in BENCHMARKS if (root / "benchmarks" / b / "bench.py").is_file()]
     add("benchmarks_matrix", len(bench_dirs) == len(BENCHMARKS) and (root / "benchmarks" / "run.py").is_file(),
         "present=%d/%d run.py=%s" % (len(bench_dirs), len(BENCHMARKS), (root / "benchmarks" / "run.py").is_file()))
 
-    # 5. terminal i18n module
+    # 5. terminal catalogue and the shared dictionary store
     i18n = root / "close-cli" / "src" / "i18n.rs"
-    codes = ["En", "Zh", "Ja", "Ko", "De", "Fr", "Es", "Pt", "Ru"]
-    ok_i18n = i18n.is_file() and all(("Lang::" + c) in i18n.read_text(encoding="utf-8") for c in codes)
-    add("cli_i18n_module", ok_i18n, "path=%s nine_locales=%s" % (i18n.is_file(), ok_i18n))
+    terminal_catalog = root / "close-cli" / "src" / "i18n" / "en.json"
+    ok_i18n = (
+        i18n.is_file()
+        and terminal_catalog.is_file()
+        and "Lang::En" in i18n.read_text(encoding="utf-8")
+        and not re.search(r"Lang::(Zh|Ja|Ko|De|Fr|Es|Pt|Ru)\b", i18n.read_text(encoding="utf-8"))
+    )
+    add("cli_english_catalogue", ok_i18n, "path=%s catalog=%s" % (i18n.is_file(), terminal_catalog.is_file()))
 
     # 6. local-only audit (no cloud accounts/sync/exclusive providers)
     audit_script = root / "scripts" / "local-only-audit.py"
@@ -127,21 +139,22 @@ def main():
     else:
         add("local_only_audit", False, "scripts/local-only-audit.py is missing")
 
-    # 6. binary locale behavior
+    # 6. binary language behaviour: the CLI answers in English whatever the
+    #    environment locale asks for.
     if args.binary:
         if not pathlib.Path(args.binary).is_file():
-            add("cli_locale_binary", False, "binary not found: %s" % args.binary)
+            add("cli_language_binary", False, "binary not found: %s" % args.binary)
         else:
             code0, _, err0 = run_bare(args.binary, {})
             code_ja, _, err_ja = run_bare(args.binary, {"CLOSE_LANG": "ja"})
-            code_de, _, err_de = run_bare(args.binary, {"CLOSE_LANG": "de"})
+            code_de, _, err_de = run_bare(args.binary, {"LC_ALL": "de_DE.UTF-8"})
             ok = (
                 code0 == 2 and "no subcommand" in err0
-                and code_ja == 2 and "サブコマンドがありません" in err_ja
-                and code_de == 2 and "kein Unterbefehl" in err_de
+                and code_ja == 2 and "no subcommand" in err_ja
+                and code_de == 2 and "no subcommand" in err_de
             )
-            add("cli_locale_binary", ok, "en=%r ja=%r de=%r" % (
-                "no subcommand" in err0, "サブコマンドがありません" in err_ja, "kein Unterbefehl" in err_de))
+            add("cli_language_binary", ok, "default=%r ja=%r de=%r" % (
+                "no subcommand" in err0, "no subcommand" in err_ja, "no subcommand" in err_de))
 
     passed = sum(1 for c in checks if c["ok"])
     for c in checks:

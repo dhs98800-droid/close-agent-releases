@@ -64,10 +64,10 @@ fn a_single_dropped_file_is_stored_as_an_attachment() {
 #[test]
 fn windows_paths_and_unicode_names_keep_their_basename_and_mime() {
     assert_eq!(
-        display_name_cross_platform(r"C:\Users\澍黎\Desktop\报告 2026.pdf"),
-        "报告 2026.pdf"
+        display_name_cross_platform("C:\\Users\\\u{6f8d}\u{9ece}\\Desktop\\\u{62a5}\u{544a} 2026.pdf"),
+        "\u{62a5}\u{544a} 2026.pdf"
     );
-    assert_eq!(display_name_cross_platform(r"\\server\share\图片.png"), "图片.png");
+    assert_eq!(display_name_cross_platform("\\\\server\\share\\\u{56fe}\u{7247}.png"), "\u{56fe}\u{7247}.png");
     assert!(is_windows_absolute_path(r"C:\a.txt"));
     assert!(is_windows_absolute_path(r"\\?\C:\a.txt"));
     assert!(!is_windows_absolute_path("/tmp/a.txt"));
@@ -78,12 +78,12 @@ fn windows_paths_and_unicode_names_keep_their_basename_and_mime() {
 
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = isolate("unicode");
-    let src = root.join("work").join("报告 2026.txt");
-    write(&src, "中文内容".as_bytes());
+    let src = root.join("work").join("\u{62a5}\u{544a} 2026.txt");
+    write(&src, "\u{4e2d}\u{6587}\u{5185}\u{5bb9}".as_bytes());
     let res = import_dropped_paths(&[src.to_string_lossy().to_string()], None);
     assert!(res.errors.is_empty(), "unexpected errors: {:?}", res.errors);
     assert_eq!(res.files.len(), 1);
-    assert_eq!(res.files[0].name, "报告 2026.txt");
+    assert_eq!(res.files[0].name, "\u{62a5}\u{544a} 2026.txt");
     assert_eq!(res.files[0].mime, "text/plain");
     assert!(Path::new(&res.files[0].path).is_file());
 }
@@ -118,14 +118,14 @@ fn multiple_dropped_files_import_in_one_call() {
 fn dropping_a_folder_expands_nested_files_deterministically() {
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = isolate("folder");
-    let dir = root.join("work").join("项目");
+    let dir = root.join("work").join("\u{9879}\u{76ee}");
     write(&dir.join("top.md"), b"top");
-    write(&dir.join("sub").join("报告.txt"), b"nested");
+    write(&dir.join("sub").join("\u{62a5}\u{544a}.txt"), b"nested");
     write(&dir.join("sub").join("deep").join("data.json"), b"{\"a\":1}");
     write(&dir.join("empty.txt"), b"");
     let res = import_dropped_paths(&[dir.to_string_lossy().to_string()], None);
     let names: Vec<&str> = res.files.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(names, vec!["data.json", "报告.txt", "top.md"]);
+    assert_eq!(names, vec!["data.json", "\u{62a5}\u{544a}.txt", "top.md"]);
     assert!(
         res.errors.iter().any(|e| e.contains("empty.txt") && e.contains("0 bytes")),
         "empty nested file must be reported, got: {:?}",

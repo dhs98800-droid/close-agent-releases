@@ -15,7 +15,7 @@
 //! * How many may wait is bounded too (`queue_limit`). Past that the call is
 //!   refused immediately with a reason, because an unbounded wait queue is just
 //!   a slower way to be out of memory.
-//! * A wait that outlives `wait` is refused with "排队超时". The reason travels
+//! * A wait that outlives `wait` is refused with "[queue timeout]". The reason travels
 //!   back as the tool's own result, so the model and the transcript both see it.
 //!
 //! ## Why a permit, not a semaphore crate

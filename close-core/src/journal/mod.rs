@@ -218,7 +218,7 @@ pub const MAX_RETAINED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 // So the ledger watched the workspace root, one level deep. A patch or a shell
 // command that changed src/foo.rs changed nothing the ledger could see: the turn
 // recorded no file change (and was then downgraded to NeedsInput with
-// "没有文件改动"), the tool card drew no +N/-M, and undo answered "no undoable
+// "no file changes"), the tool card drew no +N/-M, and undo answered "no undoable
 // change found". Worse, a file that merely APPEARED at the root during the call
 // window - created by anything else - was recorded as created and then DELETED
 // by undo: a file the agent never made.
@@ -404,6 +404,9 @@ use session::mask_quoted;
 pub use session::max_journal_file_bytes;
 pub use session::max_snapshot_files;
 pub use session::maybe_truncate_output;
+/// v5.3.1: truncate an oversized tool output AND archive its full text in the
+/// readable local archive.
+pub use session::maybe_truncate_output_for;
 pub use session::persist_task_sessions_to;
 pub use session::plans_dir;
 pub use session::redact_secrets;

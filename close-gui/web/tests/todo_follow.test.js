@@ -68,7 +68,7 @@ function makeHarness() {
   function load(file) {
     vm.runInContext(fs.readFileSync(path.join(WEB, file), "utf8"), sandbox, { filename: file });
   }
-  load("i18n-core.js");
+  sandbox.UI_STRINGS = { en: JSON.parse(fs.readFileSync(path.join(WEB, "lang", "en.json"), "utf8")).strings };
   load("app-core.js");
   load("todo-panel.js");
   const panel = doc.body.children.find(function (c) { return c.id === "todo-panel" || c.className.indexOf("tp-") === 0; })
@@ -140,10 +140,10 @@ test("todo count and empty state follow language and clear tp-has-items", () => 
   assert.strictEqual(title.textContent, "Task list");
 
   // Chinese: title, count and empty state update on close:langchange.
-  vm.runInContext("currentLang = 'zh'; document.dispatch('close:langchange');", h.sandbox);
-  assert.strictEqual(title.textContent, "任务列表");
-  assert.strictEqual(count.textContent, "已完成 1/2");
-  assert.strictEqual(h.panel.querySelector(".tp-fab").title, "任务列表（可在屏幕任意处拖动）");
+  vm.runInContext("currentLang = 'en'; document.dispatch('close:langchange');", h.sandbox);
+  assert.strictEqual(title.textContent, "Task list");
+  assert.strictEqual(count.textContent, "1/2 done");
+  assert.strictEqual(h.panel.querySelector(".tp-fab").title, "Task list (drag anywhere on screen)");
 
   // Empty list: empty state appears, tp-has-items is cleared, old rows are gone.
   TP.setTodos("s-lang", []);
@@ -151,15 +151,15 @@ test("todo count and empty state follow language and clear tp-has-items", () => 
   assert.strictEqual(h.panel.querySelectorAll(".tp-row").length, 0);
   const empty = h.panel.querySelector(".tp-empty");
   assert.ok(empty, "empty state node exists");
-  assert.strictEqual(empty.textContent, "当前对话还没有任务列表。");
-  assert.strictEqual(count.textContent, "已完成 0/0");
+  assert.strictEqual(empty.textContent, "No task list in this conversation yet.");
+  assert.strictEqual(count.textContent, "0/0 done");
 
   // Adding rows removes the empty state and restores the flag.
   TP.setTodos("s-lang", items(["pending"]));
   assert.strictEqual(h.panel.querySelector(".tp-empty"), null, "empty state removed when rows return");
   assert.strictEqual(h.panel.querySelectorAll(".tp-row").length, 1);
   assert.ok(h.panel.classList.contains("tp-has-items"));
-  assert.strictEqual(count.textContent, "已完成 0/1");
+  assert.strictEqual(count.textContent, "0/1 done");
 
   vm.runInContext("currentLang = 'en'; document.dispatch('close:langchange');", h.sandbox);
   assert.strictEqual(title.textContent, "Task list");

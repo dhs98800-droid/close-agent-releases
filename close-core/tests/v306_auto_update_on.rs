@@ -210,7 +210,7 @@ fn the_check_frequency_is_configurable_within_bounds() {
 
 #[test]
 fn the_switch_and_its_inputs_round_trip_through_the_config_file() {
-    // 设置 -> /api/settings -> restart still effective, without a server: the
+    // settings -> /api/settings -> restart still effective, without a server: the
     // claim under test is that the value survives a save/load of the file the
     // app reads at boot.
     let tmp = tempfile::tempdir().expect("tmp");

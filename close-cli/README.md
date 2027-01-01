@@ -1,29 +1,29 @@
-# close-cli — `close` 命令列（專管「終端機介面」）
+# close-cli -- the `close` command line (owns "the terminal interface")
 
-`close` 執行檔：無 GUI 也能跑 agent、列工具、管 MCP 與插件、匯出會話。另有內建 TUI。
+The `close` executable: run the agent without a GUI, list tools, manage MCP and plugins, export sessions. It also ships a built-in TUI.
 
-> 上層導覽：`../AGENT_ATLAS.md`
+> Parent guide: `../AGENT_ATLAS.md`
 
-## 子命令（`src/main.rs`）
+## Subcommands (`src/main.rs`)
 
-| 命令 | 作用 |
+| Command | Purpose |
 |---|---|
-| `close ask` | 對 agent 下一個任務，串流輸出 |
-| `close tools` | 列出已註冊工具（來自註冊表，別手改清單） |
-| `close mcp` | MCP 相關（含 `mcp serve`，轉呼叫 `close-mcp`） |
-| `close plugin` | `add` / `list` / `remove` / `info` WASM 插件 |
-| `close export` | 匯出會話 |
-| `close --version` | 版本字串由 workspace `Cargo.toml` 派生（不要在文件裡寫死號碼） |
+| `close ask` | Give the agent a task and stream the output |
+| `close tools` | List registered tools (from the registry; do not hand-edit the list) |
+| `close mcp` | MCP related (including `mcp serve`, which forwards to `close-mcp`) |
+| `close plugin` | `add` / `list` / `remove` / `info` for WASM plugins |
+| `close export` | Export a session |
+| `close --version` | The version string is derived from the workspace `Cargo.toml` (do not hard-code the number in docs) |
 
-## 檔案
+## Files
 
-- `src/main.rs`：clap 子命令定義與分派
-- `src/lib.rs`：可被 GUI/測試重用的邏輯
-- `src/tui/`：`app.rs`（狀態機）、`render.rs`（畫面）、`store.rs`（會話儲存）、
-  `undo.rs`（回滾互動）、`refs.rs`（引用解析）、`panels.rs`（面板）
-- `src/app_client.rs`（呼叫本地服務）、`src/tool_row.rs`（工具列渲染）、`src/style.rs`（配色）
+- `src/main.rs`: clap subcommand definitions and dispatch
+- `src/lib.rs`: logic reusable by the GUI / tests
+- `src/tui/`: `app.rs` (state machine), `render.rs` (drawing), `store.rs` (session store),
+  `undo.rs` (undo interaction), `refs.rs` (reference parsing), `panels.rs` (panels)
+- `src/app_client.rs` (calls the local server), `src/tool_row.rs` (tool row rendering), `src/style.rs` (colors)
 
-## 建置與驗證
+## Build and verify
 
 ```bash
 cargo build --release -p close-cli

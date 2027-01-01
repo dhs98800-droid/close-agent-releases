@@ -3,7 +3,7 @@
 
 Before R14-A the evidence record had two channels (files, commands). A refused
 write produces neither, so the turn looked like a pure answer and was reported
-Done: a green card saying 完成 over an empty evidence panel, while the tool card
+Done: a green card saying Done over an empty evidence panel, while the tool card
 in the same conversation said status=error. QA found it with a script in /tmp,
 which is not a place a repo can rely on (R14-H).
 

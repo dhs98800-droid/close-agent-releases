@@ -296,19 +296,19 @@ pub fn diff_index(before: &TreeIndex, after: &TreeIndex) -> Vec<ObservedChange> 
                 let (attested, why) = if !before.complete {
                     (
                         false,
-                        "基线快照不完整（遍历被上限或读取失败截断），无法证明这个文件是这次调用产生的"
+                        "The baseline snapshot is incomplete (traversal was truncated by a limit or a read failed), so it cannot prove this file was produced by this call"
                             .to_string(),
                     )
                 } else if !parent_known {
                     (
                         false,
-                        "基线没有遍历过这个目录，无法证明这个文件当时不存在".to_string(),
+                        "The baseline never traversed this directory, so it cannot prove this file did not exist then".to_string(),
                     )
                 } else if meta_after.mtime_ms < before.started_ms {
                     (
                         false,
                         format!(
-                            "文件内容时间 ({} ms) 早于基线开始时间 ({} ms)，不是这次调用写出来的",
+                            "The file content timestamp ({} ms) is earlier than the baseline start time ({} ms), so it was not written by this call",
                             meta_after.mtime_ms, before.started_ms
                         ),
                     )
@@ -331,7 +331,7 @@ pub fn diff_index(before: &TreeIndex, after: &TreeIndex) -> Vec<ObservedChange> 
                     } else {
                         (
                             false,
-                            "基线快照不完整，这次改动可能发生在窗口之前".to_string(),
+                            "The baseline snapshot is incomplete; this change may have happened before the window".to_string(),
                         )
                     };
                     out.push(ObservedChange {
@@ -351,7 +351,7 @@ pub fn diff_index(before: &TreeIndex, after: &TreeIndex) -> Vec<ObservedChange> 
             } else {
                 (
                     false,
-                    "改动后的快照不完整（遍历被截断），无法证明文件是被这次调用删除的".to_string(),
+                    "The snapshot after the change is incomplete (traversal was truncated), so it cannot prove the file was deleted by this call".to_string(),
                 )
             };
             out.push(ObservedChange {

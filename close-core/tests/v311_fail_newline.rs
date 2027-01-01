@@ -2,7 +2,7 @@
 //!
 //! Each test fails on the pre-v3.1.1 tree:
 //!   * exec tools reporting a non-zero exit used to be success=true, so the
-//!     GUI/CLI showed a green 已执行 row (plus output statistics) for a failed
+//!     GUI/CLI showed a green Ran row (plus output statistics) for a failed
 //!     command;
 //!   * strip_reflect_lines rewrote CRLF to LF and dropped a trailing newline;
 //!   * OutputCollector invented a trailing newline for an unterminated line.

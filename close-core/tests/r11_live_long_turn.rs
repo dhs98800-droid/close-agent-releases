@@ -141,12 +141,12 @@ fn a_real_model_runs_150_steps_compacts_twice_and_still_knows_where_it_is() {
     // 2KB body was refused as a task - correctly: the model said the call count
     // would exhaust the window and asked for a decision instead of grinding.)
     let task = format!(
-        "在当前目录里逐个创建 {FILES} 个文件：f001.txt 到 f{FILES:03}.txt。\n\
-         规则：一次工具调用只创建一个文件（write_file），文件内容是它自己的文件名重复 25 次（约 500 字节，一行）；\
-         每写完一个就用 run_shell 执行一次 \"ls -1\" 看一眼目录；不要一次写多个文件，不要写 shell 循环，\
-         不要跳过任何序号，也不要用 heredoc 代替 write_file。\n\
-         全部写完之后，用三句话回答：(1) 你一共创建了多少个文件；(2) 它们在哪个目录（给出绝对路径）；\
-         (3) 目录里现在有多少个文件。"
+        "\u{5728}\u{5f53}\u{524d}\u{76ee}\u{5f55}\u{91cc}\u{9010}\u{4e2a}\u{521b}\u{5efa} {FILES} \u{4e2a}\u{6587}\u{4ef6}\u{ff1a}f001.txt \u{5230} f{FILES:03}.txt\u{3002}\n\
+         \u{89c4}\u{5219}\u{ff1a}\u{4e00}\u{6b21}\u{5de5}\u{5177}\u{8c03}\u{7528}\u{53ea}\u{521b}\u{5efa}\u{4e00}\u{4e2a}\u{6587}\u{4ef6}\u{ff08}write_file\u{ff09}\u{ff0c}\u{6587}\u{4ef6}\u{5185}\u{5bb9}\u{662f}\u{5b83}\u{81ea}\u{5df1}\u{7684}\u{6587}\u{4ef6}\u{540d}\u{91cd}\u{590d} 25 \u{6b21}\u{ff08}\u{7ea6} 500 \u{5b57}\u{8282}\u{ff0c}\u{4e00}\u{884c}\u{ff09}\u{ff1b}\
+         \u{6bcf}\u{5199}\u{5b8c}\u{4e00}\u{4e2a}\u{5c31}\u{7528} run_shell \u{6267}\u{884c}\u{4e00}\u{6b21} \"ls -1\" \u{770b}\u{4e00}\u{773c}\u{76ee}\u{5f55}\u{ff1b}\u{4e0d}\u{8981}\u{4e00}\u{6b21}\u{5199}\u{591a}\u{4e2a}\u{6587}\u{4ef6}\u{ff0c}\u{4e0d}\u{8981}\u{5199} shell \u{5faa}\u{73af}\u{ff0c}\
+         \u{4e0d}\u{8981}\u{8df3}\u{8fc7}\u{4efb}\u{4f55}\u{5e8f}\u{53f7}\u{ff0c}\u{4e5f}\u{4e0d}\u{8981}\u{7528} heredoc \u{4ee3}\u{66ff} write_file\u{3002}\n\
+         \u{5168}\u{90e8}\u{5199}\u{5b8c}\u{4e4b}\u{540e}\u{ff0c}\u{7528}\u{4e09}\u{53e5}\u{8bdd}\u{56de}\u{7b54}\u{ff1a}(1) \u{4f60}\u{4e00}\u{5171}\u{521b}\u{5efa}\u{4e86}\u{591a}\u{5c11}\u{4e2a}\u{6587}\u{4ef6}\u{ff1b}(2) \u{5b83}\u{4eec}\u{5728}\u{54ea}\u{4e2a}\u{76ee}\u{5f55}\u{ff08}\u{7ed9}\u{51fa}\u{7edd}\u{5bf9}\u{8def}\u{5f84}\u{ff09}\u{ff1b}\
+         (3) \u{76ee}\u{5f55}\u{91cc}\u{73b0}\u{5728}\u{6709}\u{591a}\u{5c11}\u{4e2a}\u{6587}\u{4ef6}\u{3002}"
     );
 
     let started = std::time::Instant::now();

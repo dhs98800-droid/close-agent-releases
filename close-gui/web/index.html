@@ -159,6 +159,13 @@
         <span id="hanging-text">hanging</span>
         <button id="hanging-kill" class="btn-ghost sm" data-i18n-title="title.killHanging" title="Kill all hanging processes"><span data-i18n="top.kill">Kill</span></button>
       </span>
+      <!-- v5.3.1: the session's user-visible git worktree. Visible only while
+           THIS conversation works inside one; click to enter/leave. Leaving
+           keeps the worktree on disk and never merges anything. -->
+      <span id="worktree-chip" data-tauri-drag-region="false" class="ghost-chip clickable hidden" title="This conversation is working inside a git worktree; click to leave it (nothing is merged)">
+        <svg class="ic sm"><use href="#i-folder"/></svg>
+        <span id="worktree-text">wt</span>
+      </span>
     </div>
     <div id="subagent-popover" class="popover glass hidden">
       <div id="subagent-list" class="popover-list"></div>
@@ -396,8 +403,13 @@
           <span class="approval-float-remaining" id="approval-float-remaining"></span>
         </div>
         <div class="approval-float-preview hidden" id="approval-float-preview"></div>
+        <div class="approval-float-risk hidden" id="approval-float-risk"></div>
         <div class="approval-float-actions">
           <span class="approval-float-note" id="approval-float-note"></span>
+          <label class="approval-remember" id="approval-float-remember-row">
+            <input type="checkbox" id="approval-float-remember" />
+            <span id="approval-float-remember-text"></span>
+          </label>
           <button type="button" id="approval-float-deny" class="btn-ghost approval-btn deny" data-decision="deny"></button>
           <button type="button" id="approval-float-approve" class="btn-primary approval-btn approve" data-decision="approve"></button>
         </div>
@@ -417,8 +429,14 @@
         </div>
         <textarea id="task-input" rows="1" data-i18n-placeholder="input.placeholder" placeholder="Type a task, e.g. organize the test folder (Ctrl+Enter to send)"></textarea>
         <input id="attach-input" type="file" multiple class="hidden">
+        <!-- v5.3.1: Cruise Mode, a runtime switch beside the Send button. The
+             agent keeps working across rounds until it finishes or hands
+             back; the state lives on the conversation so every window
+             follows it. -->
+        <button id="cruise-btn" class="cruise-btn" type="button" data-state="off" aria-pressed="false" aria-label="Cruise Mode, off. Click to turn on." title="Cruise Mode: keep working across rounds; it stops when the model finishes or hands back, when you stop it, or when a guardrail pauses it. Click to turn on."><span class="cruise-dot" aria-hidden="true"></span><span class="cruise-label">Cruise</span></button>
         <button id="send-btn" data-i18n-title="btn.send" title="Send"><svg class="ic"><use href="#i-send"/></svg><span data-i18n="btn.send">Send</span></button>
       </div>
+      <div id="cruise-note" class="cruise-note hidden" role="status" aria-live="polite"></div>
     </div>
 
     <!-- v1.1.22: the turn metrics strip (reference product parity). One row, four
@@ -516,7 +534,7 @@
         </section>
 
         <section class="ws-view" data-ws-view="terminal" data-active="0">
-          <!-- v3.0 R7-C: 终端 and 审查 share one tab, because both answer
+          <!-- v3.0 R7-C: Terminal and Review share one tab, because both answer
                "what did this run do to the machine". -->
           <div class="ws-seg" role="tablist">
             <button type="button" class="ws-seg-btn" data-subview="term" aria-selected="true" data-i18n="ws.seg.term">Terminal</button>
@@ -836,7 +854,7 @@
          the entry named. The alternative (an empty key field) is
          indistinguishable from "never configured", which is the bug. -->
     <!-- v3.0 R20: the keychain problems are a LIST, not a wall of red text:
-         one summary line, the details behind 「查看」, and a height cap so the
+         one summary line, the details behind "View", and a height cap so the
          settings page can always be used.
          These two blocks live on the DRAWER, not inside `.drawer-scroll`: that
          scroller is `flex-direction: row` (tabs + pane), so a block inside it
@@ -932,19 +950,16 @@
 
       <div class="settings-pane hidden" data-pane="general">
         <div class="set-row" id="ui-lang-row">
-          <div class="set-name" data-i18n="set.uiLang">Interface language</div>
-          <div class="set-desc" data-i18n="set.uiLang.desc">Follows your system language by default. The choice is saved on this device. Strings without a translation in the selected language fall back to English.</div>
-          <select id="set-ui-lang">
-            <option value="en" data-i18n="lang.en">English</option>
-            <option value="zh" data-i18n="lang.zh">Chinese</option>
-            <option value="ja" data-i18n="lang.ja">Japanese</option>
-            <option value="ko" data-i18n="lang.ko">Korean</option>
-            <option value="de" data-i18n="lang.de">German</option>
-            <option value="fr" data-i18n="lang.fr">French</option>
-            <option value="es" data-i18n="lang.es">Spanish</option>
-            <option value="pt" data-i18n="lang.pt">Portuguese</option>
-            <option value="ru" data-i18n="lang.ru">Russian</option>
-          </select>
+          <div class="set-name" data-i18n="set.uiLang">Language dictionary</div>
+          <div class="set-desc" data-i18n="set.uiLang.desc">English is built in. Import a dictionary JSON file (schema v1, see docs/i18n.md) to replace the interface text with another language. Keys the dictionary omits fall back to English.</div>
+          <div class="i18n-controls">
+            <span id="i18n-current" class="i18n-current"></span>
+            <button id="i18n-export-btn" type="button" class="btn-ghost sm" data-i18n="i18n.export">Export English</button>
+            <label class="btn-ghost sm i18n-import-label" for="i18n-import-input" data-i18n="i18n.import">Import dictionary</label>
+            <input id="i18n-import-input" type="file" accept=".json,application/json" class="hidden">
+            <button id="i18n-reset-btn" type="button" class="btn-ghost sm" data-i18n="i18n.reset">Restore English</button>
+          </div>
+          <div id="i18n-status" class="set-desc" role="status"></div>
         </div>
         <!-- v4.0.0 QA (F3): real appearance control. "auto" follows the OS via
              prefers-color-scheme; the choice is persisted in /api/settings as
@@ -1065,7 +1080,7 @@
         <!-- v3.0 R14-K: the keychain as an EXPLICIT user action. Startup no
              longer reads or migrates it (that is what froze a re-signed build),
              so this card is the only place that can ask the OS for permission —
-             and it says「正在等待系统授权」while the prompt is open. -->
+             and it says "Waiting for system authorization" while the prompt is open. -->
         <div class="set-row" id="keyring-card">
           <div class="set-name" data-i18n="set.keyring.title">OS keychain</div>
           <div class="set-desc keyring-state" id="keyring-state" data-i18n="set.keyring.reading">Reading the keychain… (the window is ready; the key arrives in a moment)</div>
@@ -1165,7 +1180,7 @@
         <div class="set-row">
           <div class="set-name" data-i18n="set.turnCap">Turn time limit</div>
           <div class="set-desc" data-i18n="set.turnCap.desc">How long one turn may run, in minutes (default 30). At the deadline the running tool is cancelled and the turn ends; finished steps stay in the history, and saying continue picks the work back up.</div>
-          <input type="number" id="set-max-turn-minutes" min="0" max="1440" step="1" placeholder="30">
+          <input type="number" id="set-max-turn-minutes" min="0" step="1" placeholder="30">
           <div class="set-desc" id="set-max-turn-hint" style="color: var(--err);" hidden></div>
         </div>
         <div class="set-row">
@@ -1486,18 +1501,15 @@
 <!-- v3.0: five slices of one client, in load order. Classic scripts share one
      global scope, so this is the same program the single app.js was, cut at
      top-level seams (verified byte-identical at split time). -->
-<script src="i18n-core.js"></script>
-<script src="i18n-ja.js"></script>
-<script src="i18n-ko.js"></script>
-<script src="i18n-de.js"></script>
-<script src="i18n-fr.js"></script>
-<script src="i18n-es.js"></script>
-<script src="i18n-pt.js"></script>
-<script src="i18n-ru.js"></script>
 <script src="composer_state.js"></script>
+<script src="local_ux.js"></script>
+<script src="session_ref.js"></script>
 <script src="app-core.js"></script>
-<script src="i18n-switch.js"></script>
+<script src="language-panel.js"></script>
 <script src="tool-parity.js"></script>
+<!-- v5.3.1: approval prompt subsystem (row, floating card, Enter/Esc keys);
+     loaded before app-chat.js, which calls into it. -->
+<script src="approval_float.js"></script>
 <script src="app-chat.js"></script>
 <script src="app-tools.js"></script>
 <script src="activity.js"></script>
@@ -1516,7 +1528,7 @@
      rendered cards; it also observes the DOM for later ones. -->
 <script src="squircle.js"></script>
   <!-- v3.0 R8: the canvas and the side conversation own their panes the same
-       way workbench.js owns 子代理. Loaded before workspace.js, because the
+       way workbench.js owns sub-agents. Loaded before workspace.js, because the
        workspace restores a tab by calling into them. -->
   <script src="canvas.js"></script>
   <script src="side-chat.js"></script>
@@ -1534,7 +1546,9 @@
   <script src="todo-panel.js"></script>
 <script src="automation.js"></script>
 <script src="session-log.js"></script>
+<script src="worktree.js"></script>
 <script src="web-standalone.js"></script>
 <script src="loop-status.js"></script>
+<script src="cruise.js"></script>
 </body>
 </html>

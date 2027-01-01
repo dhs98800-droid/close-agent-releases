@@ -637,6 +637,8 @@ fn run_job(state: &Arc<SdkState>, handle: &Arc<SessionHandle>, job: &QueuedJob, 
         turn_id: Some(job.turn_id.clone()),
         ask_router,
         approval_router,
+        // v5.3.1: protocol front ends do not expose the worktree flag.
+        worktree: None,
     };
 
     let state_emit = state.clone();
@@ -646,6 +648,22 @@ fn run_job(state: &Arc<SdkState>, handle: &Arc<SessionHandle>, job: &QueuedJob, 
     let job_message_id = job.message_id.clone();
     let emit: Arc<dyn Fn(RunEvent) + Send + Sync> = Arc::new(move |ev| match ev {
         RunEvent::RunStarted { .. } => {}
+        // v5.3.1: the worktree report goes out as its own event so an SDK
+        // client can see where the turn's files live and what changed.
+        RunEvent::WorktreeReport { path, branch, files, insertions, deletions, .. } => {
+            state_emit.emit_event(
+                &handle_emit,
+                "worktree/report",
+                json!({
+                    "turnId": turn_id,
+                    "path": path,
+                    "branch": branch,
+                    "files": files,
+                    "insertions": insertions,
+                    "deletions": deletions,
+                }),
+            );
+        }
         RunEvent::TextDelta { delta, .. } => {
             state_emit.emit_event(
                 &handle_emit,

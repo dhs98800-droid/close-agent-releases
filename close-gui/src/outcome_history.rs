@@ -1,7 +1,7 @@
 //! v3.0 R4-B: the ending belongs to the transcript.
 //!
 //! A turn's verdict used to exist only as an SSE event. The event drew the
-//! closing line (本轮 · 失败 + reason + suggestion), and a refresh erased it,
+//! closing line (this turn · failed + reason + suggestion), and a refresh erased it,
 //! leaving the raw `error: …` text behind. The transcript is what survives a
 //! reload and a restart, so the verdict is written into it as its own row.
 //!
@@ -21,12 +21,12 @@ pub const MARKER: &str = "[turn-outcome]";
 /// One short suggestion, chosen by the stage the turn died in.
 pub fn suggestion(stage: &str) -> &'static str {
     match stage {
-        "provider" => "模型端点拒绝了这次请求：检查设置里的 key、模型名与余额，或换一个模型重试。",
-        "window" => "上下文窗口装不下这一次请求：换一个窗口更大的模型，或在设置里减少工具面。",
-        "tool" => "某个工具在运行中崩溃了：看详情里的原文，换一种做法或跳过这一步。",
-        "write" => "写文件被系统拒绝了：目标目录可能只读或没有权限，换一个路径再试。",
-        "loop" => "这一轮以未识别的状态收尾：这本身是个待修的 bug。",
-        _ => "这一轮异常中止：重试一次，或换一个模型。",
+        "provider" => "The model endpoint rejected this request: check the key, model name and balance in Settings, or switch to another model and retry.",
+        "window" => "The context window cannot hold this request: switch to a model with a larger window, or reduce the tool surface in Settings.",
+        "tool" => "A tool crashed while running: read the original text in the details, try a different approach or skip this step.",
+        "write" => "The system refused the file write: the target directory may be read-only or lack permissions; try another path.",
+        "loop" => "This turn ended in an unrecognised state: that is itself a bug to fix.",
+        _ => "This turn aborted unexpectedly: retry once, or switch to a model.",
     }
 }
 

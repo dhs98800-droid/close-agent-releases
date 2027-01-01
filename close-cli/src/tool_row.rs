@@ -1160,7 +1160,7 @@ fn tool_row_text_lang_inner(
                     ctail(&title, 24)
                 } else {
                     let task = field(&v, &["task", "goal", "description"]);
-                    let first = task.split(['\n', '。', '；', ';']).next().unwrap_or("").to_string();
+                    let first = task.split(['\n', '\u{3002}', '\u{ff1b}', ';']).next().unwrap_or("").to_string();
                     let c = ctail(&first, 24);
                     if c.is_empty() { "subagent".to_string() } else { c }
                 }
@@ -1587,6 +1587,15 @@ fn tool_row_text_lang_inner(
             }
         }
         "think" | "thinking" | "reason" | "reasoning" => ("line.think", vec![]),
+        // v5.3.1: the MCP escape hatch, the git worktree and the sub-agent
+        // control verbs each get their own row sentence.
+        "mcp_invoke" => ("line.mcp_invoke", vec![]),
+        "enter_worktree" => ("line.enter_worktree", vec![]),
+        "exit_worktree" => ("line.exit_worktree", vec![]),
+        "list_agents" => ("line.list_agents", vec![]),
+        "send_message" => ("line.send_message", vec![]),
+        "wait_agent" => ("line.wait_agent", vec![]),
+        "interrupt_agent" => ("line.interrupt_agent", vec![]),
         _other => {
             // R24-B: "{}" is not an argument object, and an unknown tool with
             // no arguments at all says so instead of printing a JSON shell.
@@ -1940,7 +1949,7 @@ mod v431_width_tests {
 
     #[test]
     fn wide_and_emoji_characters_stay_inside_the_column_budget() {
-        let args = serde_json::json!({ "command": "模型名称测试命令参数回显😀😀😀😀 结尾内容模型名称测试命令参数回显😀😀😀😀 结尾内容模型名称测试命令参数回显😀😀😀😀 结尾内容" }).to_string();
+        let args = serde_json::json!({ "command": "\u{6a21}\u{578b}\u{540d}\u{79f0}\u{6d4b}\u{8bd5}\u{547d}\u{4ee4}\u{53c2}\u{6570}\u{56de}\u{663e}\u{1f600}\u{1f600}\u{1f600}\u{1f600} \u{7ed3}\u{5c3e}\u{5185}\u{5bb9}\u{6a21}\u{578b}\u{540d}\u{79f0}\u{6d4b}\u{8bd5}\u{547d}\u{4ee4}\u{53c2}\u{6570}\u{56de}\u{663e}\u{1f600}\u{1f600}\u{1f600}\u{1f600} \u{7ed3}\u{5c3e}\u{5185}\u{5bb9}\u{6a21}\u{578b}\u{540d}\u{79f0}\u{6d4b}\u{8bd5}\u{547d}\u{4ee4}\u{53c2}\u{6570}\u{56de}\u{663e}\u{1f600}\u{1f600}\u{1f600}\u{1f600} \u{7ed3}\u{5c3e}\u{5185}\u{5bb9}" }).to_string();
         for w in [24usize, 32, 48] {
             let row = tool_row_text_lang_width("zh", "run_shell", &args, true, None, w);
             assert!(cols_width(&row) <= w, "w={w} row={row:?} cols={}", cols_width(&row));

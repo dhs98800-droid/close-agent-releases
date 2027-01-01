@@ -161,8 +161,8 @@ class StubHandler(BaseHTTPRequestHandler):
         saw_tool_result = any(m.get("role") == "tool" for m in (req.get("messages") or []))
 
         if truncated:
-            chunk({"role": "assistant", "content": "这份回答写到一半"})
-            chunk({"content": "就被预算截断了"})
+            chunk({"role": "assistant", "content": "This answer was written half-way"})
+            chunk({"content": "and then cut off by the budget"})
             chunk({}, "length")
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
@@ -198,7 +198,7 @@ class StubHandler(BaseHTTPRequestHandler):
         # a turn settle; without it the loop asks for more and ends on the
         # no-progress guard instead of finishing (the marker is stripped from
         # what the user sees).
-        answer = "QA 回合结束：%s。\n[DONE]" % workspace_summary(workspace)
+        answer = "QA turn finished: %s.\n[DONE]" % workspace_summary(workspace)
         for piece in [answer]:
             chunk({"role": "assistant", "content": piece})
         chunk({}, "stop")
@@ -338,7 +338,7 @@ def non_stream_answer(req):
 
 def workspace_summary(workspace):
     names = sorted(os.listdir(workspace)) if os.path.isdir(workspace) else []
-    return "工作区里有 " + "、".join(names[:4]) if names else "工作区是空的"
+    return "The workspace has " + ", ".join(names[:4]) if names else "The workspace is empty"
 
 
 def start_stub(workspace):
@@ -576,7 +576,7 @@ MENU_ENTRY = "document.querySelector('#ws-menu .ws-entry[data-kind=\"%s\"]')"
 # row observably RUNNING for a whole second.
 #
 # v3.0 R13: this used to HAVE to click the sticky bar, because the card's own
-# "允许这次" sat underneath it (measured: elementFromPoint over the card button
+# "Allow once" sat underneath it (measured: elementFromPoint over the card button
 # returned .approval-float-title). The card's button is reachable again, and it
 # is the one the scenario clicks — so every scenario that approves also proves
 # the overlap is gone.
@@ -585,7 +585,7 @@ APPROVE_BTN = (
     "if(c) return c;var f=document.querySelector('.approval-float .approval-btn.approve');"
     "if(f) return f;var bs=document.querySelectorAll('.approval-card button');"
     "for(var i=0;i<bs.length;i++){var t=bs[i].textContent||'';"
-    "if(t.indexOf('允许')>=0||t.toLowerCase().indexOf('allow')>=0) return bs[i];}"
+    "if(t.indexOf('Allow')>=0||t.toLowerCase().indexOf('allow')>=0) return bs[i];}"
     "return null;})()"
 )
 
@@ -649,7 +649,7 @@ def tab_count(page):
 
 
 def approve_once(page):
-    """Click the sticky approval bar's 允许这次, once, and confirm it took.
+    """Click the sticky approval bar's "Allow once", once, and confirm it took.
 
     The bar slides in; a click while it is still moving lands on nothing, so
     wait for a real box, click, and re-check the card instead of assuming.
@@ -683,7 +683,7 @@ def open_workbench(page, settle=0.7):
 def fresh_conversation(page):
     """A new chat, so a scenario never reads the previous one's transcript.
 
-    The session id matters for more than tidiness: 审查 asks
+    The session id matters for more than tidiness: Review asks
     /api/deliverables?session=<id>, and the id only exists once a conversation
     has been created by the client.
     """
@@ -1012,7 +1012,7 @@ def scenario_7_review(smoke, ctx):
     wait_js(page, "document.querySelectorAll('.tool-card[data-status=\"running\"]').length === 0",
             timeout=60)
     time.sleep(1.2)
-    # Open 终端·审查 and its 审查 half.
+    # Open Terminal - Review and its Review half.
     if tab_count(page) == 0:
         click_card(page, "terminal")
     else:
@@ -1081,8 +1081,8 @@ def scenario_8_truncation(smoke, ctx):
                 timeout=40)
         time.sleep(2.5)
         texts = page.eval("document.getElementById('dialogue').innerText || ''")
-        smoke.check("回答被长度截断" in texts,
-                    "the truncated turn must say 回答被长度截断，要不要继续; transcript was:\n"
+        smoke.check("Reply cut off by the length limit" in texts,
+                    "the truncated turn must say the reply was cut off by the length limit; transcript was:\n"
                     + texts[:600])
         state = page.eval(
             "(function(){var el=document.querySelector('[data-outcome], .turn-outcome');"
@@ -1185,7 +1185,7 @@ def perf_tool_rows(page, smoke=None):
     # same button STOPS it, and a click would cancel instead of send.
     page.wait(
         "(function(){var b=document.getElementById('send-btn');"
-        "return !!b && (b.textContent||'').indexOf('停止') === -1;})()",
+        "return !!b && (b.textContent||'').indexOf('Stop') === -1;})()",
         timeout=15,
     )
     before = page.eval("document.querySelectorAll('.tool-card').length")
@@ -1227,7 +1227,7 @@ def wait_idle(page, timeout=30):
     """Wait until no turn is running (the send button counts as idle)."""
     page.wait(
         "(function(){var b=document.getElementById('send-btn');"
-        "if(!b) return true;return (b.textContent||'').indexOf('停止') === -1;})()",
+        "if(!b) return true;return (b.textContent||'').indexOf('Stop') === -1;})()",
         timeout=timeout,
     )
     time.sleep(0.15)
@@ -1236,11 +1236,11 @@ def wait_idle(page, timeout=30):
 def perf_sidebar_fps(page, port, token):
     # Fill the sidebar the only way it fills: conversations that actually
     # exchanged a message. Empty rows from POST /api/sessions never reach the
-    # list (measured: 10 created, "暂无会话"), so a scroll over them would be a
+    # list (measured: 10 created, "No conversations yet"), so a scroll over them would be a
     # measurement of nothing.
     page.wait(
         "(function(){var b=document.getElementById('send-btn');"
-        "return !!b && (b.textContent||'').indexOf('停止') === -1;})()",
+        "return !!b && (b.textContent||'').indexOf('Stop') === -1;})()",
         timeout=15,
     )
     # A shorter window on purpose: twelve real conversations must OVERFLOW the
@@ -1294,7 +1294,7 @@ def perf_idle_cpu(page, seconds=60):
 
 
 def scenario_9_approval_geometry(smoke, ctx):
-    """v3.0 R13-C-2: the card's own 允许这次 must be clickable.
+    """v3.0 R13-C-2: the card's own "Allow once" must be clickable.
 
     Measured, not eyeballed: the button's CENTRE has to hit the button itself
     (elementFromPoint), the card has to end above the sticky bar (no overlap),
@@ -1366,17 +1366,17 @@ def scenario_9_approval_geometry(smoke, ctx):
     page.call("Emulation.clearDeviceMetricsOverride")
 
     # A click that lands is the point. Click the CARD's button, then require the
-    # card to record the decision (its 允许这次 is gone).
+    # card to record the decision (its "Allow once" is gone).
     page.click("document.querySelector('.approval-card .approval-btn.approve')", settle=0.5)
     # The card keeps its button LABELS after a decision (they are disabled, and
-    # "已允许" is appended), so the settled signal is the card's own state class,
+    # "Allowed" is appended), so the settled signal is the card's own state class,
     # not the absence of the label.
     settled = page.wait(
         "(function(){var c=document.querySelector('.approval-card');if(!c) return true;"
         "return /approved|denied|failed|invalid/.test(c.className);})()",
         timeout=25,
     )
-    smoke.check(bool(settled), "clicking the card's own 允许这次 did not settle the approval")
+    smoke.check(bool(settled), "clicking the card's own Allow once did not settle the approval")
     # Put the tier back so a later scenario is not left asking.
     page.eval(
         "(function(){return fetch('/api/settings',{method:'POST',"

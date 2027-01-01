@@ -126,7 +126,7 @@ function claimPreparingSkeleton(evt) {
     // key, so the old `!== false` guard could never fire.
     rememberCardArgs(card, evt.args, argsCompleteOf(evt));
     // R24-A: the skeleton was built with NO arguments, so its row said
-    // "已执行" with nothing after it and "已编辑 {}" at the end. The
+    // "Ran" with nothing after it and "Edited {}" at the end. The
     // authoritative call carries the real arguments; the row is rebuilt with
     // the SAME renderer the replayed card uses. There is no second row
     // builder in this file - this path only feeds data.
@@ -526,7 +526,7 @@ function updateGroupHead(body) {
   const n = body.querySelectorAll(".tool-card").length;
   const label = head.querySelector(".tool-group-label");
   if (!label) return;
-  // v1.7.0: the header is a receipt of the whole run — "共执行 12 秒 · 5 个工具".
+  // v1.7.0: the header is a receipt of the whole run — "ran for 12s · 5 tools".
   const span = groupSpanMs(body);
   const dur = span == null ? "" : formatGroupDuration(span);
   // v1.0.68: a run made ONLY of sub-agent spawns reads as one thing, so it gets
@@ -537,7 +537,7 @@ function updateGroupHead(body) {
     setGroupHeadLabel(label, base, {});
     return;
   }
-  // v3.0 R6-A: the header is a SENTENCE — 思考 2 次，执行 3 条命令 — in a fixed
+  // v3.0 R6-A: the header is a SENTENCE — 2 thoughts, 3 commands — in a fixed
   // order (thinking, running, reading, editing, searching, other), comma-joined,
   // and WITHOUT a duration. The duration belongs to the turn receipt above; it
   // read as duplication when both said it.
@@ -683,7 +683,7 @@ function setGroupHeadLabel(label, template, values) {
 }
 
 // v3.0 R6-A: fill several phrases into one header, joined by the table's own
-// separator (，). Each phrase keeps its template (word order is language
+// separator (", "). Each phrase keeps its template (word order is language
 // specific) and its number still becomes a .tgh-num span, so it stays tabular.
 function setGroupHeadParts(label, parts) {
   const values = {};
@@ -783,8 +783,8 @@ function ensureGroupTicker() {
   }, 1000);
 }
 
-// v2.1: 运行 3s. Below one second the card keeps its plain "running" word, so
-// the row never flashes "运行 0s" the instant a call starts.
+// v2.1: 3s runtime. Below one second the card keeps its plain "running" word, so
+// the row never flashes "0s runtime" the instant a call starts.
 function tickRunningCard(card) {
   const sub = card.querySelector(".tool-sub");
   if (!sub) return;
@@ -928,7 +928,7 @@ function handleToolFinished(evt) {
     CloseToolCard.finishApproval(card, evt.status || "");
   }
   subEl.classList.remove("running", "waiting");
-  // v2.1: a command reports its exit code ("✓ 0 · 4ms" / "✗ 退出码 1"); the
+  // v2.1: a command reports its exit code ("✓ 0 · 4ms" / "✗ exit code 1"); the
   // failure's FIRST error line becomes the row's tooltip. Both strings come
   // from the one builder in tool_card.js, so a live row and a replayed row of
   // the same call read identically.
@@ -958,8 +958,8 @@ function handleToolFinished(evt) {
   // streaming/provisional text once; a repeated terminal event is a no-op.
   if (evt.error || evt.output || (evt.images && evt.images.length)) out.textContent = "";
   if (evt.error) {
-    // v3.0 R7-A: 输出 must say what the call returned even when it failed — the
-    // raw error is the OUTPUT of a failed call, and the 建议 section explains it.
+    // v3.0 R7-A: Output must say what the call returned even when it failed — the
+    // raw error is the OUTPUT of a failed call, and the Advice section explains it.
     // Leaving it blank made a failed card look like a call with no result.
     out.textContent = t("tool.errorPrefix", { msg: evt.error });
     // v2.0: lead with what to do next; the raw runtime string folds into a
@@ -1022,7 +1022,7 @@ function handleToolFinished(evt) {
   else if (card.removeAttribute) card.removeAttribute("data-tool-result");
   // R24-A: the finished row is rebuilt with the SAME renderer - the verb, the
   // object and, for a failure, the reason, all on ONE line. The old path
-  // added a status block and a "返回 done" line UNDER the row; a live turn
+  // added a status block and a "returned done" line UNDER the row; a live turn
   // showed three blocks per call and 88 pixels where the replayed row is 22.
   if (typeof CloseToolCard !== "undefined" && typeof CloseToolCard.updateRow === "function") {
     CloseToolCard.updateRow(document, card,
@@ -1049,7 +1049,7 @@ function failureReasonOf(evt) {
   if (evt.error) {
     // v3.1.1: strip the "Error:" prefix exactly as failureReason() does, so a
     // live card and a replayed/CLI row of the same failed call read the same
-    // sentence instead of "失败：Error: …". An exec exit line is localized
+    // sentence instead of "Failed: Error: …". An exec exit line is localized
     // through the shared table too, never left as raw exit_code=7.
     var first = String(evt.error).split(/\r?\n/)[0].replace(/^error:\s*/i, "").trim();
     var ex = /^exit_code\s*=\s*(-?\d+)/i.exec(first);
@@ -1070,7 +1070,7 @@ function failureReasonOf(evt) {
   return "";
 }
 
-// R24-A: the "↳ ✓ {args} [copy]" block and the "∟ 返回 done" line are
+// R24-A: the "↳ ✓ {args} [copy]" block and the "∟ returned done" line are
 // GONE. The row is the record: the verb, the object and - for a failure - the
 // reason. The arguments, the output and the duration live behind the ONE
 // chevron, which is what the replayed row does.
@@ -1184,7 +1184,7 @@ function handleToolFileChanges(evt) {
     if (c.diff_note) {
       const note = document.createElement("span");
       note.className = "tool-file-note";
-      note.textContent = typeof t === "function" ? t("tool.diffNotCounted", { note: c.diff_note }) : "未计数：" + c.diff_note;
+      note.textContent = typeof t === "function" ? t("tool.diffNotCounted", { note: c.diff_note }) : "Not counted: " + c.diff_note;
       row.appendChild(note);
     }
     toolDetailHost(card).appendChild(row);
@@ -1486,13 +1486,13 @@ function ctxPressurePercent(used, total) {
 
 function ctxPressureText(evt) {
   function tr(k, v, fb) { return typeof t === "function" ? t(k, v) : fb; }
-  if (evt.pressure === "compact") return tr("ctx.pressure.compact", null, "正在压缩上下文…");
-  if (evt.pressure === "reset") return tr("ctx.pressure.reset", null, "上下文已换新窗口");
+  if (evt.pressure === "compact") return tr("ctx.pressure.compact", null, "Compacting context…");
+  if (evt.pressure === "reset") return tr("ctx.pressure.reset", null, "Switched to a new context window");
   var pct = ctxPressurePercent(evt.used, evt.window);
-  if (pct == null) return tr("ctx.pressure.near", null, "上下文接近上限");
+  if (pct == null) return tr("ctx.pressure.near", null, "Context is near its limit");
   var used = ctxPressureNum(evt.used);
   var win = ctxPressureNum(evt.window);
-  return tr("ctx.pressure.used", { used: used, window: win, pct: pct }, "上下文已用 " + used + " / " + win + "（" + pct + "%）");
+  return tr("ctx.pressure.used", { used: used, window: win, pct: pct }, "Context " + used + " / " + win + " (" + pct + "%)");
 }
 
 function ensureCtxPressureEl() {
@@ -1507,7 +1507,7 @@ function ensureCtxPressureEl() {
   var close = document.createElement("button");
   close.type = "button";
   close.className = "ctx-pressure-close";
-  close.setAttribute("aria-label", typeof t === "function" ? t("title.close") : "关闭");
+  close.setAttribute("aria-label", typeof t === "function" ? t("title.close") : "Close");
   close.textContent = "×";
   close.addEventListener("click", function () { ctxPressureHide(box); });
   box.appendChild(close);
@@ -1576,15 +1576,15 @@ function paintCtxCompacted(row) {
   var line = row.querySelector(".ctx-compacted-line");
   if (line) {
     if (step > 0 || reclaimed) {
-      // "第 N 步" leads when the core reported one. A compaction in a 200-step
+      // "Step N" leads when the core reported one. A compaction in a 200-step
       // turn is only checkable if the row says WHERE it happened and how much
       // it took out.
-      var where = step > 0 ? tr("ctx.compact.stepLead", { step: step }, "第 " + step + " 步 · ") : "";
-      var howMuch = reclaimed ? tr("ctx.compact.reclaimed", { tokens: reclaimed }, "已压缩 " + reclaimed + "，") : "";
-      line.textContent = tr("ctx.compact.line.step", { where: where, how: howMuch, kept: kept, dropped: dropped }, where + howMuch + "保留 " + kept + " 条，丢弃 " + dropped + " 条");
+      var where = step > 0 ? tr("ctx.compact.stepLead", { step: step }, "Step " + step + " · ") : "";
+      var howMuch = reclaimed ? tr("ctx.compact.reclaimed", { tokens: reclaimed }, "Compacted " + reclaimed + ", ") : "";
+      line.textContent = tr("ctx.compact.line.step", { where: where, how: howMuch, kept: kept, dropped: dropped }, where + howMuch + "kept " + kept + ", dropped " + dropped);
     } else {
       // An event from a core that predates R11-B3: unchanged wording.
-      line.textContent = tr("ctx.compact.line.plain", { summarized: summarized, kept: kept, dropped: dropped }, "已压缩 " + summarized + " 条历史（保留 " + kept + " 条，丢弃 " + dropped + " 条）");
+      line.textContent = tr("ctx.compact.line.plain", { summarized: summarized, kept: kept, dropped: dropped }, "Compacted " + summarized + " messages (kept " + kept + ", dropped " + dropped + ")");
     }
   }
   var more = row.querySelector(".ctx-compacted-more");
@@ -1604,25 +1604,25 @@ function paintCtxCompacted(row) {
     more.appendChild(r);
   }
   if (step > 0) {
-    addRow(tr("ctx.compact.row.step", null, "第几步"),
-      tr("ctx.compact.step", { step: step }, "第 " + step + " 步"));
+    addRow(tr("ctx.compact.row.step", null, "Step"),
+      tr("ctx.compact.step", { step: step }, "Step " + step));
   }
   if (reclaimed) {
-    addRow(tr("ctx.compact.row.reclaimed", null, "压缩掉"), reclaimed);
+    addRow(tr("ctx.compact.row.reclaimed", null, "Reclaimed"), reclaimed);
     var keptTokens = ctxCompactTokens(row.dataset.tokensAfter);
-    addRow(tr("ctx.compact.row.kept", null, "保留"), tr("ctx.compact.keptTokens", { tokens: keptTokens, kept: kept }, keptTokens + " / " + kept + " 条"));
+    addRow(tr("ctx.compact.row.kept", null, "Kept"), tr("ctx.compact.keptTokens", { tokens: keptTokens, kept: kept }, keptTokens + " / " + kept + " kept"));
   } else {
-    addRow(tr("ctx.compact.row.kept", null, "保留"),
-      tr("ctx.compact.keptCount", { kept: kept }, kept + " 条"));
+    addRow(tr("ctx.compact.row.kept", null, "Kept"),
+      tr("ctx.compact.keptCount", { kept: kept }, kept + " kept"));
   }
-  addRow(tr("ctx.compact.row.summarized", null, "已摘要"),
-    tr("ctx.compact.count", { n: summarized }, summarized + " 条"));
-  addRow(tr("ctx.compact.row.dropped", null, "丢弃"),
-    tr("ctx.compact.count", { n: dropped }, dropped + " 条"));
-  addRow(tr("ctx.compact.row.mode", null, "方式"),
+  addRow(tr("ctx.compact.row.summarized", null, "Summarized"),
+    tr("ctx.compact.count", { n: summarized }, summarized + " items"));
+  addRow(tr("ctx.compact.row.dropped", null, "Dropped"),
+    tr("ctx.compact.count", { n: dropped }, dropped + " items"));
+  addRow(tr("ctx.compact.row.mode", null, "Mode"),
     row.dataset.reason === "manual"
-      ? tr("ctx.compact.mode.manual", null, "手动")
-      : tr("ctx.compact.mode.auto", null, "自动"));
+      ? tr("ctx.compact.mode.manual", null, "Manual")
+      : tr("ctx.compact.mode.auto", null, "Automatic"));
 }
 
 function renderContextCompacted(evt) {
@@ -1640,7 +1640,7 @@ function renderContextCompacted(evt) {
   var reclaimed = before > after ? before - after : 0;
 
   // Adjacent compactions are ONE row: a long turn can compact three times, and
-  // three "已压缩 4 条" lines say less than one "已压缩 12 条".
+  // three "Compacted 4 messages" lines say less than one "Compacted 12 messages".
   var last = null;
   if (messageListEl.childNodes && messageListEl.childNodes.length) {
     last = messageListEl.childNodes[messageListEl.childNodes.length - 1];
@@ -1711,40 +1711,40 @@ function failureLimitText(secs) {
   var n = Number(secs);
   if (!isFinite(n) || n <= 0) return "";
   if (n >= 60 && n % 60 === 0) {
-    return tr("failure.limit.minutes", { n: n / 60 }, (n / 60) + " 分钟");
+    return tr("failure.limit.minutes", { n: n / 60 }, (n / 60) + " min");
   }
   if (n >= 60) {
-    return tr("failure.limit.minSec", { m: Math.floor(n / 60), s: n % 60 }, Math.floor(n / 60) + " 分 " + (n % 60) + " 秒");
+    return tr("failure.limit.minSec", { m: Math.floor(n / 60), s: n % 60 }, Math.floor(n / 60) + " min " + (n % 60) + " s");
   }
-  return tr("failure.limit.seconds", { n: n }, n + " 秒");
+  return tr("failure.limit.seconds", { n: n }, n + " s");
 }
 
 function failureSuggestion(stage, terminal, limitSecs) {
   function tr(k, v, fb) { return typeof t === "function" ? t(k, v) : fb; }
   var term = String(terminal || "");
-  if (term === "cancelled") return tr("failure.cancelled", null, "已停止。");
+  if (term === "cancelled") return tr("failure.cancelled", null, "Stopped.");
   if (term === "failed") {
     if (stage === "timeout") {
       var limit = failureLimitText(limitSecs);
-      var where = tr("failure.timeout.where", null, "或在 设置 → 安全 里把「回合时长上限」调大");
+      var where = tr("failure.timeout.where", null, "or raise Turn time limit in Settings → Safety");
       return limit
-        ? tr("failure.timeout.limit", { limit: limit, where: where }, "已到回合时长上限（" + limit + "），发「继续」接着做，" + where + "。")
-        : tr("failure.timeout.nolimit", null, "已到回合时长上限，发「继续」接着做，" + where + "。");
+        ? tr("failure.timeout.limit", { limit: limit, where: where }, "The turn reached its time limit (" + limit + "). Say \"continue\" to keep going, " + where + ".")
+        : tr("failure.timeout.nolimit", null, "The turn reached its time limit. Say \"continue\" to keep going, " + where + ".");
     }
-    var why = stage === "provider" ? tr("failure.why.provider", null, "模型端点拒绝了这次请求")
-      : stage === "window" ? tr("failure.why.window", null, "上下文窗口装不下这一次请求")
-      : stage === "tool" ? tr("failure.why.tool", null, "某个工具在运行中崩溃了")
-      : stage === "write" ? tr("failure.why.write", null, "写文件被系统拒绝了")
-      : stage === "loop" ? tr("failure.why.loop", null, "这一轮以未识别的状态收尾")
-      : tr("failure.why.unknown", null, "这一轮异常中止");
-    return tr("failure.failed", { why: why }, "失败：" + why + "。看详情里的原文，修好后再试一次。");
+    var why = stage === "provider" ? tr("failure.why.provider", null, "the model endpoint rejected this request")
+      : stage === "window" ? tr("failure.why.window", null, "the context window cannot fit this request")
+      : stage === "tool" ? tr("failure.why.tool", null, "a tool crashed while running")
+      : stage === "write" ? tr("failure.why.write", null, "the system refused the file write")
+      : stage === "loop" ? tr("failure.why.loop", null, "the turn ended in an unrecognised state")
+      : tr("failure.why.unknown", null, "the turn aborted unexpectedly");
+    return tr("failure.failed", { why: why }, "Failed: " + why + ". Check the raw error under Details, fix it, then try again.");
   }
-  if (stage === "provider") return tr("failure.stage.provider", null, "模型端点拒绝了这次请求：检查设置里的 key、模型名与余额，或换一个模型重试。");
-  if (stage === "window") return tr("failure.stage.window", null, "上下文窗口装不下这一次请求：换一个窗口更大的模型，或在设置里减少工具面。");
-  if (stage === "tool") return tr("failure.stage.tool", null, "某个工具在运行中崩溃了：看详情里的原文，换一种做法或跳过这一步。");
-  if (stage === "write") return tr("failure.stage.write", null, "写文件被系统拒绝了：目标目录可能只读或没有权限，换一个路径再试。");
-  if (stage === "loop") return tr("failure.stage.loop", null, "这一轮以未识别的状态收尾：看详情里的原始值，这本身是个待修的 bug。");
-  return tr("failure.stage.unknown", null, "这一轮异常中止：看详情里的原文，重试一次或换模型。");
+  if (stage === "provider") return tr("failure.stage.provider", null, "The model endpoint rejected this request: check the key, model name and balance in Settings, or switch models and retry.");
+  if (stage === "window") return tr("failure.stage.window", null, "The context window cannot fit this request: switch to a model with a larger window, or reduce the tool surface in Settings.");
+  if (stage === "tool") return tr("failure.stage.tool", null, "A tool crashed while running: check the raw error under Details, try another approach, or skip this step.");
+  if (stage === "write") return tr("failure.stage.write", null, "The system refused the file write: the target directory may be read-only or lack permission. Try another path.");
+  if (stage === "loop") return tr("failure.stage.loop", null, "The turn ended in an unrecognised state: check the raw value under Details - this is a bug to fix.");
+  return tr("failure.stage.unknown", null, "The turn aborted: check the raw error under Details, retry once, or switch models.");
 }
 
 function outcomeAction(label, onClick) {
@@ -1763,7 +1763,7 @@ function outcomeAction(label, onClick) {
 //
 // The live event draws a full card; after a reload that card is gone because it
 // was never part of the transcript. This renders the SAME verdict from the row
-// the runtime now writes, as one compact line, so 本轮 · 失败 survives a refresh
+// the runtime now writes, as one compact line, so "Turn · Failed" survives a refresh
 // and a restart.
 function renderPersistedOutcome(evt, host) {
   if (!evt || !host) return null;
@@ -1775,7 +1775,7 @@ function renderPersistedOutcome(evt, host) {
   line.setAttribute("data-terminal", String(evt.terminal));
   var cause = typeof evt.cause === "string" ? evt.cause.trim() : "";
   var reason = typeof evt.downgrade_reason === "string" ? evt.downgrade_reason.trim() : "";
-  var text = tr("outcome.roundPrefix", null, "本轮 · ") + String(spec.label).replace(/^\u672c\u8f6e · /, "");
+  var text = tr("outcome.roundPrefix", null, "Turn · ") + String(spec.label).replace(/^\u672c\u8f6e · /, "");
   if (cause || reason) text += " · " + (cause || reason);
   line.textContent = text;
   if (evt.stage || evt.suggestion) {
@@ -1787,13 +1787,13 @@ function renderPersistedOutcome(evt, host) {
 
 function outcomeSpec(terminal) {
   function tr(k, v, fb) { return typeof t === "function" ? t(k, v) : fb; }
-  if (terminal === "done") return { label: tr("outcome.done", null, "完成"), mark: "✓", tone: "ok", open: false };
-  if (terminal === "needs_input") return { label: tr("outcome.needs_input", null, "需要你确认"), mark: "?", tone: "warn", open: true };
-  if (terminal === "blocked") return { label: tr("outcome.blocked", null, "卡住了"), mark: "!", tone: "err", open: true };
-  if (terminal === "cancelled") return { label: tr("outcome.cancelled", null, "已取消"), mark: "–", tone: "muted", open: false };
+  if (terminal === "done") return { label: tr("outcome.done", null, "Done"), mark: "✓", tone: "ok", open: false };
+  if (terminal === "needs_input") return { label: tr("outcome.needs_input", null, "Needs your confirmation"), mark: "?", tone: "warn", open: true };
+  if (terminal === "blocked") return { label: tr("outcome.blocked", null, "Blocked"), mark: "!", tone: "err", open: true };
+  if (terminal === "cancelled") return { label: tr("outcome.cancelled", null, "Cancelled"), mark: "–", tone: "muted", open: false };
   // v3.0 R3-B: a broken turn gets its own line. Before this the enum had no
-  // failure state, so a 401 or a tool panic reached the transcript as 完成.
-  if (terminal === "failed") return { label: tr("outcome.failed", null, "本轮 · 失败"), mark: "✗", tone: "err", open: true };
+  // failure state, so a 401 or a tool panic reached the transcript as Done.
+  if (terminal === "failed") return { label: tr("outcome.failed", null, "Turn · Failed"), mark: "✗", tone: "err", open: true };
   return null;
 }
 
@@ -1818,7 +1818,7 @@ function turnOutcomeOpen(card, open) {
 // nodes.
 //
 // v1.1.9: every list here is bounded. The command section previews the first
-// six rows behind "显示全部 N 条" and the section itself is a fixed-height
+// six rows behind "Show all N" and the section itself is a fixed-height
 // scroller (240px, style.css), so opening the card — or expanding the list —
 // never makes the page taller than it was.
 function paintOutcomeEvidence(body, evidence, terminal) {
@@ -1897,7 +1897,7 @@ function paintOutcomeEvidence(body, evidence, terminal) {
       fsec.appendChild(frow);
     }
     if (fileRows.length > OUTCOME_SCROLL_FILES) fsec.classList.add("is-capped");
-    setSectionTitle(fsec, tr("outcome.files", { n: fileRows.length }, "改动的文件 (" + fileRows.length + ")"));
+    setSectionTitle(fsec, tr("outcome.files", { n: fileRows.length }, "Changed files (" + fileRows.length + ")"));
   }
 
   if (cmdRows.length) {
@@ -1920,7 +1920,7 @@ function paintOutcomeEvidence(body, evidence, terminal) {
       var codeEl = document.createElement("span");
       codeEl.className = "turn-outcome-exit" + (failed ? " turn-outcome-exit-fail" : "");
       codeEl.textContent = (hasExit ? "exit " + Math.round(c.exit_code) : "exit ?") +
-        (c.skipped === true ? tr("outcome.skippedSuffix", null, " · 跳过") : "");
+        (c.skipped === true ? tr("outcome.skippedSuffix", null, " · skipped") : "");
       crow.appendChild(codeEl);
       csec.appendChild(crow);
     }
@@ -1931,18 +1931,18 @@ function paintOutcomeEvidence(body, evidence, terminal) {
       more.type = "button";
       more.className = "turn-outcome-more";
       more.setAttribute("aria-expanded", "false");
-      more.textContent = tr("outcome.showAll", { n: cmdRows.length }, "显示全部 " + cmdRows.length + " 条");
+      more.textContent = tr("outcome.showAll", { n: cmdRows.length }, "Show all " + cmdRows.length);
       more.addEventListener("click", function () {
         var open = !csec.classList.contains("expanded");
         csec.classList.toggle("expanded", open);
         more.setAttribute("aria-expanded", open ? "true" : "false");
         more.textContent = open
-          ? tr("outcome.collapse", null, "收起")
-          : tr("outcome.showAll", { n: cmdRows.length }, "显示全部 " + cmdRows.length + " 条");
+          ? tr("outcome.collapse", null, "Collapse")
+          : tr("outcome.showAll", { n: cmdRows.length }, "Show all " + cmdRows.length);
       });
       csec.appendChild(more);
     }
-    setSectionTitle(csec, tr("outcome.commands", { n: cmdRows.length }, "运行过的命令 (" + cmdRows.length + ")"));
+    setSectionTitle(csec, tr("outcome.commands", { n: cmdRows.length }, "Commands run (" + cmdRows.length + ")"));
   }
 
   if (notes.length) {
@@ -1955,8 +1955,8 @@ function paintOutcomeEvidence(body, evidence, terminal) {
       nsec.appendChild(noteEl);
     }
     setSectionTitle(nsec, terminal === "blocked"
-      ? tr("outcome.stopPoint", null, "卡点")
-      : tr("outcome.notes", null, "备注"));
+      ? tr("outcome.stopPoint", null, "Stop point")
+      : tr("outcome.notes", null, "Notes"));
   }
 }
 
@@ -2037,14 +2037,14 @@ function renderTurnOutcome(evt) {
     body.appendChild(hint);
     var actions = document.createElement("div");
     actions.className = "turn-outcome-actions";
-    actions.appendChild(outcomeAction((typeof t === "function" ? t("outcome.action.retry") : "重试"), function () {
+    actions.appendChild(outcomeAction((typeof t === "function" ? t("outcome.action.retry") : "Retry"), function () {
       if (typeof startEdit === "function") startEdit();
     }));
-    actions.appendChild(outcomeAction((typeof t === "function" ? t("outcome.action.switchModel") : "换模型"), function () {
+    actions.appendChild(outcomeAction((typeof t === "function" ? t("outcome.action.switchModel") : "Switch model"), function () {
       var chip = document.getElementById("profile-chip");
       if (chip) chip.click();
     }));
-    actions.appendChild(outcomeAction((typeof t === "function" ? t("outcome.action.details") : "看详情"), function () {
+    actions.appendChild(outcomeAction((typeof t === "function" ? t("outcome.action.details") : "Details"), function () {
       card.classList.toggle("open");
       card.classList.toggle("collapsed");
     }));
@@ -2398,7 +2398,7 @@ function syncPlanLightsFromTodos(items) {
 
 // ===== v2.0: the plan strip =====
 // A todo_write can carry a seven-item plan; printing it as a card pushes the
-// answer off screen. One line says how far the plan got ("计划 · 3/7 完成") and
+// answer off screen. One line says how far the plan got ("Plan · 3/7 done") and
 // the list is one click away. The strip is rewritten in place on every update
 // of the same turn, so a turn can never grow a second one.
 var planStripEl = null;
@@ -2829,6 +2829,9 @@ function performChat(input, mode, preAttachments, sentBubble, sentAttachments) {
     if (!currentSessionId && data.session_id) {
       currentSessionId = data.session_id;
       syncSessionPanels(currentSessionId);
+      if (window.CruiseMode && typeof window.CruiseMode.setSession === "function") {
+        try { window.CruiseMode.setSession(currentSessionId); } catch (e) {}
+      }
     }
     const boundSession = data.session_id || ownerSession || "";
     if (typeof bindTaskSession === "function") bindTaskSession(serverTaskId, boundSession);

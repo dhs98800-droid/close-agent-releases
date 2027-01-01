@@ -25,67 +25,35 @@ window.addEventListener("unhandledrejection", function (e) {
   try { softFail("unhandled-rejection", e.reason); } catch (e3) {}
 });
 
-// UI_STRINGS is declared in web/i18n-core.js, loaded before this slice.
-
-// v3.2: nine UI locales. Order is the locale registry; en is the source of
-// every key and the final fallback, zh is the complete second catalog, and
-// ja/ko/de/fr/es/pt/ru ship translated core slices (web/i18n/<code>.js) that
-// overlay onto UI_STRINGS. Missing keys fall back to English in t().
-const UI_LANGS = ["en", "zh", "ja", "ko", "de", "fr", "es", "pt", "ru"];
-const UI_LANG_TAGS = { en: "en", zh: "zh-CN", ja: "ja", ko: "ko", de: "de", fr: "fr", es: "es", pt: "pt", ru: "ru" };
-function normalizeUiLang(raw) {
-  const s = String(raw || "").toLowerCase().replace("_", "-");
-  if (!s) return "en";
-  const head = s.split("-")[0];
-  if (UI_LANGS.indexOf(head) >= 0) return head;
-  // Legacy two-language behavior kept as an explicit branch so zh-CN/zh-TW
-  // always resolve to zh even if a region subtag looks unusual.
-  if (s.indexOf("zh") === 0) return "zh";
-  return "en";
+// v5.3.1: one built-in language - English. The English dictionary is the
+// file web/lang/en.json (schema v1, docs/i18n.md); the server merges the active
+// user dictionary over it and /api/i18n/bootstrap returns the effective
+// strings for this page. Tests may preset UI_STRINGS.en before loading this
+// slice; missing keys always fall back to the English value or the caller's
+// default, and placeholders are substituted literally.
+var UI_STRINGS = (typeof UI_STRINGS !== "undefined" && UI_STRINGS && UI_STRINGS.en) ? UI_STRINGS : { en: {} };
+var UI_LANG_TAGS = { en: "en" };
+function normalizeUiLang(_raw) { return "en"; }
+function detectUiLang() { return "en"; }
+var currentLang = "en";
+function setUiLang(_code) { currentLang = "en"; applyLang(); return "en"; }
+function applyI18nBootstrap(data) {
+  // Accept either { strings: {...} } (the bootstrap API) or a raw dictionary
+  // file { schema, locale, name, strings }. The strings map is already the
+  // effective view: custom dictionary values with English fallback for keys
+  // the custom dictionary does not define.
+  if (data && data.strings && typeof data.strings === "object") {
+    UI_STRINGS = { en: data.strings };
+  }
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.setAttribute("lang", "en");
+  }
 }
-function detectUiLang() {
-  try {
-    const q = String((window.location && window.location.search) || "").match(/[?&]lang=([A-Za-z_-]+)/);
-    if (q) return normalizeUiLang(q[1]);
-  } catch (e) {}
-  try {
-    const saved = window.localStorage ? window.localStorage.getItem("close.uiLang") : "";
-    if (saved && UI_LANGS.indexOf(saved) >= 0) return saved;
-  } catch (e) {}
-  try {
-    const list = (navigator.languages && navigator.languages.length)
-      ? navigator.languages
-      : [navigator.language || navigator.userLanguage || "en"];
-    for (let i = 0; i < list.length; i += 1) {
-      const code = normalizeUiLang(list[i]);
-      // Keep the first supported language the user prefers; English is the
-      // registry default, so only accept it when the browser actually asks for en.
-      if (code !== "en" || String(list[i]).toLowerCase().indexOf("en") === 0) return code;
-    }
-  } catch (e) {}
-  return "en";
-}
-let currentLang = detectUiLang();
-function setUiLang(code) {
-  const next = normalizeUiLang(code);
-  currentLang = next;
-  try { if (window.localStorage) window.localStorage.setItem("close.uiLang", next); } catch (e) {}
-  applyLang();
-  return next;
-}
-window.CloseUiLang = {
-  supported: UI_LANGS.slice(),
-  get: function () { return currentLang; },
-  set: setUiLang,
-  detect: detectUiLang,
-  normalize: normalizeUiLang
-};
 function t(key, vars) {
-  const dict = UI_STRINGS[currentLang] || UI_STRINGS.en;
+  const dict = UI_STRINGS.en || {};
   let s;
   if (dict[key] !== undefined) s = dict[key];
-  else if (UI_STRINGS.en[key] !== undefined) s = UI_STRINGS.en[key];
-  // workspace.js calls t("key", "Fallback") — a string second argument is a
+  // workspace.js calls t("key", "Fallback") - a string second argument is a
   // DEFAULT, not interpolation vars. Without this, an untranslated key rendered
   // its raw name (e.g. "ws.retry") instead of the fallback.
   else if (typeof vars === "string") s = vars;
@@ -117,10 +85,7 @@ function applyLang() {
     el.setAttribute("aria-label", t(key));
   });
   document.title = t("app.title");
-  // v1.0.129: the document language must follow the UI language. It used to be
-  // pinned to "en" by index.html, so a Chinese UI still asked the engine for
-  // English fonts/hyphenation.
-  document.documentElement.setAttribute("lang", UI_LANG_TAGS[currentLang] || "en");
+  document.documentElement.setAttribute("lang", "en");
   refreshDynamicStrings();
   // v4.0.0 QA (F2): entries that build their own DOM at startup (the sidebar IA)
   // used to keep the old language after a switch. Rebuild them here and tell
@@ -137,6 +102,15 @@ function applyLang() {
   } catch (e2) {}
   updateSendBtn();
 }
+window.CloseUiLang = {
+  supported: ["en"],
+  get: function () { return "en"; },
+  set: setUiLang,
+  detect: detectUiLang,
+  normalize: normalizeUiLang,
+  apply: applyLang,
+  refresh: function () { return loadI18nDictionary(true); }
+};
 // --- DOM refs (P10 index.html) ---
 const statusTextEl = document.getElementById("status-text");
 const menuBtn = document.getElementById("menu-btn");
@@ -431,6 +405,47 @@ if (!API_TOKEN && window.location && window.location.hash) {
 function apiUrl(path) {
   return API_BASE + path;
 }
+// v5.3.1: load the effective dictionary (English + active user dictionary)
+// before later slices evaluate. Synchronous on purpose: the whole UI renders
+// its data-i18n bindings at script load, so the dictionary must be in hand
+// first. Tests run without XMLHttpRequest and preset UI_STRINGS.en instead.
+function loadI18nDictionary(asyncMode) {
+  if (typeof XMLHttpRequest === "undefined") {
+    if (asyncMode && typeof fetch === "function") {
+      return fetch(apiUrl("/api/i18n/bootstrap")).then(function (r) {
+        return r.ok ? r.json() : null;
+      }).then(function (d) {
+        if (d) { applyI18nBootstrap(d); applyLang(); }
+        return d;
+      }).catch(function () { return null; });
+    }
+    return false;
+  }
+  try {
+    var xhr = new XMLHttpRequest();
+    xhr.open(asyncMode ? "GET" : "GET", apiUrl("/api/i18n/bootstrap"), asyncMode ? true : false);
+    if (API_TOKEN) xhr.setRequestHeader("Authorization", "Bearer " + API_TOKEN);
+    if (asyncMode) {
+      xhr.onload = function () {
+        try {
+          if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+            applyI18nBootstrap(JSON.parse(xhr.responseText));
+            applyLang();
+          }
+        } catch (e) {}
+      };
+      xhr.send(null);
+      return true;
+    }
+    xhr.send(null);
+    if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+      applyI18nBootstrap(JSON.parse(xhr.responseText));
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+loadI18nDictionary(false);
 // v4.0.0 QA (F4): a fetch/SSE torn down because the page is unloading (reload,
 // navigation, tab close) or hidden is not a product failure. Track the unload
 // edge once so the fetch wrapper and the SSE reconnect loop agree on it.
@@ -851,7 +866,7 @@ function inlineImagePaths(html) {
 // collapsed card. The link opens its own session without leaving the chat.
 function closeFoldHtml(text) {
   const lines = String(text).split("\n");
-  const head = (lines[0] || "").replace("[Close task finished]", "").replace("[Close 任务完成]", "").trim() || t("close.task.done");
+  const head = (lines[0] || "").replace("[Close task finished]", "").replace("[Close \u4efb\u52a1\u5b8c\u6210]", "").trim() || t("close.task.done");
   let session = "";
   let bodyStart = -1;
   for (let i = 1; i < lines.length; i += 1) {
@@ -872,7 +887,7 @@ function closeFoldHtml(text) {
 function renderMarkdown(text) {
   if (!text) return "";
   const foldHead = String(text).trimStart();
-  if (foldHead.indexOf("[Close task finished]") === 0 || foldHead.indexOf("[Close 任务完成]") === 0) return closeFoldHtml(text);
+  if (foldHead.indexOf("[Close task finished]") === 0 || foldHead.indexOf("[Close \u4efb\u52a1\u5b8c\u6210]") === 0) return closeFoldHtml(text);
   // v3.0 (#14): pull ```chart fences out before markdown parsing and put them
   // back after sanitising. The chart markup is generated locally (chart-block.js),
   // so it must not go through the sanitizer that strips <style> and inline style.

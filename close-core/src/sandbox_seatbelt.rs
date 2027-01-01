@@ -979,16 +979,16 @@ mod tests {
     fn a_path_with_spaces_and_unicode_survives_generation() {
         let spec = ProfileSpec::new(
             Tier::WorkspaceWrite,
-            "/tmp/close seatbelt/仓库 with space",
-            "/tmp/close seatbelt/数据",
+            "/tmp/close seatbelt/\u{4ed3}\u{5e93} with space",
+            "/tmp/close seatbelt/\u{6570}\u{636e}",
         );
         let text = text_of(&spec);
         assert!(
-            text.contains("(subpath \"/tmp/close seatbelt/仓库 with space\")"),
+            text.contains("(subpath \"/tmp/close seatbelt/\u{4ed3}\u{5e93} with space\")"),
             "{text}"
         );
-        assert!(allows_write(&text, Path::new("/tmp/close seatbelt/仓库 with space/a b.rs")).unwrap());
-        assert!(!allows_write(&text, Path::new("/tmp/close seatbelt/数据/close.db")).unwrap());
+        assert!(allows_write(&text, Path::new("/tmp/close seatbelt/\u{4ed3}\u{5e93} with space/a b.rs")).unwrap());
+        assert!(!allows_write(&text, Path::new("/tmp/close seatbelt/\u{6570}\u{636e}/close.db")).unwrap());
     }
 
     #[test]

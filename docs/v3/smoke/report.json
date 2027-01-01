@@ -95,7 +95,7 @@
       "notes": [
         "line present",
         "max_tokens seen by the stub=[None, 32]",
-        "outcome={'label': 'turn-outcome tone-warn open', 'text': '?\\n需要你确认\\n›\\n备注\\noutput kept being truncated by the token limit; the automatic continuation cap was reached\\nthe last reply w'}"
+        "outcome={'label': 'turn-outcome tone-warn open', 'text': '?\\nNeeds your confirmation\\n›\\nNote\\noutput kept being truncated by the token limit; the automatic continuation cap was reached\\nthe last reply w'}"
       ],
       "shot": "docs/v3/smoke/08-truncation.png"
     },

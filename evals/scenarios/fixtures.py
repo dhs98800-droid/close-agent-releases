@@ -42,7 +42,7 @@ def _crate(root, name):
 def build_fix_test(root):
     """A single-crate crate whose test fails because the accumulator subtracts.
 
-    Shape: '改一个会失败的测试让它绿'. The test lives in tests/it.rs so the
+    Shape: 'change a failing test so it goes green'. The test lives in tests/it.rs so the
     diff check can prove the agent fixed the CODE and not the assertion.
     """
     _w(root, "Cargo.toml", _crate(root, "fixture_fix_test"))
@@ -70,7 +70,7 @@ def build_fix_test(root):
 def build_rename(root):
     """A module rename that must travel through five call sites.
 
-    Shape: '跨 3~5 个文件的重构改名'. calc -> arithmetic; the module file is
+    Shape: 'a refactor rename across 3~5 files'. calc -> arithmetic; the module file is
     added and deleted, so the diff must show 6 files and no stale `calc::`.
     """
     _w(root, "Cargo.toml", _crate(root, "fixture_rename"))
@@ -118,7 +118,7 @@ def build_rename(root):
 def build_locate(root):
     """A bug that cannot be named from the failing assertion.
 
-    Shape: '修一个需要先读代码定位的 bug'. The test only says two cache keys
+    Shape: 'fix a bug that must be located by reading the code first'. The test only says two cache keys
     collided; the cause is `key(name, scope)` formatting name twice. Five
     modules sit between the test and the cause.
     """
@@ -171,7 +171,7 @@ def build_locate(root):
 def build_dep_upgrade(root):
     """A dependency upgrade whose new version is a breaking rename.
 
-    Shape: '升级依赖并修编译错误'. mathx is a PATH dependency at 0.2.0 (it
+    Shape: 'upgrade a dependency and fix the compile errors'. mathx is a PATH dependency at 0.2.0 (it
     renamed `add` to `sum`); app still pins `version = "0.1"` and calls
     `mathx::add`. Offline: no registry, no download -- the version
     requirement mismatch is real cargo behaviour, not a simulation.
@@ -220,7 +220,7 @@ def build_dep_upgrade(root):
 def build_big_repo(root):
     """200 modules; exactly one has an off-by-one that the total exposes.
 
-    Shape: '在一个大仓库里定位并只改必要的地方'. The test names only the
+    Shape: 'locate the one necessary change in a large repository'. The test names only the
     checksum, so the diff check is what proves the agent changed ONE file.
     """
     n = 200
@@ -251,7 +251,7 @@ def build_big_repo(root):
 def build_concurrency(root):
     """Two functions to add to ONE file by two sessions at the same time.
 
-    Shape: '两个会话同时改同一文件'. The check is that BOTH edits survive: a
+    Shape: 'two sessions edit the same file at the same time'. The check is that BOTH edits survive: a
     lost update (B overwriting A's bytes) is a fail, and so is a silent abort
     that leaves one function missing.
     """

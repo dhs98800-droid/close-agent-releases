@@ -84,9 +84,34 @@ pub fn truncations_dir() -> PathBuf {
 /// truncated preview. Otherwise return the output unchanged.
 ///
 /// P25 task 3: the preview is a head+tail sample (first 25 + last 25 lines,
-/// each line clipped at 240 chars) so the model can see how the output ENDS —
+/// each line clipped at 240 chars) so the model can see how the output ENDS -
 /// the exact place errors usually live.
+///
+/// v5.3.1: this legacy entry point does not know which tool produced the
+/// output, so it keeps the old behaviour (truncations file only). Runtime call
+/// sites use [maybe_truncate_output_for], which ALSO archives the full text in
+/// the readable local archive.
 pub fn maybe_truncate_output(result: &str, call_id: &str) -> String {
+    truncate_output_inner(None, result, call_id)
+}
+
+/// v5.3.1: truncate an oversized output AND archive its full text locally.
+///
+/// The archive (`<data>/tool-outputs/<tool>-<call>-<sha>.txt`) is readable by
+/// the agent's read-only tools without an approval prompt
+/// (see [crate::tool_output_archive]), so the preview can point at a path the
+/// model can actually read back. A tool named in the sensitive list is never
+/// written to disk, neither here nor in truncations: the preview says so.
+pub fn maybe_truncate_output_for(tool: &str, result: &str, call_id: &str) -> String {
+    let trimmed = tool.trim();
+    if trimmed.is_empty() {
+        truncate_output_inner(None, result, call_id)
+    } else {
+        truncate_output_inner(Some(trimmed), result, call_id)
+    }
+}
+
+fn truncate_output_inner(tool: Option<&str>, result: &str, call_id: &str) -> String {
     const MAX_LINES: usize = 2000;
     const MAX_BYTES: usize = 51200;
     const HEAD_LINES: usize = 25;
@@ -107,15 +132,30 @@ pub fn maybe_truncate_output(result: &str, call_id: &str) -> String {
     if lines <= MAX_LINES && bytes <= MAX_BYTES {
         return redacted;
     }
+    let sensitive = tool
+        .map(crate::tool_output_archive::is_sensitive_tool)
+        .unwrap_or(false);
     let dir = truncations_dir();
     let path = dir.join(format!("{call_id}.txt"));
     // v3.1.2 (P2-10): a failed write used to be ignored while the banner still
     // promised "saved to <path>"; the model then read a file that never existed.
-    let save_error =
+    // v5.3.1: a sensitive tool is never written to disk at all.
+    let save_error = if sensitive {
+        Some("the tool is marked sensitive".to_string())
+    } else {
         match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &redacted)) {
             Ok(()) => None,
             Err(e) => Some(e.to_string()),
-        };
+        }
+    };
+    // v5.3.1: the readable local archive. `archive` itself refuses a sensitive
+    // tool and any write failure, so a failure here never loses the preview.
+    let archive_ref = match tool {
+        Some(tool) if !sensitive && crate::tool_output_archive::archive_enabled() => {
+            crate::tool_output_archive::archive(tool, call_id, &redacted)
+        }
+        _ => None,
+    };
 
     fn clip(s: &str, cap: usize) -> String {
         let chars: Vec<char> = s.chars().collect();
@@ -142,17 +182,33 @@ pub fn maybe_truncate_output(result: &str, call_id: &str) -> String {
             preview.push('\n');
         }
     }
-    // v3.1.2 (P2-10): the old banner carried mojibake ("\u{6fb6}?" etc.) and
+    // v3.1.2 (P2-10): the old banner carried mojibake (a broken CJK marker) and
     // claimed a save that may have failed. State the truth in plain text.
-    let banner = match save_error {
-        None => format!(
-            "[Truncated: output exceeded the limit ({lines} lines / {bytes} bytes). The full content was saved to {path}. Read it back with read_file offset/limit, or use grep for exact search.]",
-            path = path.display()
-        ),
-        Some(e) => format!(
-            "[Truncated: output exceeded the limit ({lines} lines / {bytes} bytes). The full content could NOT be saved (writing {} failed: {e}); only this preview is available.]",
-            path.display()
-        ),
+    // v5.3.1: name the readable archive when one was written.
+    let banner = if sensitive {
+        format!(
+            "[Truncated: output exceeded the limit ({lines} lines / {bytes} bytes). The output of this tool is marked sensitive, so the full content was not written to disk; only this preview is available.]"
+        )
+    } else {
+        match (&archive_ref, &save_error) {
+            (Some(reference), None) => format!(
+                "[Truncated: output exceeded the limit ({lines} lines / {bytes} bytes). The full content was saved to {path}. A readable copy is archived at {archive} - read it back with read_file (offset/limit) or grep_files.]",
+                path = path.display(),
+                archive = reference.path.display()
+            ),
+            (Some(reference), Some(_)) => format!(
+                "[Truncated: output exceeded the limit ({lines} lines / {bytes} bytes). A readable copy is archived at {archive} - read it back with read_file (offset/limit) or grep_files.]",
+                archive = reference.path.display()
+            ),
+            (None, None) => format!(
+                "[Truncated: output exceeded the limit ({lines} lines / {bytes} bytes). The full content was saved to {path}. Read it back with read_file offset/limit, or use grep for exact search.]",
+                path = path.display()
+            ),
+            (None, Some(e)) => format!(
+                "[Truncated: output exceeded the limit ({lines} lines / {bytes} bytes). The full content could NOT be saved (writing {} failed: {e}); only this preview is available.]",
+                path.display()
+            ),
+        }
     };
     format!(
         "{banner}\n\n--- first {head_n} / last {tail_n} lines ---\n{preview}",

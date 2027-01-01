@@ -768,9 +768,9 @@ mod tests {
 
     #[test]
     fn unicode_text_survives_unrewritten() {
-        let text = "已完成 OK 日本語 部分";
+        let text = "\u{5df2}\u{5b8c}\u{6210} OK \u{65e5}\u{672c}\u{8a9e} \u{90e8}\u{5206}";
         let ev = CoreEvent::TextDelta {
-            turn_id: "回合-1".to_string(),
+            turn_id: "\u{56de}\u{5408}-1".to_string(),
             seq: 3,
             text: text.to_string(),
         };
@@ -780,7 +780,7 @@ mod tests {
                 text: got,
                 seq,
             }) => {
-                assert_eq!(turn_id, "回合-1");
+                assert_eq!(turn_id, "\u{56de}\u{5408}-1");
                 assert_eq!(got, text);
                 assert_eq!(got.chars().count(), text.chars().count());
                 assert_eq!(seq, 3);
@@ -810,7 +810,7 @@ mod tests {
 
     #[test]
     fn tool_call_started_summarises_arguments() {
-        let args = serde_json::json!({"command": "ls -la", "note": "运行时"});
+        let args = serde_json::json!({"command": "ls -la", "note": "runtime"});
         let raw = args.to_string();
         let ev = CoreEvent::ToolCallStarted {
             turn_id: "t1".to_string(),
@@ -899,7 +899,7 @@ mod tests {
 
     #[test]
     fn long_tool_arguments_are_truncated_on_a_character_boundary() {
-        let args = serde_json::json!({"body": "中".repeat(400)});
+        let args = serde_json::json!({"body": "\u{4e2d}".repeat(400)});
         let raw = args.to_string();
         let ev = CoreEvent::ToolCallStarted {
             turn_id: "t1".to_string(),
@@ -1016,10 +1016,10 @@ mod tests {
         let items = vec![
             PlanItem {
                 id: "1".to_string(),
-                title: "读取事件定义".to_string(),
+                title: "Read event definitions".to_string(),
                 status: PlanStatus::Completed,
             },
-            PlanItem::new("2", "写桥接"),
+            PlanItem::new("2", "Write bridge"),
         ];
         let ev = CoreEvent::PlanUpdated {
             turn_id: "t1".to_string(),
@@ -1100,7 +1100,7 @@ mod tests {
             turn_id: Some("t1".to_string()),
             seq: 9,
             code: "provider_timeout".to_string(),
-            message: "供应商 30s 无响应".to_string(),
+            message: "provider did not respond within 30s".to_string(),
             retryable: true,
         };
         assert_eq!(
@@ -1110,7 +1110,7 @@ mod tests {
                 turn_id: Some("t1".to_string()),
                 seq: 9,
                 code: "provider_timeout".to_string(),
-                message: "供应商 30s 无响应".to_string(),
+                message: "provider did not respond within 30s".to_string(),
                 retryable: true,
                 hint: None,
             })
@@ -1304,14 +1304,14 @@ mod tests {
         let cmd = ClientMessage::StartTurn {
             id: None,
             turn_id: "t1".to_string(),
-            prompt: "把事件翻译成协议消息".to_string(),
+            prompt: "Translate events into protocol messages".to_string(),
             mode: AgentMode::Do,
         };
         assert_eq!(
             map_command(&cmd),
             Some(CoreCommand::StartTurn {
                 turn_id: "t1".to_string(),
-                prompt: "把事件翻译成协议消息".to_string(),
+                prompt: "Translate events into protocol messages".to_string(),
                 mode: AgentMode::Do,
             })
         );
@@ -1323,11 +1323,11 @@ mod tests {
             map_command(&ClientMessage::CancelTurn {
                 id: None,
                 turn_id: "t1".to_string(),
-                reason: Some("用户停止".to_string()),
+                reason: Some("user stopped".to_string()),
             }),
             Some(CoreCommand::CancelTurn {
                 turn_id: "t1".to_string(),
-                reason: Some("用户停止".to_string()),
+                reason: Some("user stopped".to_string()),
             })
         );
         assert_eq!(

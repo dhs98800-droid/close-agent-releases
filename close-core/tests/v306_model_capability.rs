@@ -112,7 +112,7 @@ fn a_refused_key_degrades_to_unprobed_and_spends_no_tokens() {
     assert_eq!(caps.tools, Verdict::Unknown);
     assert_eq!(caps.parallel_tools, Verdict::Unknown);
     assert_eq!(t.posts.load(Ordering::SeqCst), 0, "a refused key must not cost a token");
-    assert!(caps.summary().contains("未探测"), "{}", caps.summary());
+    assert!(caps.summary().contains("unprobed"), "{}", caps.summary());
     assert!(caps.summary().contains("refused the key"), "{}", caps.summary());
 }
 
@@ -347,7 +347,7 @@ fn a_switch_to_a_profile_that_does_not_exist_changes_nothing() {
     let before = cfg.model.clone().unwrap();
     let err = capability::plan_switch(&cfg, "ghost").expect_err("ghost must be refused");
     assert!(err.to_string().contains("ghost"), "{}", err);
-    assert!(err.to_string().contains("配置未改动"), "{}", err);
+    assert!(err.to_string().contains("config unchanged"), "{}", err);
     let after = cfg.model.clone().unwrap();
     assert_eq!(after.active_profile, before.active_profile);
     assert_eq!(after.base_url, before.base_url);
@@ -364,9 +364,9 @@ fn a_rejected_endpoint_rolls_back_to_the_previous_profile_and_says_why() {
     let err = capability::apply_and_verify(&mut cfg, &plan, &denied)
         .expect_err("a refused endpoint must not become the active one");
 
-    assert!(err.contains("拒绝"), "{}", err);
-    assert!(err.contains("已回滚到「alpha」"), "{}", err);
-    assert!(err.contains("会话上下文未动"), "{}", err);
+    assert!(err.contains("rejected"), "{}", err);
+    assert!(err.contains("rolled back to 'alpha'"), "{}", err);
+    assert!(err.contains("session context untouched"), "{}", err);
     let m = cfg.model.as_ref().expect("a model section always exists");
     assert_eq!(m.active_profile.as_deref(), Some("alpha"), "the switch must be undone");
     assert_eq!(m.base_url, "https://alpha.example.com/v1");
@@ -388,8 +388,8 @@ fn an_unreachable_endpoint_commits_with_a_warning_instead_of_rolling_back() {
         .expect("an unreachable host is not a failed switch");
     match outcome {
         close_core::capability::SwitchOutcome::CommittedUnverified(why) => {
-            assert!(why.contains("连不上"), "{}", why);
-            assert!(why.contains("会话上下文未动"), "{}", why);
+            assert!(why.contains("temporarily unreachable"), "{}", why);
+            assert!(why.contains("context is untouched"), "{}", why);
         }
         other => panic!("expected a warning, got {other:?}"),
     }
@@ -536,8 +536,8 @@ fn a_repeat_overflow_stops_after_one_retry_instead_of_looping() {
     assert_eq!(calls, 2, "a second refusal must end the turn, not arm a third try");
     let err = outcome.expect_err("the turn must fail").to_string();
     assert!(err.contains("context_length_exceeded"), "the cause must survive: {}", err);
-    assert!(err.contains("下一步"), "the error must name the next step: {}", err);
-    assert!(err.contains("上下文"), "{}", err);
+    assert!(err.contains("Next step"), "the error must name the next step: {}", err);
+    assert!(err.contains("context"), "{}", err);
     assert_eq!(events.len(), 1, "one round, then stop: {:?}", events);
 }
 
@@ -557,6 +557,6 @@ fn each_error_class_names_the_action_that_can_help() {
         let t = classify(msg);
         assert_eq!(t.class, class, "{}", msg);
         assert_eq!(t.next, next, "{}", msg);
-        assert!(t.advice.contains("下一步"), "{}", msg);
+        assert!(t.advice.contains("Next step"), "{}", msg);
     }
 }

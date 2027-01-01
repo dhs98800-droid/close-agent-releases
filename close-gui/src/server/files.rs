@@ -875,7 +875,7 @@ pub(super) async fn api_image_put(
 
 /// POST /api/image/test — can this endpoint make a picture, right now?
 ///
-/// The panel's "测试连接" button. It performs the SAME call the tool does, so a
+/// The panel's "Test connection" button. It performs the SAME call the tool does, so a
 /// green result here means the tool will work, and a red one names the rung.
 /// The body is never returned to the client; only a verdict and a short reason.
 pub(super) async fn api_image_test(State(_state): State<Arc<ServerState>>) -> Response {
@@ -885,7 +885,7 @@ pub(super) async fn api_image_test(State(_state): State<Arc<ServerState>>) -> Re
             "ok": true,
             "configured": false,
             "result": false,
-            "reason": "未配置：先填写端点与模型",
+            "reason": "not configured: fill in the endpoint and model first",
         }))
         .into_response();
     }
@@ -900,7 +900,7 @@ pub(super) async fn api_image_test(State(_state): State<Arc<ServerState>>) -> Re
             "configured": true,
             "result": true,
             "bytes": bytes,
-            "reason": format!("可以生成（收到 {bytes} 字节图片）"),
+            "reason": format!("can generate (received {bytes} bytes of image)"),
         }))
         .into_response(),
         Err(e) => Json(serde_json::json!({

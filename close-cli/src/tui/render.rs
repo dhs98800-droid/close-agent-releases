@@ -81,6 +81,7 @@ pub fn render_app(f: &mut Frame, app: &mut App) {
         Mode::Sessions => render_picker(f, app),
         Mode::Settings => render_settings(f, app),
         Mode::Automation => render_automation(f, app),
+        Mode::Panels => render_panels(f, app),
         Mode::Ask => render_ask(f, app),
         Mode::Approval => render_approval(f, app),
         _ => {}
@@ -329,15 +330,46 @@ fn model_info_tail(app: &App) -> String {
     }
 }
 
+/// The worktree segment for the status bar: the name of the worktree THIS
+/// conversation's tools resolve their paths against, or empty when the
+/// session is in its own checkout. The name is the worktree's directory name
+/// (the same word /worktree enter <name> took).
+fn worktree_tail(app: &App) -> String {
+    let session = app.session_id.as_deref().unwrap_or("");
+    match close_core::session_worktree::current(session) {
+        Some(wt) => match wt.path.file_name() {
+            Some(name) => format!("wt:{}", name.to_string_lossy()),
+            None => String::new(),
+        },
+        None => String::new(),
+    }
+}
+
 /// The numbers on the status bar, without the model name.
 pub fn status_meta_tail(app: &App) -> String {
     // v5.3.0: one builder for the status line's words. The styled bar and the
     // plain text the tests read are produced from the same numbers in the
     // same order, so the two can never drift apart.
     let receipt = turn_receipt_text_lang(app.lang, app.turn_ms);
-    let extra = model_info_tail(app);
+    let mut extra = model_info_tail(app);
+    // v5.3.1: when the conversation is inside a user-visible git worktree the
+    // status bar says so, because every path the session touches now lives in
+    // a different directory than the terminal's cwd suggests.
+    let worktree = worktree_tail(app);
+    if !worktree.is_empty() {
+        if extra.is_empty() {
+            extra = worktree;
+        } else {
+            extra.push_str(" \u{00b7} ");
+            extra.push_str(&worktree);
+        }
+    }
     crate::tui::status_bar::tail_text(
-        crate::tui::status_bar::mode_word(app.plan_mode),
+        crate::tui::status_bar::mode_word_for_state(
+            app.plan_mode,
+            app.cruise_on(),
+            app.cruise_paused,
+        ),
         app.tool_count,
         app.token_count,
         app.running_tools(),
@@ -793,8 +825,8 @@ mod v2_tests {
     fn a_chinese_plan_stays_inside_the_frame_width() {
         let mut a = app();
         a.todos = vec![
-            TodoItem { content: "读取一下设计文档并整理要点".into(), status: "in_progress".into() },
-            TodoItem { content: "改写渲染层的计划条".into(), status: "pending".into() },
+            TodoItem { content: "\u{8bfb}\u{53d6}\u{4e00}\u{4e0b}\u{8bbe}\u{8ba1}\u{6587}\u{6863}\u{5e76}\u{6574}\u{7406}\u{8981}\u{70b9}".into(), status: "in_progress".into() },
+            TodoItem { content: "\u{6539}\u{5199}\u{6e32}\u{67d3}\u{5c42}\u{7684}\u{8ba1}\u{5212}\u{6761}".into(), status: "pending".into() },
         ];
         a.plan_expanded = true;
         let f = frame_of(&mut a, 80, 24);
@@ -978,6 +1010,18 @@ fn render_approval(f: &mut Frame, app: &App) {
             Span::styled(l, dim(ui)),
         ]));
     }
+    // v5.3.1 (T07): the one-sentence risk explanation, so the decision is an
+    // informed one. The sentence explains what the call can cost; it never
+    // answers for the user.
+    if let Some(risk) = view.risk_class.as_deref() {
+        let explanation = close_core::safety::risk_explanation(risk);
+        for l in style::wrap_cols(explanation, width.saturating_sub(9)) {
+            lines.push(Line::from(vec![
+                Span::styled("        ", dim(ui)),
+                Span::styled(l, err(ui)),
+            ]));
+        }
+    }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(rule, dim(ui))));
     lines.push(Line::from(Span::styled(
@@ -1104,12 +1148,16 @@ fn push_tool(
 ) {
     let icon = row_icon(&t.tool);
     let budget = w.saturating_sub(style::display_width(icon) + 1);
+    // T08: tool arguments and results can echo a credential (a curl header,
+    // an env dump); the row draws the masked copy unless revealed.
+    let args_shown = app.shown(&t.args);
+    let result_shown = t.result.as_deref().map(|r| app.shown(r));
     let text = tool_row_text_lang_width(
         app.lang.tool_table(),
         &t.tool,
-        &t.args,
+        &args_shown,
         t.ok,
-        t.result.as_deref(),
+        result_shown.as_deref(),
         budget,
     );
     let text = fit_row(&text, budget);
@@ -1136,8 +1184,8 @@ fn push_tool(
     let body = if t.tool.eq_ignore_ascii_case("todo_write") {
         String::new()
     } else {
-        diff_body(&t.args)
-            .unwrap_or_else(|| tool_payload_width(&t.args, w.saturating_sub(4).max(8)))
+        diff_body(&args_shown)
+            .unwrap_or_else(|| tool_payload_width(&args_shown, w.saturating_sub(4).max(8)))
     };
     if !body.trim().is_empty() {
         for (i, (kind, seg)) in diff_rows_lang(app.lang, &body, w.saturating_sub(4).max(8))
@@ -1412,6 +1460,7 @@ fn render_transcript(f: &mut Frame, area: Rect, app: &mut App) {
                 | Mode::Sessions
                 | Mode::Settings
                 | Mode::Automation
+                | Mode::Panels
                 | Mode::Ask
                 | Mode::Approval
         )
@@ -1419,7 +1468,14 @@ fn render_transcript(f: &mut Frame, area: Rect, app: &mut App) {
         let cwd = std::env::current_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        let mut lines = crate::tui::welcome::card(ui, w, &app.model_name, &cwd, &app.session_title);
+        let mut lines = crate::tui::welcome::card(
+            ui,
+            w,
+            &app.model_name,
+            &cwd,
+            &app.session_title,
+            app.needs_setup,
+        );
         // Clip to the area ourselves. A Paragraph writes past the bottom of
         // its area when the text is taller than the box, and the welcome card
         // is taller than a short transcript: the tail of the card landed on
@@ -1545,9 +1601,13 @@ fn render_transcript(f: &mut Frame, area: Rect, app: &mut App) {
         }
         match item {
             TimelineItem::Msg(m) => match m.role {
-                MessageRole::User => push_block(&mut lines, &m.content, "▌ ", "  ", w, accent(ui), ink(ui)),
+                MessageRole::User => {
+                    let content = app.shown(&m.content);
+                    push_block(&mut lines, &content, "▌ ", "  ", w, accent(ui), ink(ui))
+                }
                 MessageRole::Assistant => {
-                    push_block(&mut lines, &m.content, "• ", "  ", w, dim(ui), ink(ui))
+                    let content = app.shown(&m.content);
+                    push_block(&mut lines, &content, "• ", "  ", w, dim(ui), ink(ui))
                 }
                 MessageRole::System => {
                     // v5.3.0: only a failure is drawn as a failure.
@@ -1559,9 +1619,11 @@ fn render_transcript(f: &mut Frame, area: Rect, app: &mut App) {
                     // quiet half of the palette, which is what a command's
                     // answer is.
                     if let Some(text) = m.content.strip_prefix("Error: ") {
-                        push_block(&mut lines, text, "✗ ", "  ", w, err(ui), ink(ui));
+                        let text = app.shown(text);
+                        push_block(&mut lines, &text, "✗ ", "  ", w, err(ui), ink(ui));
                     } else {
-                        push_block(&mut lines, &m.content, "└ ", "  ", w, dim(ui), ink(ui));
+                        let content = app.shown(&m.content);
+                        push_block(&mut lines, &content, "└ ", "  ", w, dim(ui), ink(ui));
                     }
                 }
             },
@@ -1569,7 +1631,8 @@ fn render_transcript(f: &mut Frame, area: Rect, app: &mut App) {
             TimelineItem::Tool(t) => push_tool(&mut lines, app, t, ui, w),
             TimelineItem::Narration(n) => {
                 // v5.0.0: a quiet model side note, distinct from tool rows.
-                push_block(&mut lines, n, "  ✎ Note: ", "            ", w, dim(ui), dim(ui));
+                let content = app.shown(n);
+                push_block(&mut lines, &content, "  ✎ Note: ", "            ", w, dim(ui), dim(ui));
             }
         }
     }
@@ -1629,7 +1692,8 @@ fn render_transcript(f: &mut Frame, area: Rect, app: &mut App) {
         if !lines.is_empty() {
             lines.push(Line::raw(""));
         }
-        push_block(&mut lines, &app.streaming, "• ", "  ", w, dim(ui), ink(ui));
+        let streaming = app.shown(&app.streaming);
+        push_block(&mut lines, &streaming, "• ", "  ", w, dim(ui), ink(ui));
     }
 
     // Scroll: `chat_scroll` counts lines up from the tail. Saturate instead of
@@ -1959,6 +2023,20 @@ fn render_footer(f: &mut Frame, area: Rect, app: &App) {
             ])),
             rows[y],
         );
+    } else if let Some(toast) = app.toast_text() {
+        // v5.3.1: a failure the user must SEE. The desktop app shows it as a
+        // red toast under the input box; the terminal wrote it into the dim
+        // status line, where the next event wiped it.
+        f.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled("  \u{26a0} ", err(ui)),
+                Span::styled(
+                    style::fit(toast.trim(), area.width.saturating_sub(4) as usize),
+                    err(ui),
+                ),
+            ])),
+            rows[y],
+        );
     } else if let Some(hint) = app.slash_suggestion() {
         f.render_widget(
             Paragraph::new(Line::from(vec![
@@ -1991,7 +2069,11 @@ fn render_footer(f: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(Line::from(crate::tui::status_bar::meta_line(
             ui,
             &app.model_name,
-            crate::tui::status_bar::mode_word(app.plan_mode),
+            crate::tui::status_bar::mode_word_for_state(
+                app.plan_mode,
+                app.cruise_on(),
+                app.cruise_paused,
+            ),
             app.tool_count,
             app.token_count,
             app.running_tools(),
@@ -2188,8 +2270,75 @@ fn render_picker(f: &mut Frame, app: &App) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
-/// The settings sheet. Editable rows are the ones a terminal can change
-/// honestly; the rest say where they live rather than pretending.
+/// The panel palette: the desktop app's panels, as a list you can open.
+///
+/// v5.3.1: `/panels` used to print a table. The desktop app opens a panel
+/// from a palette; this is the terminal's version of the same thing: j/k
+/// walks the list, Enter opens the panel, Esc closes it.
+fn render_panels(f: &mut Frame, app: &App) {
+    let ui = &app.ui;
+    let area = centered(f.area(), 84, 66);
+    f.render_widget(Clear, area);
+
+    let rule = "─".repeat(area.width as usize);
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("Panels", bold_ink(ui)),
+            Span::styled(
+                if app.panels.rows.is_empty() {
+                    "  ·  0/0".to_string()
+                } else {
+                    format!("  ·  {}/{}", app.panels.sel + 1, app.panels.rows.len())
+                },
+                dim(ui),
+            ),
+        ]),
+        Line::from(Span::styled(rule, dim(ui))),
+    ];
+
+    let body_h = (area.height as usize).saturating_sub(4).max(1);
+    let first = if app.panels.sel >= body_h {
+        app.panels.sel + 1 - body_h
+    } else {
+        0
+    };
+    for (i, row) in app.panels.rows.iter().enumerate().skip(first).take(body_h) {
+        let selected = i == app.panels.sel;
+        let marker = if selected { "› " } else { "  " };
+        let label_w = 20usize;
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("{marker}"),
+                if selected { accent(ui) } else { dim(ui) },
+            ),
+            Span::styled(
+                style::fit(&row.label, label_w),
+                if selected { ink(ui) } else { dim(ui) },
+            ),
+            Span::styled(
+                style::fit(&row.detail, (area.width as usize).saturating_sub(label_w + 6)),
+                dim(ui),
+            ),
+        ]));
+    }
+
+    let hint_h = area.height.saturating_sub(1);
+    let hint = Rect {
+        x: area.x,
+        y: area.y + area.height.saturating_sub(1),
+        width: area.width,
+        height: 1,
+    };
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "  Esc close · j k move · Enter open",
+            dim(ui),
+        ))),
+        hint,
+    );
+    let _ = hint_h;
+    f.render_widget(Paragraph::new(lines), area);
+}
 fn render_automation(f: &mut Frame, app: &App) {
     let ui = &app.ui;
     let area = centered(f.area(), 84, 72);
@@ -2245,6 +2394,8 @@ fn render_automation(f: &mut Frame, app: &App) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
+/// The settings sheet. Editable rows are the ones a terminal can change
+/// honestly; the rest say where they live rather than pretending.
 fn render_settings(f: &mut Frame, app: &App) {
     let ui = &app.ui;
     let area = centered(f.area(), 66, 62);
@@ -2276,7 +2427,7 @@ fn render_settings(f: &mut Frame, app: &App) {
     // v5.3.0: the hint wraps instead of being clipped by the overlay edge
     // ("... change in the" was all a 66-column sheet showed of "in the app").
     for chunk in style::wrap_cols(
-        close_cli::i18n::t(app.lang, "tui.settings.hint"),
+        &close_cli::i18n::t(app.lang, "tui.settings.hint"),
         area.width as usize,
     ) {
         lines.push(Line::from(Span::styled(chunk, dim(ui))));
@@ -2309,6 +2460,36 @@ mod tests {
     use crate::tui::app::{App, MessageRole};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+
+    /// v5.3.1: the status bar names the worktree the session is in, so the
+    /// user can see that the session's paths no longer mean the terminal's
+    /// cwd. The state is installed directly (no git): only the session ->
+    /// worktree pointer matters for the rendering.
+    #[test]
+    fn the_status_bar_shows_the_session_worktree() {
+        let (to_agent, _rx) = std::sync::mpsc::channel();
+        let (_tx, from_agent) = std::sync::mpsc::channel();
+        let mut app = App::new(to_agent, from_agent, Style::detect());
+        app.session_id = Some("render-wt".to_string());
+
+        close_core::session_worktree::remember(close_core::session_worktree::WorktreeSession {
+            session_id: "render-wt".to_string(),
+            repo: std::path::PathBuf::from("/tmp/repo"),
+            branch: "close/wt/feature-x".to_string(),
+            path: std::path::PathBuf::from("/tmp/pool/feature-x"),
+            base_dir: std::path::PathBuf::from("/tmp/base"),
+        });
+        let tail = status_meta_tail(&app);
+        assert!(
+            tail.contains("wt:feature-x"),
+            "the status tail must name the worktree: {tail}"
+        );
+
+        // Back in the checkout: no segment, and nothing else moved.
+        close_core::session_worktree::leave("render-wt");
+        let tail = status_meta_tail(&app);
+        assert!(!tail.contains("wt:"), "the segment must disappear: {tail}");
+    }
 
     fn frame_of(app: &mut App, w: u16, h: u16) -> Vec<String> {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
@@ -2469,7 +2650,7 @@ mod tests {
     fn the_composer_cursor_counts_chinese_glyphs_as_two_columns() {
         let mut a = app();
         a.mode = Mode::Insert;
-        a.input = "中文".to_string();
+        a.input = "\u{4e2d}\u{6587}".to_string();
         let (x, _) = composer_cursor(&a, Rect::new(0, 0, 100, 30));
         assert_eq!(x, 2 + 4, "two Chinese glyphs occupy four columns after the prompt");
     }
@@ -2479,15 +2660,15 @@ mod tests {
     #[test]
     fn the_column_window_drops_a_straddling_wide_glyph() {
         // Columns 0..8 are `abc`, then a 2-column glyph at 3..5.
-        let s = "abc中文def";
+        let s = "abc\u{4e2d}\u{6587}def";
         assert_eq!(crate::style::cols_window(s, 0, 3), "abc");
-        assert_eq!(crate::style::cols_window(s, 3, 2), "中");
-        // `from = 4` lands inside `中` (columns 3-4). The glyph is dropped
-        // whole and `文` (column 5) becomes the first drawn one: a one-column
+        assert_eq!(crate::style::cols_window(s, 3, 2), "\u{4e2d}");
+        // `from = 4` lands inside the first CJK glyph (columns 3-4). The glyph is dropped
+        // whole and the second one (column 5) becomes the first drawn one: a one-column
         // gap, never half a glyph.
-        assert_eq!(crate::style::cols_window(s, 4, 2), "文");
-        // Columns: a0 b1 c2 中3-4 文5-6 d7 e8 f9.
-        assert_eq!(crate::style::cols_window(s, 5, 3), "文d");
+        assert_eq!(crate::style::cols_window(s, 4, 2), "\u{6587}");
+        // Columns: a0 b1 c2 glyph3-4 glyph5-6 d7 e8 f9.
+        assert_eq!(crate::style::cols_window(s, 5, 3), "\u{6587}d");
         assert_eq!(crate::style::cols_window(s, 7, 3), "def");
     }
 
@@ -2644,7 +2825,7 @@ mod tests {
         let mut a = app();
         a.push_msg_for_test(
             MessageRole::User,
-            "这是一句很长的中文，用来验证窄窗口下是否会按两列装订线折行，而不是被切断。",
+            "\u{8fd9}\u{662f}\u{4e00}\u{53e5}\u{5f88}\u{957f}\u{7684}\u{4e2d}\u{6587}\u{ff0c}\u{7528}\u{6765}\u{9a8c}\u{8bc1}\u{7a84}\u{7a97}\u{53e3}\u{4e0b}\u{662f}\u{5426}\u{4f1a}\u{6309}\u{4e24}\u{5217}\u{88c5}\u{8ba2}\u{7ebf}\u{6298}\u{884c}\u{ff0c}\u{800c}\u{4e0d}\u{662f}\u{88ab}\u{5207}\u{65ad}\u{3002}",
         );
         let f = frame_of(&mut a, 40, 14);
         let start = f
@@ -2882,7 +3063,7 @@ mod tests {
 
     /// R24-E: one line per call, and a failure says why ON that line. The
     /// terminal prints the same sentence the app prints - one table, two front
-    /// ends - and no status line and no "返回 done" line under it.
+    /// ends - and no status line and no "back to done" line under it.
     #[test]
     fn a_failed_call_is_one_line_with_its_reason() {
         let row = tool_row_text(
@@ -3286,7 +3467,7 @@ mod v431_order_width_tests {
     #[test]
     fn wide_character_tool_rows_fit_the_frame() {
         let mut a = app();
-        let args = serde_json::json!({ "command": "回显模型名称测试命令参数😀😀 结尾内容" }).to_string();
+        let args = serde_json::json!({ "command": "\u{56de}\u{663e}\u{6a21}\u{578b}\u{540d}\u{79f0}\u{6d4b}\u{8bd5}\u{547d}\u{4ee4}\u{53c2}\u{6570}\u{1f600}\u{1f600} \u{7ed3}\u{5c3e}\u{5185}\u{5bb9}" }).to_string();
         a.push_tool_for_test("run_shell", &args, true, 10);
         for w in [36u16, 48, 80] {
             let f = frame_of(&mut a, w, 20);

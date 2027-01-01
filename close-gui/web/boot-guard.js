@@ -32,18 +32,9 @@
     }, 640);
   }
 
-  // Runs BEFORE the locale dictionary (app-core.js) exists, so this one file
-  // picks its language from navigator directly. The Chinese strings are
-  // unicode-escaped on purpose: the source scan that guards English UI copy
-  // must not see hardcoded CJK here.
-  function isZh() {
-    try {
-      var lang = String((navigator.language || navigator.userLanguage || "en")).toLowerCase();
-      return lang.indexOf("zh") === 0;
-    } catch (e) {
-      return false;
-    }
-  }
+  // v5.3.1: the product has one built-in interface language (English), and this
+  // file runs before the dictionary client exists, so its wording is fixed
+  // English. No escaped non-Latin text is allowed here.
 
   function report(text) {
     if (!text) return;
@@ -68,9 +59,7 @@
       );
       document.body.appendChild(box);
     }
-    var head = isZh()
-      ? "\u754c\u9762\u52a0\u8f7d\u51fa\u9519\uff08\u8be6\u60c5\u89c1\u63a7\u5236\u53f0\uff09"
-      : "UI failed to load (details in the console)";
+    var head = "UI failed to load (details in the console)";
     box.textContent = head + "\n" + text;
   }
 
@@ -94,9 +83,7 @@
     // Still there after the budget: app.js did not finish. Free the screen and
     // say so instead of showing an animation forever.
     dismiss();
-    var timeoutMsg = isZh()
-      ? "\u542f\u52a8\u8d85\u65f6\uff1aapp.js \u672a\u5728 " + TIMEOUT_MS + "ms \u5185\u5b8c\u6210\u521d\u59cb\u5316"
-      : "Startup timed out: app.js did not finish initialising within " + TIMEOUT_MS + "ms";
+    var timeoutMsg = "Startup timed out: app.js did not finish initialising within " + TIMEOUT_MS + "ms";
     report(firstError || timeoutMsg);
   }, TIMEOUT_MS);
 })();

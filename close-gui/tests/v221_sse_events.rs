@@ -448,13 +448,13 @@ async fn a_turn_is_bracketed_once_and_a_duplicate_ending_is_dropped() {
 
 #[tokio::test]
 async fn a_reported_plan_step_becomes_a_full_status_snapshot() {
-    let plan = "- [ ] 读取事件定义\n2. 写桥接\n3) 跑测试\n";
+    let plan = "- [ ] \u{8bfb}\u{53d6}\u{4e8b}\u{4ef6}\u{5b9a}\u{4e49}\n2. \u{5199}\u{6865}\u{63a5}\n3) \u{8dd1}\u{6d4b}\u{8bd5}\n";
     let items = plan_items_from_text(plan, 2);
 
     assert_eq!(items.len(), 3, "every plan row ships, not just the done one");
-    assert_eq!(items[0].title, "读取事件定义");
-    assert_eq!(items[1].title, "写桥接");
-    assert_eq!(items[2].title, "跑测试");
+    assert_eq!(items[0].title, "\u{8bfb}\u{53d6}\u{4e8b}\u{4ef6}\u{5b9a}\u{4e49}");
+    assert_eq!(items[1].title, "\u{5199}\u{6865}\u{63a5}");
+    assert_eq!(items[2].title, "\u{8dd1}\u{6d4b}\u{8bd5}");
     assert_eq!(items[0].id, "1");
     let status = |index: usize| {
         serde_json::to_string(&items[index].status).expect("status serializes")

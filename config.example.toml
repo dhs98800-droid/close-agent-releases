@@ -268,11 +268,23 @@ trust_mode = false
 #                            # always form barriers regardless of this value.
 # tool_queue_limit = 64     # calls allowed to WAIT for a slot before refusing
 # tool_queue_wait_secs = 120 # how long one call may wait; then it is refused
-#                            # with "[排队超时]" in its own result
-# max_turn_secs = 1800      # WALL-CLOCK ceiling per turn; 0 = no ceiling.
+#                            # with "[queue timeout]" in its own result
+# max_turn_secs = 1800      # WALL-CLOCK ceiling per turn; 0 = no ceiling
+#                            # (no upper bound: any whole number of seconds).
 #                            # Checked before each new step, so a tool already
 #                            # running finishes; the turn then ends as
 #                            # failed/timeout and keeps the finished steps.
+#
+# v5.3.1 - CRUISE MODE GUARDRAILS (/cruise on in the TUI, the Cruise button
+# in the app). Cruise keeps working across rounds only when a round ended
+# without a final reply; a model that finishes, answers, or reports a block
+# stops the chain. There is no wall-clock cap on the chain and no 24-hour
+# ceiling. A round that hits max_turn_secs after doing work continues in a
+# fresh round; one that hits it without progress pauses the chain. 0 disables
+# a guardrail (unlimited).
+# cruise_max_rounds = 200   # automatic continuation rounds per chain
+# cruise_max_stalls = 3     # consecutive relay rounds without progress
+# cruise_token_budget = 5000000  # prompt + completion tokens per chain
 #
 # v3.0 R9 — THE DATA DIRECTORY BUDGET. One total, because the question is
 # "how much of my disk does Close use". Over it, the sweep deletes the oldest
@@ -325,7 +337,7 @@ trust_mode = false
 # both are global. Set the worker model once (Settings → Models) and every
 # conversation uses it; switching conversations changes neither. The advisor
 # must be a DIFFERENT model: if it is pointed at the worker's model, the turn
-# says「顾问＝执行者，已跳过」and the self-review is skipped, never run.
+# says "advisor = executor, skipped" and the self-review is skipped, never run.
 #
 #   [[profiles]]
 #   name = "worker"

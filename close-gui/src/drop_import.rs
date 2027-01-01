@@ -366,9 +366,15 @@ mod tests {
 
     #[test]
     fn windows_and_unix_paths_share_one_name_rule() {
-        assert_eq!(display_name_cross_platform(r"C:\Users\澍黎\报告 2026.txt"), "报告 2026.txt");
+        assert_eq!(
+            display_name_cross_platform("C:\\Users\\\u{6f0d}\u{9ece}\\\u{62a5}\u{544a} 2026.txt"),
+            "\u{62a5}\u{544a} 2026.txt"
+        );
         assert_eq!(display_name_cross_platform(r"C:\Users\a\b\"), "b");
-        assert_eq!(display_name_cross_platform("/tmp/a/文件.md"), "文件.md");
+        assert_eq!(
+            display_name_cross_platform("/tmp/a/\u{6587}\u{4ef6}.md"),
+            "\u{6587}\u{4ef6}.md"
+        );
         assert_eq!(display_name_cross_platform(r"\\server\share\x.png"), "x.png");
         assert!(is_windows_absolute_path(r"C:\Users\a.txt"));
         assert!(is_windows_absolute_path("D:/work/a.txt"));

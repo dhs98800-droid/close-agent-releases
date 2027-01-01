@@ -354,9 +354,14 @@ impl Agent {
         let _plan_scope = crate::plan_ledger::TaskScope::install(&self.config.task_id);
         // v1.1.22: tools that resolve the WORKSPACE (use_skill) must see THIS run's
         // cwd, not whichever Agent::new touched the process-global sandbox last.
-        let _cwd_guard = crate::tools::use_skill::ToolCwdGuard::install(std::path::PathBuf::from(
-            &self.config.cwd,
-        ));
+        // v5.3.1: when the session is inside a user-visible git worktree, the
+        // workspace IS that worktree, so every tool of the session works
+        // inside it.
+        let session_cwd = crate::session_worktree::effective_cwd(
+            &self.config.session_id,
+            std::path::Path::new(&self.config.cwd),
+        );
+        let _cwd_guard = crate::tools::use_skill::ToolCwdGuard::install(session_cwd.clone());
         // v3.2: publish the tool execution context (owner/session/workspace and the
         // nested-call bridge run_code uses). Thread-local stack, restored on drop.
         let nested_policy = NestedPolicy {
@@ -367,7 +372,7 @@ impl Agent {
             provider_id: self.config.provider_id.clone(),
             bg_scope: self.config.bg_scope,
             auto_approve: self.config.auto_approve_subagent,
-            cwd: self.config.cwd.clone(),
+            cwd: session_cwd.to_string_lossy().to_string(),
             approval_timeout_secs: self.config.approval_timeout_secs,
             judge_timeout_ms: self.config.judge_timeout_ms,
             task_id: self.config.task_id.clone(),
@@ -423,7 +428,7 @@ impl Agent {
                 cwd: if self.config.cwd.is_empty() {
                     None
                 } else {
-                    Some(self.config.cwd.clone())
+                    Some(session_cwd.to_string_lossy().to_string())
                 },
                 call_id: if call_id.is_empty() {
                     None
@@ -541,7 +546,7 @@ impl Agent {
             })?;
             return Ok((
                 res.success,
-                crate::journal::maybe_truncate_output(&res.output, &call_id),
+                crate::journal::maybe_truncate_output_for(name, &res.output, &call_id),
             ));
         }
         // v3.2: run_code is executed WITHOUT holding the registry read lock so
@@ -551,7 +556,7 @@ impl Agent {
             let res = crate::tool::execute_via_arc(&self.tools, name, args, &call_id, &progress2)?;
             return Ok((
                 res.success,
-                crate::journal::maybe_truncate_output(&res.output, &call_id),
+                crate::journal::maybe_truncate_output_for(name, &res.output, &call_id),
             ));
         }
         let reg = self.tools.read();
@@ -570,7 +575,7 @@ impl Agent {
             // so a verbose sub-agent can't bloat the main context.
             return Ok((
                 res.success,
-                crate::journal::maybe_truncate_output(&res.output, &call_id),
+                crate::journal::maybe_truncate_output_for(name, &res.output, &call_id),
             ));
         }
         // v3.0 P2: the two context tools read the window this run published.
@@ -630,7 +635,7 @@ impl Agent {
         // P21 task 2: runtime truncation (Context Saver).
         Ok((
             res.success,
-            crate::journal::maybe_truncate_output(&res.output, &call_id),
+            crate::journal::maybe_truncate_output_for(name, &res.output, &call_id),
         ))
     }
 }

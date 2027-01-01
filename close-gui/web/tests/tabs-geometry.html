@@ -61,7 +61,7 @@
       var r = t.getBoundingClientRect();
       minTab = Math.min(minTab, r.width);
     });
-    // EVERY element inside #ws-tabs, not just the tabs: that is what "穿膜"
+    // EVERY element inside #ws-tabs, not just the tabs: that is what the "bleed"
     // means — a child painting past the container's right edge.
     var walk = function (node) {
       var r = node.getBoundingClientRect();

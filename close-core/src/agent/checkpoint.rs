@@ -82,7 +82,7 @@ impl DecisionLedger {
                 }
                 // An unanswered question is a decision the model must not
                 // re-litigate: keep the user's own words.
-                if text.ends_with('?') || text.ends_with('？') {
+                if text.ends_with('?') || text.ends_with('\u{ff1f}') {
                     push_ledger(
                         &mut self.open_questions,
                         first_line(text),
@@ -224,16 +224,16 @@ pub(super) fn directive_lines(text: &str) -> Vec<String> {
     for line in text.lines() {
         let low = line.to_ascii_lowercase();
         let hit = [
-            "必须",
-            "不要",
-            "禁止",
-            "只能",
-            "务必",
-            "就用",
-            "用这个",
-            "决定",
-            "改成",
-            "改为",
+            "\u{5fc5}\u{987b}",
+            "\u{4e0d}\u{8981}",
+            "\u{7981}\u{6b62}",
+            "\u{53ea}\u{80fd}",
+            "\u{52a1}\u{5fc5}",
+            "\u{5c31}\u{7528}",
+            "\u{7528}\u{8fd9}\u{4e2a}",
+            "\u{51b3}\u{5b9a}",
+            "\u{6539}\u{6210}",
+            "\u{6539}\u{4e3a}",
         ]
         .iter()
         .any(|k| line.contains(k))
@@ -262,14 +262,14 @@ pub(super) fn decision_lines(text: &str) -> Vec<String> {
     for line in text.lines() {
         let low = line.to_ascii_lowercase();
         let hit = [
-            "决定",
-            "选择",
-            "采用",
-            "改为",
-            "改为使用",
-            "定为",
-            "确定使用",
-            "改用",
+            "\u{51b3}\u{5b9a}",
+            "\u{9009}\u{62e9}",
+            "\u{91c7}\u{7528}",
+            "\u{6539}\u{4e3a}",
+            "\u{6539}\u{4e3a}\u{4f7f}\u{7528}",
+            "\u{5b9a}\u{4e3a}",
+            "\u{786e}\u{5b9a}\u{4f7f}\u{7528}",
+            "\u{6539}\u{7528}",
         ]
         .iter()
         .any(|k| line.contains(k))
@@ -351,7 +351,7 @@ pub fn checkpoint_summary_with_strategy(
                 }
                 for line in text.lines() {
                     let low = line.to_ascii_lowercase();
-                    let is_rule = ["必须", "不要", "禁止", "只能", "务必"]
+                    let is_rule = ["\u{5fc5}\u{987b}", "\u{4e0d}\u{8981}", "\u{7981}\u{6b62}", "\u{53ea}\u{80fd}", "\u{52a1}\u{5fc5}"]
                         .iter()
                         .any(|k| line.contains(k))
                         || ["must", "never", "only use", "do not", "don't"]
@@ -367,7 +367,7 @@ pub fn checkpoint_summary_with_strategy(
                     continue;
                 }
                 let low = text.to_ascii_lowercase();
-                if text.contains("完成") || text.contains("已交付") || low.contains("done") {
+                if text.contains("\u{5b8c}\u{6210}") || text.contains("\u{5df2}\u{4ea4}\u{4ed8}") || low.contains("done") {
                     push_unique(&mut done, clip_chars(&first_line(text), 160), 6);
                 }
                 // Decisions and files come from `ledger.absorb` above; the
@@ -379,8 +379,8 @@ pub fn checkpoint_summary_with_strategy(
                 let failed = low.contains("error")
                     || low.contains("failed")
                     || low.contains("panic")
-                    || text.contains("失败")
-                    || text.contains("错误")
+                    || text.contains("\u{5931}\u{8d25}")
+                    || text.contains("\u{9519}\u{8bef}")
                     || text.starts_with("[not executed]");
                 if failed {
                     push_unique(

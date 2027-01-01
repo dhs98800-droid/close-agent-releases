@@ -1,6 +1,6 @@
 {
   "id": "fix-test",
-  "title": "改一个会失败的测试让它绿",
+  "title": "Change a failing test so it goes green",
   "fixture": "fix-test",
   "mode": "single",
   "task": "The project has a failing test. Run `cargo test -q --offline`, find the bug in the source (not the test), fix it, end with [DONE] on its own last line.",

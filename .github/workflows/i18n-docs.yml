@@ -1,7 +1,8 @@
 name: i18n-docs
 
-# Localisation and documentation depth gates: nine GUI locales, the terminal
-# catalogue, bilingual documentation pairing and the workflow matrix audit.
+# The product ships one built-in language (English) and exposes a public
+# dictionary interface so a user can replace it. These gates keep the
+# repository English-only and keep the dictionary interface honest.
 on:
   push:
     branches: [main, master]
@@ -10,7 +11,7 @@ on:
 
 jobs:
   i18n-and-docs:
-    name: locales, bilingual docs, workflow audit
+    name: English-only gate, dictionary interface, workflow audit
     runs-on: ubuntu-latest
     env:
       CARGO_BUILD_JOBS: "2"
@@ -26,11 +27,11 @@ jobs:
       - name: Ensure PyYAML for workflow audit
         run: python3 -c "import yaml" || python3 -m pip install --user pyyaml
 
-      - name: Bilingual documentation pairing
-        run: python3 scripts/i18n-docs-check.py .
+      - name: English-only gate
+        run: python3 scripts/english-only-check.py .
 
-      - name: Documentation pairing gate self-tests
-        run: python3 scripts/tests/test_i18n_docs_check.py
+      - name: English-only gate self-tests
+        run: python3 scripts/tests/test_english_only_check.py
 
       - name: Workflow matrix audit
         run: python3 scripts/workflow-audit.py .
@@ -47,11 +48,14 @@ jobs:
       - name: Benchmark structure self-test
         run: python3 benchmarks/run.py --self-test
 
-      - name: GUI locale gate (nine locales, CJK guard, slice budgets)
-        run: cargo test -p close-gui --test v320_i18n_locales --test v313_copy_i18n --test v125_ui_contract -- --test-threads=1
+      - name: GUI dictionary interface gate
+        run: cargo test -p close-gui --test v531_english_i18n --test v313_copy_i18n --test v125_ui_contract -- --test-threads=1
 
       - name: CLI/TUI terminal catalogue unit tests
         run: 'cargo test -p close-cli --lib i18n:: -- --test-threads=1'
 
       - name: CLI binary locale end-to-end
         run: cargo test -p close-cli --test v320_cli_i18n -- --test-threads=1
+
+      - name: Dictionary interface end-to-end
+        run: cargo test -p close-core --test v531_dictionary_interface -- --test-threads=1

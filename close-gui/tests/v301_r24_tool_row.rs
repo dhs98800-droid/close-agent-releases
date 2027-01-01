@@ -8,8 +8,8 @@
 //! The cause was not the stylesheet. The live path had its own rendering: the
 //! skeleton card (built while the model was still writing the arguments) was
 //! taken over by the authoritative call, but the row was never rebuilt with
-//! the call's REAL arguments - so the row kept saying "已执行" with nothing
-//! after it, or "已编辑 {}", and the detail had nothing to open.
+//! the call's REAL arguments - so the row kept saying "Ran" with nothing
+//! after it, or "Edited {}", and the detail had nothing to open.
 //!
 //! These tests pin the new contract:
 //!
@@ -106,17 +106,17 @@ fn every_card_carries_exactly_one_chevron() {
 fn the_row_says_what_the_call_was() {
     assert_eq!(
         line("run_shell", r#"{"command":"cargo check --workspace"}"#, "ok", None),
-        "已执行 cargo check --workspace"
+        "Ran cargo check --workspace"
     );
     assert_eq!(
         line("read_file", r#"{"path":"/Users/x/app.js"}"#, "ok", None),
-        "已读取文件 app.js"
+        "Read file app.js"
     );
     assert_eq!(
         line("write_file", r#"{"path":"/tmp/X","content":"a\nb"}"#, "ok", None),
-        "已编辑 X +2 ?"
+        "Edited X +2 ?"
     );
-    assert_eq!(line("think", "{}", "ok", None), "思考过程");
+    assert_eq!(line("think", "{}", "ok", None), "Thinking");
 }
 
 /// R24-A: a failed call says why on the SAME line. There is no second line
@@ -129,18 +129,18 @@ fn a_failed_call_says_why_on_the_same_line() {
         "error",
         Some("Error: exit code 1"),
     );
-    // v3.0.9: a failed row names the object + reason, never 已执行.
-    assert_eq!(failed, "make · 失败：exit code 1");
-    assert!(!failed.contains("已执行"), "a failed call must not claim completion: {failed:?}");
+    // v3.0.9: a failed row names the object + reason, never Ran.
+    assert_eq!(failed, "make · failed: exit code 1");
+    assert!(!failed.contains("Ran"), "a failed call must not claim completion: {failed:?}");
     assert!(!failed.contains('\n'), "one line, always: {failed:?}");
 }
 
-/// R24-B, updated by v3.0.11: a SUCCESSFUL call never says 参数不可用.
+/// R24-B, updated by v3.0.11: a SUCCESSFUL call never says parameters unavailable.
 ///
 /// WHAT CHANGED AND WHY IT IS NOT A LOOSENED ASSERTION: 3.0.8 B-16 made a
-/// successful call with unreadable arguments print "<tool> · 参数不可用". The
+/// successful call with unreadable arguments print "<tool> · parameters unavailable". The
 /// v3.0.11 rule is stricter in the other direction: success must never show
-/// "参数不可用", must name the call, must not print "{}" and must not carry a
+/// "parameters unavailable", must name the call, must not print "{}" and must not carry a
 /// failure marker. With no arguments AND no result to name the object, the
 /// shared table names the call and its completed state.
 #[test]
@@ -153,8 +153,8 @@ fn a_successful_call_without_arguments_never_says_parameters_are_unavailable() {
     ] {
         let row = line(name, args, "ok", None);
         assert!(
-            !row.contains("参数不可用"),
-            "{name}: a successful call must never say 参数不可用: {row:?}"
+            !row.contains("parameters unavailable"),
+            "{name}: a successful call must never say parameters unavailable: {row:?}"
         );
         assert!(
             !row.contains("{}"),
@@ -167,12 +167,12 @@ fn a_successful_call_without_arguments_never_says_parameters_are_unavailable() {
              the only place it can appear: {row:?}"
         );
         assert!(
-            row.contains("已完成"),
+            row.contains(" done"),
             "{name}: a successful call names its completed state: {row:?}"
         );
         // v3.0.3 B-02: status is "ok".
         assert!(
-            !row.contains("失败") && !row.contains("failed"),
+            !row.contains("failed") && !row.contains("failed"),
             "{name} succeeded; a successful call is never marked failed: {row:?}"
         );
     }
@@ -180,23 +180,23 @@ fn a_successful_call_without_arguments_never_says_parameters_are_unavailable() {
 
 /// v3.0.8 (B-16): the two calls from the session that exposed the bug — the
 /// user could not tell which MCP tool a row belonged to because the row said
-/// only "工具" and `.tool-name` is hidden by the stylesheet. The name comes
+/// only "Tool" and `.tool-name` is hidden by the stylesheet. The name comes
 /// from the event's `name` field; nothing is inferred.
 #[test]
 fn a_parameters_unavailable_row_names_the_tool_it_belongs_to() {
-    // v3.0.11: success names the call and its completed state, never 参数不可用.
+    // v3.0.11: success names the call and its completed state, never parameters unavailable.
     assert_eq!(
         line("mcp__bili__status", "{}", "ok", None),
-        "mcp__bili__status 已完成"
+        "mcp__bili__status done"
     );
     assert_eq!(
         line("mcp__bili__run_bili", r#"{"args":["schema"]}"#, "ok", None),
-        "mcp__bili__run_bili 已完成"
+        "mcp__bili__run_bili done"
     );
     // A failed call keeps the 3.0.9/B-16 failed sentence: tool name + bare marker.
     assert_eq!(
         line("mcp__bili__status", "{}", "error", Some("boom")),
-        "mcp__bili__status · 参数不可用 · 失败"
+        "mcp__bili__status · parameters unavailable · failed"
     );
 }
 
@@ -206,14 +206,14 @@ fn a_parameters_unavailable_row_names_the_tool_it_belongs_to() {
 fn a_call_in_progress_is_not_a_failed_call() {
     let row = line("run_shell", "null", "running", None);
     assert!(
-        !row.contains("失败"),
+        !row.contains("failed"),
         "a call whose arguments are still streaming is not broken: {row:?}"
     );
-    assert!(!row.contains("参数不可用"), "{row:?}");
+    assert!(!row.contains("parameters unavailable"), "{row:?}");
 }
 
 /// R24-D: the run summary counts the files a run looked at BEFORE the
-/// commands it ran, and calls that class 查看.
+/// commands it ran, and calls that class view.
 #[test]
 fn the_group_header_counts_files_before_commands() {
     let table = web("tool_text.js");
@@ -227,18 +227,18 @@ fn the_group_header_counts_files_before_commands() {
     );
     let out = common::eval(&script);
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines[0], "思考 2 次，查看 1 个文件，执行 1 条命令");
-    assert_eq!(lines[1], "思考 2 次，查看 1 个文件，执行 3 条命令");
-    assert_eq!(lines[2], "查看 1 个文件，执行 1 条命令");
+    assert_eq!(lines[0], "2 thoughts, viewed 1 files, ran 1 commands");
+    assert_eq!(lines[1], "2 thoughts, viewed 1 files, ran 3 commands");
+    assert_eq!(lines[2], "viewed 1 files, ran 1 commands");
 }
 
 
 // ---------------------------------------------------------------------------
-// v3.0.11: "参数残片 / 参数不可用" must not lose the object name.
+// v3.0.11: "parameter fragment / parameters unavailable" must not lose the object name.
 //
 // The user's screenshot (3.0.10): write_file succeeded with
 // "wrote 18046 bytes to /Users/me/Desktop/theo-town-web.html (appended)"
-// while the row read "write_file · 参数不可用". The arguments arrived as
+// while the row read "write_file · parameters unavailable". The arguments arrived as
 // {"preview":"<raw json prefix>"}; the prefix is recovered field by field, and
 // a successful call only falls back to the object name in its own result text.
 // ---------------------------------------------------------------------------
@@ -257,7 +257,7 @@ fn screenshot_preview_complete() -> String {
 fn screenshot_preview_truncated() -> String {
     // No path at all in the 200-char prefix: a genuinely cut JSON prefix.
     serde_json::json!({
-        "preview": r#"{"append":true,"content":"/* ======== 世界数据 ======== */\nconst W=120,H=90,…"#
+        "preview": r#"{"append":true,"content":"/* ======== \u4e16\u754c\u6570\u636e ======== */\nconst W=120,H=90,\u2026"#
     })
     .to_string()
 }
@@ -266,7 +266,7 @@ const SCREENSHOT_RESULT: &str =
     "wrote 18046 bytes to /Users/me/Desktop/theo-town-web.html (appended)";
 
 /// The exact screenshot case: preview holds the original complete JSON object
-/// (path + content); the row must name the file and never say 参数不可用.
+/// (path + content); the row must name the file and never say parameters unavailable.
 #[test]
 fn v311_screenshot_preview_args_keep_the_file_name() {
     let row = line(
@@ -280,10 +280,10 @@ fn v311_screenshot_preview_args_keep_the_file_name() {
         "the screenshot file name must be on the row: {row:?}"
     );
     assert!(
-        !row.contains("参数不可用"),
-        "a successful call must never say 参数不可用: {row:?}"
+        !row.contains("parameters unavailable"),
+        "a successful call must never say parameters unavailable: {row:?}"
     );
-    assert!(row.starts_with("已编辑 "), "the normal edit sentence must survive: {row:?}");
+    assert!(row.starts_with("Edited "), "the normal edit sentence must survive: {row:?}");
     assert!(row.chars().count() <= 80, "one capped line: {row:?}");
 }
 
@@ -303,14 +303,14 @@ fn v311_unparseable_preview_success_falls_back_to_the_result_name_only() {
         "the result text names the file: {row:?}"
     );
     assert!(
-        !row.contains("参数不可用"),
-        "a successful call must never say 参数不可用: {row:?}"
+        !row.contains("parameters unavailable"),
+        "a successful call must never say parameters unavailable: {row:?}"
     );
     assert!(
         !row.contains("18046"),
         "the fallback takes the object name, never a number from the result: {row:?}"
     );
-    assert!(row.starts_with("已编辑 "), "{row:?}");
+    assert!(row.starts_with("Edited "), "{row:?}");
     assert!(row.contains("?"), "counts stay unknown for an incomplete payload: {row:?}");
 }
 
@@ -325,20 +325,20 @@ fn v311_failed_preview_remnant_keeps_the_3_0_9_failed_row() {
         Some("Error: permission denied"),
     );
     assert!(
-        row.starts_with("theo-town-web.html · 失败：permission denied"),
+        row.starts_with("theo-town-web.html · failed: permission denied"),
         "a failed call names its object + reason only: {row:?}"
     );
-    assert!(!row.contains("已编辑"), "{row:?}");
-    assert!(!row.contains("参数不可用"), "{row:?}");
+    assert!(!row.contains("Edited"), "{row:?}");
+    assert!(!row.contains("parameters unavailable"), "{row:?}");
 
     // Even when the prefix had no path, a failed preview remnant still shows
-    // the tool name + reason (never 参数不可用, never an invented object).
+    // the tool name + reason (never parameters unavailable, never an invented object).
     let row2 = line(
         "write_file",
         &screenshot_preview_truncated(),
         "error",
         Some("Error: permission denied"),
     );
-    assert_eq!(row2, "write_file · 失败：permission denied");
-    assert!(!row2.contains("已编辑"), "{row2:?}");
+    assert_eq!(row2, "write_file · failed: permission denied");
+    assert!(!row2.contains("Edited"), "{row2:?}");
 }

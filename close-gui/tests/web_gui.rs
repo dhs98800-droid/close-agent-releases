@@ -1466,7 +1466,7 @@ async fn settings_carry_the_capability_view() {
         "no endpoint has been measured in a test process: {capability}"
     );
     assert!(
-        capability["summary"].as_str().unwrap_or("").contains("未探测"),
+        capability["summary"].as_str().unwrap_or("").contains("unprobed"),
         "and the pane renders that sentence verbatim: {capability}"
     );
 }

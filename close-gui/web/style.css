@@ -206,6 +206,8 @@ body {
 .sa-item { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: var(--r6); cursor: pointer; transition: background var(--t-fast); }
 .sa-item:hover { background: var(--tint); }
 .sa-item-head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+/* v5.3.1: message / stop actions on a running child (the sub-agent dropdown) */
+.sa-item-actions { display: flex; gap: 6px; margin-top: 4px; }
 .sa-item-status { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
 .sa-item-status.running { background: var(--ok); }
 .sa-item-status.done { background: var(--ghost); }
@@ -896,7 +898,7 @@ body.session-multi-mode .session-pin { display: none; }
 
 
 
-/* R24-A: the "↳ ✓ {args}" status line and the "∟ 返回 done" line are GONE.
+/* R24-A: the "↳ ✓ {args}" status line and the "∟ returned done" line are GONE.
    The row is the record - verb, object, and the failure reason - and the
    arguments, the output and the duration live behind the ONE chevron. */
 .tool-status-glyph { font-family: var(--mono); font-size: 12px; }
@@ -4427,7 +4429,7 @@ body.has-sidebar #session-drawer {
 .approval-actions .approval-btn { min-width: 104px; font-size: 13px; padding: 7px 14px; border-radius: var(--r-ctl); }
 .approval-btn.deny { color: var(--err); }
 
-/* v3.0 R20: the ONE error list. A summary line, the rows behind 「查看」,
+/* v3.0 R20: the ONE error list. A summary line, the rows behind "View",
    and a hard height cap: the settings page must stay usable no matter
    how many models are broken.
 .errlist {
@@ -4555,7 +4557,7 @@ body.has-sidebar #session-drawer {
   opacity: 0.9;
   padding: 2px 0 4px;
 }
-/* v3.0.7: the RAW reason, behind 详情. Monospace, small, capped, and never in
+/* v3.0.7: the RAW reason, behind Details. Monospace, small, capped, and never in
    the summary line: a wall of English pasted into a heading is what the user
    photographed. Text lives here and nowhere else. */
 .errlist-detail { padding: 0 10px 6px; }
@@ -4644,7 +4646,7 @@ body.has-sidebar #session-drawer {
 /* v3.0 R13-C-2: IN FLOW inside #composer, not `position: fixed`.
    Fixed positioning meant the bar did not reflow the conversation — and it then
    painted over the newest message, which is exactly where the approval card is.
-   Measured: elementFromPoint over the card's 允许这次 button returned
+   Measured: elementFromPoint over the card's Allow once button returned
    .approval-float-title, so the click did nothing. In flow the composer grows
    instead, the transcript ends above the bar, and no geometry can overlap: the
    guarantee comes from layout, not from a measurement that has to be repeated on
@@ -4701,6 +4703,15 @@ body.has-sidebar #session-drawer {
 .approval-float-preview.hidden { display: none; }
 .approval-float-actions { display: flex; align-items: center; gap: 8px; }
 .approval-float-note { flex: 1; min-width: 0; font-size: 11px; color: var(--muted); }
+/* v5.3.1 (T07): the risk explanation and the remember tick, on the card
+   and on the float. The explanation informs; the tick persists a choice. */
+.approval-risk-explanation { margin-top: 8px; font-size: 12px; line-height: 1.5; color: var(--err, #b3261e); }
+.approval-remember { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; }
+.approval-remember input { accent-color: var(--accent, #4c8dff); }
+.approval-float-risk { margin-top: 8px; font-size: 12px; line-height: 1.5; color: var(--err, #b3261e); }
+.approval-float-risk.hidden { display: none; }
+.approval-float-remember-row { flex: none; margin-top: 0; }
+.approval-remember-box { margin: 0; }
 .approval-float-actions .approval-btn { min-width: 96px; font-size: 13px; padding: 7px 14px; border-radius: var(--r-ctl); }
 .approval-float.deciding { opacity: 0.9; }
 .approval-float.invalid { border-left-color: var(--err); }
@@ -5007,7 +5018,7 @@ html { color-scheme: light; background: var(--paper); }
   box-shadow: 0 1px 2px rgba(17, 17, 17, 0.10), inset 0 0 0 0.5px rgba(17, 17, 17, 0.05);
 }
 
-/* The effort <select> was 25px wide with a 12px arrow inset, so "高" and the
+/* The effort <select> was 25px wide with a 12px arrow inset, so "High" and the
    caret shared 11px of content box and the value looked clipped. Give the
    control a real content width and put the caret 2px from its edge. */
 #reasoning-chip { gap: var(--s6); }
@@ -5026,8 +5037,8 @@ html { color-scheme: light; background: var(--paper); }
 body.has-sidebar #session-drawer,
 body.has-sidebar #session-drawer.hidden { background: var(--tint); }
 
-/* "批量" had a transparent fill AND a transparent border, so it read as a word
-   floating next to a real button. Same surface, same hairline as "+ 新对话";
+/* "Batch" had a transparent fill AND a transparent border, so it read as a word
+   floating next to a real button. Same surface, same hairline as "+ New chat";
    weight alone says which one is primary. */
 #session-drawer .drawer-head-actions .btn-secondary {
   background: var(--paper);
@@ -6031,7 +6042,7 @@ body.has-sidebar #session-drawer.is-collapsed { width: 76px; }
   animation: wb-pulse 1.6s ease-in-out infinite;
 }
 @keyframes wb-pulse { 0%,100% { opacity: 1 } 50% { opacity: .28 } }
-/* v3.0 R7-C7: 运行中 above, 已完成 below, ten rows at a time. */
+/* v3.0 R7-C7: Running above, Completed below, ten rows at a time. */
 .wb-agents-sub { font-size: 11px; color: #8A8A8E; padding: 6px 2px 2px; }
 .wb-more {
   width: 100%; margin: 6px 0 2px; padding: 4px 0;
@@ -6068,7 +6079,7 @@ body.has-sidebar #session-drawer.is-collapsed { width: 76px; }
 /* --- v3.0: one right-hand surface at a time ---------------------------------
    The workbench and the Close rail are both right-hand columns. With both open
    on a 1280px window the transcript was left ~100px wide, which renders Chinese
-   as a vertical pillar of single characters (the "PASS 竖成一列" class of bug).
+   as a vertical pillar of single characters (the "PASS stacked in a column" class of bug).
    The rail steps aside while the workbench is up and returns when it closes. */
 #stage { min-width: 320px; }
 body.workbench-open.close-rail-open #close-rail { display: none; }
@@ -6156,12 +6167,12 @@ body.workbench-open.close-rail-open #workbench { padding-right: 0; }
 .tool-card:hover .tool-toggle, .tool-toggle.open { opacity: .85; }
 /* Only an open detail panel shows a content area; R7 gives it a container
    (see the R7-A block at the end of this sheet). */
-/* The facts that left the row: 退出码 0 · 1.2s. */
+/* The facts that left the row: exit code 0 · 1.2s. */
 .tool-meta {
   font-size: 11px; line-height: 16px; padding: 1px 0 3px;
   color: #8A8A8E; font-variant-numeric: tabular-nums;
 }
-/* One turn's receipt: 共执行 7 分 55 秒 ⌄ on the left, 304 token/s on the right.
+/* One turn's receipt: 7m 55s of runtime ⌄ on the left, 304 token/s on the right.
    This is the whole turn, so it is the only place a run duration appears. */
 .turn-head {
   display: flex; align-items: center; gap: 6px;
@@ -6177,7 +6188,7 @@ body.workbench-open.close-rail-open #workbench { padding-right: 0; }
 .turn-head-toggle.collapsed .chev { transform: rotate(-90deg); }
 .turn-head-rate { margin-left: auto; color: #9A9AA0; font-variant-numeric: tabular-nums; }
 /* The thinking row is the same row, one step quieter: a brain glyph, then
-   思考过程. A mask keeps the glyph the same colour as every other icon
+   thinking process. A mask keeps the glyph the same colour as every other icon
    without injecting SVG into a text node the collapse animation rewrites. */
 .ref-think { color: #8A8A8E; }
 .ref-think[data-collapsed="1"] { position: relative; padding-left: 22px; }
@@ -6212,8 +6223,8 @@ body.workbench-open.close-rail-open #workbench { padding-right: 0; }
    a 200-line command stretched the whole transcript, and there was nothing to
    scroll because the page grew instead of the pane.
 
-   Now: one rounded box (10px, 1px edge, 10/12 padding), 输入 and 输出 as two
-   labelled sections separated by a rule, a third 建议 section only when the
+   Now: one rounded box (10px, 1px edge, 10/12 padding), Input and Output as two
+   labelled sections separated by a rule, a third Advice section only when the
    call failed, and two scroll ceilings — 240px per section, 320px for the
    whole pane. Nothing overflows the page and nothing scrolls sideways. */
 .tool-detail.open {
@@ -6982,6 +6993,9 @@ html[data-theme="dark"] .tb-left .status-text[data-status="cancelled"],
   --at-s1: 8px; --at-s2: 16px; --at-s3: 24px; --at-s4: 32px; --at-s5: 40px; --at-s6: 48px;
   --at-fs-0: 12px; --at-fs-1: 15px; --at-fs-2: 18.5px; --at-fs-3: 23.5px; --at-fs-4: 29.5px;
   --at-r-ctl: 8px; --at-r-card: 12px; --at-r-sheet: 16px;
+  /* v5.3.1: the 8px Stop glyph keeps its 2px corner as a named role, so no
+     component rule carries a hand-written pixel radius. */
+  --at-r-glyph: 2px;
   --at-gutter: 16px;
   --at-ledger-w: 432px;
   --at-stage-pad-x: 24px;
@@ -7226,7 +7240,7 @@ body.atelier-open #workbench {
 .atelier-check.is-pass .atelier-check-state { color: var(--ok); }
 .atelier-check.is-fail .atelier-check-state { color: var(--err); }
 .atelier-check-cmd {
-  flex: 1 1 160px; min-width: 0; padding: 2px 6px; border-radius: 4px;
+  flex: 1 1 160px; min-width: 0; padding: 2px 6px; border-radius: var(--r-hair);
   background: var(--tint); font-family: var(--mono); font-size: var(--at-fs-0); overflow-wrap: anywhere;
 }
 .atelier-check-exit { font-family: var(--mono); font-size: var(--at-fs-0); color: var(--muted); white-space: nowrap; }
@@ -7370,7 +7384,7 @@ body.atelier-stage-mode #stage { justify-content: flex-start; }
   background: color-mix(in srgb, var(--err) 10%, var(--paper));
 }
 .atelier-act-stop::before {
-  content: ""; width: 8px; height: 8px; border-radius: 2px;
+  content: ""; width: 8px; height: 8px; border-radius: var(--at-r-glyph);
   background: currentColor; flex: none;
 }
 .atelier-act-stop:hover {
@@ -7416,3 +7430,217 @@ html[data-theme="dark"] .profile-manage-row.active:hover { background: var(--acc
 html[data-theme="dark"] .row-item:hover:not(.active) { background: rgba(255, 255, 255, 0.06); }
 html[data-theme="dark"] .row-item.active,
 html[data-theme="dark"] .row-item.active:hover { background: var(--accent-tint); }
+
+/* v5.3.1 (T08/T09): secret mask, copy button, quote blocks, @ session menu */
+.secret-masked {
+  border-bottom: 1px dotted var(--muted, #888);
+  cursor: pointer;
+  font-variant-ligatures: none;
+}
+.secret-masked.secret-revealed {
+  border-bottom-color: var(--accent, #5b6cff);
+  background: var(--accent-soft, rgba(91, 108, 255, 0.12));
+}
+.secret-reveal-btn {
+  margin-left: 8px;
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 1.6;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--edge, #d8d8dc);
+  background: transparent;
+  color: var(--secondary, inherit);
+  cursor: pointer;
+  vertical-align: baseline;
+}
+.secret-reveal-btn:hover {
+  background: var(--tint);
+}
+.msg.user {
+  position: relative;
+}
+.msg-copy-btn {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  opacity: 0;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.6;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--edge, #d8d8dc);
+  background: var(--paper, #fff);
+  color: var(--secondary, inherit);
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+.msg.user:hover .msg-copy-btn,
+.msg-copy-btn:focus-visible {
+  opacity: 1;
+}
+.quoted-block {
+  margin: 4px 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--accent, #5b6cff);
+  color: var(--secondary, inherit);
+  white-space: pre-wrap;
+}
+.at-menu {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+  z-index: 40;
+  width: min(460px, 92vw);
+  max-height: 280px;
+  overflow: auto;
+  padding: 6px;
+  border-radius: var(--r-card);
+  border: 1px solid var(--edge, #d8d8dc);
+  background: var(--paper, #fff);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.at-menu-head {
+  font-size: 11px;
+  padding: 4px 8px;
+  color: var(--muted, #777);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.at-menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--ink, inherit);
+  cursor: pointer;
+  text-align: left;
+}
+.at-menu-item:hover,
+.at-menu-item:focus-visible {
+  background: var(--tint);
+  outline: none;
+}
+.at-menu-title {
+  font-size: 13px;
+}
+.at-menu-id {
+  font-size: 11px;
+  color: var(--muted, #777);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.quote-action {
+  z-index: 60;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--edge, #d8d8dc);
+  background: var(--paper, #fff);
+  color: var(--ink, inherit);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+
+/* v5.3.1: Cruise Mode - the runtime switch beside the Send button. The
+   button carries the state on its own (a dot + the word), so it reads the
+   same in every window without a settings trip. Height and radius follow the
+   composer control tokens so it stays on the Send button's centre line, and
+   the fixed min-width keeps the row from shifting when the label changes. */
+.cruise-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--ctl-h);
+  min-height: var(--ctl-h);
+  min-width: 118px;
+  padding: 0 var(--s12);
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--t-fast) var(--e-standard), background var(--t-fast) var(--e-standard), border-color var(--t-fast) var(--e-standard);
+}
+.cruise-btn:hover:not(:disabled) { color: var(--ink); background: var(--tint); }
+.cruise-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cruise-btn:disabled { opacity: 0.6; cursor: progress; }
+.cruise-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ghost, var(--rule));
+  flex: none;
+}
+.cruise-btn.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+.cruise-btn.active .cruise-dot { background: var(--accent); }
+.cruise-btn.cruising .cruise-dot { animation: cruise-pulse 1.2s ease-in-out infinite; }
+.cruise-btn.paused {
+  color: var(--warn);
+  border-color: var(--warn);
+  background: rgba(183, 121, 31, 0.10);
+}
+.cruise-btn.paused .cruise-dot { background: var(--warn); }
+@keyframes cruise-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+.cruise-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  max-width: var(--measure);
+  margin: var(--s8) auto 0;
+  padding: 0 4px;
+  min-height: 20px;
+  font-size: var(--fs12);
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.cruise-note.hidden { display: none; }
+.cruise-note.cruising { color: var(--accent); }
+.cruise-note.paused { color: var(--warn); }
+.cruise-note.done { color: var(--muted); }
+.cruise-note.error { color: var(--err); }
+.cruise-note-text { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cruise-note-btn {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+}
+.cruise-note-btn:hover { background: var(--tint); }
+.cruise-note-btn.primary { font-weight: 600; }
+.cruise-note-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* An open status line makes the composer taller; lift the floating loop chip
+   (bottom: 84px in loop-status.js) above the composer it would otherwise
+   cover, including the Send/Stop button. */
+body.cruise-note-open #loop-status { bottom: calc(84px + var(--cruise-note-h, 30px)); }
+@media (max-width: 640px) {
+  .cruise-btn { min-width: 0; padding: 0 8px; }
+  .cruise-note { margin-top: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cruise-btn.cruising .cruise-dot { animation: none; }
+}

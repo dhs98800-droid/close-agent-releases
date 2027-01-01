@@ -209,10 +209,9 @@ fn task_status_is_written_back_by_the_runtime_not_the_ui() {
 }
 
 #[test]
-fn every_new_string_exists_in_both_languages() {
-    let app = close_gui::server::app_js_source();
+fn every_new_string_exists_in_the_english_dictionary() {
+    let app = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/lang/en.json")).expect("lang/en.json");
     let keys = [
-        // v5.0.0: Close left Beta; the close.beta key was removed from both dictionaries.
         "close.title", "close.goal", "close.tasks", "close.no.tasks",
         "close.no.goal", "close.open.session", "close.task.planned", "close.task.queued",
         "close.task.running", "close.task.reviewing", "close.task.needs_you",
@@ -222,37 +221,26 @@ fn every_new_string_exists_in_both_languages() {
         "side.collapse", "side.expand", "side.nav.aria",
     ];
     for key in keys {
-        let n = app.matches(&format!("\"{key}\":")).count();
-        assert!(n >= 2, "{key} must exist in both dictionaries (found {n})");
+        let needle = format!("\"{key}\":");
+        assert!(app.contains(&needle), "{key} must exist in the English dictionary");
     }
 }
 
 #[test]
-fn dictionary_keys_are_balanced() {
-    let app = close_gui::server::app_js_source();
-    let en_start = app.find("  en: {").expect("en dictionary");
-    let zh_start = app.find("  zh: {").expect("zh dictionary");
-    let end = zh_start
-        + app[zh_start..]
-            .find("\n};")
-            .expect("dictionary end after the zh map");
-    let block = |from: usize, to: usize| -> BTreeSet<String> {
-        app[from..to]
-            .lines()
-            .filter_map(|l| {
-                let l = l.trim();
-                let a = l.strip_prefix('"')?;
-                let (key, _) = a.split_once("\": ")?;
-                Some(key.to_string())
-            })
-            .collect()
-    };
-    let en = block(en_start, zh_start);
-    let zh = block(zh_start, end);
-    let missing_in_zh: Vec<&String> = en.difference(&zh).collect();
-    let missing_in_en: Vec<&String> = zh.difference(&en).collect();
-    assert!(
-        missing_in_zh.is_empty() && missing_in_en.is_empty(),
-        "dictionary drift — zh missing {missing_in_zh:?}, en missing {missing_in_en:?}"
-    );
+fn the_english_dictionary_carries_only_english_values() {
+    let raw = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/lang/en.json")).expect("lang/en.json");
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("lang/en.json parses");
+    let strings = parsed["strings"].as_object().expect("strings object");
+    let mut bad: Vec<String> = Vec::new();
+    for (key, value) in strings {
+        let s = value.as_str().unwrap_or_default();
+        let non_english = s.chars().any(|c| {
+            let u = c as u32;
+            (0x3040..=0x30FF).contains(&u) || (0x3400..=0x4DBF).contains(&u) || (0x4E00..=0x9FFF).contains(&u) || (0xAC00..=0xD7AF).contains(&u) || (0xFF00..=0xFFEF).contains(&u)
+        });
+        if s.is_empty() || non_english {
+            bad.push(key.clone());
+        }
+    }
+    assert!(bad.is_empty(), "English dictionary has empty or non-English values: {bad:?}");
 }

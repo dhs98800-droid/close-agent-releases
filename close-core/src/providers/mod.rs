@@ -666,13 +666,13 @@ mod tests {
     fn sse_line_splitter_survives_split_utf8_and_crlf() {
         let mut s = SseLines::new();
         let mut lines = Vec::new();
-        let text = "data: 你好\r\ndata: world\n";
+        let text = "data: \u{4f60}\u{597d}\r\ndata: world\n";
         let bytes = text.as_bytes();
         // Split in the middle of the first Chinese character.
         let cut = 8;
         s.push(&bytes[..cut], |l| lines.push(l.to_string()));
         s.push(&bytes[cut..], |l| lines.push(l.to_string()));
-        assert_eq!(lines, vec!["data: 你好".to_string(), "data: world".to_string()]);
+        assert_eq!(lines, vec!["data: \u{4f60}\u{597d}".to_string(), "data: world".to_string()]);
     }
 }
 

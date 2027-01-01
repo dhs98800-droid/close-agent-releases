@@ -155,8 +155,8 @@ SDKs, the example plugin, `tools/sfx`, `docs/ARCHITECTURE.md`,
   'test_*.py'`: **96 OK**.
 - **Static gates, all 0 mismatches**: platform-audit (197 hits, 0 unguarded),
   local-only-audit (107 surfaces, 0), workflow-audit (10 files / 15 jobs, 0),
-  brand-check (129 allowlisted, 0 outside), i18n-docs-check (39 pairs, 0),
-  map-check (13 crates, 84 tools, 218 path refs, 0 missing), doc-claims (0),
+  brand-check (129 allowlisted, 0 outside), i18n-docs-check (39 pairs, 0; retired
+  in v5.3.1, replaced by `scripts/english-only-check.py`), map-check (13 crates, 84 tools, 218 path refs, 0 missing), doc-claims (0),
   check-release-config OK, check-pin (3 pinned, 0 unpinned, 0 problems for
   macos-aarch64).
 - **Neutral source archive**: `scripts/package-source.sh` +

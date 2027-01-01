@@ -40,7 +40,7 @@ def main():
 
     html = """<!doctype html>
 <meta charset="utf-8">
-<title>Close TUI 1.1.10 — 词标、转盘与对齐</title>
+<title>Close TUI 1.1.10 - tokens, spinner and alignment</title>
 <style>
   :root{
     --bg:#141416; --panel:#1b1b1f; --line:#2a2a30; --ink:#e8e8ed; --dim:#8e8e93;
@@ -65,13 +65,13 @@ def main():
   .tag{font-size:11px;padding:1px 7px;border-radius:99px;font-weight:600}
   .tag.bad{background:#3a2226;color:#ff9aa2}
   .tag.good{background:#1e3326;color:#8fd6a3}
-  /* 12px/18px 整数：小数行高在 Retina 上逐行累积成半像素，30 行就歪一列 */
+  /* 12px/18px whole pixels: fractional line heights accumulate half pixels on Retina and skew a 30-row block */
   pre{margin:0;padding:14px 16px;
       font:12px/18px "SF Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
       font-variant-ligatures:none;
       white-space:pre;overflow-x:auto;min-height:calc(30 * 18px)}
   .row{white-space:pre;height:18px}
-  /* 回退字体里中日的字宽不等于 2 个 mono 字符宽，所以每个宽字符自己占 2ch 的格子 */
+  /* In fallback fonts a CJK glyph is not exactly 2 mono cells wide, so each wide character gets its own 2ch cell */
   .w{display:inline-block;width:2ch;text-align:center;overflow:hidden}
   .cw{display:inline-block;width:1ch}
   .ctrl{display:flex;gap:14px;align-items:center;padding:4px 30px 26px;color:var(--dim);font-size:12.5px}
@@ -81,33 +81,33 @@ def main():
   .notes li{margin:5px 0}
 </style>
 <header>
-  <h1>Close TUI：同一个回合，两种画法</h1>
-  <div class="sub">左：1.1.10 原渲染器（框线 + <code>You:</code>/<code>AI:</code> 前缀）。
-    右：本轮按 <code>openai/app-server</code> 的 <code>app-server-rs/tui</code> 重写。
-    两边都是<b>真实二进制</b>在 pty 里跑出来的字节，不是手绘。</div>
+  <h1>Close TUI: one turn, two renderings</h1>
+  <div class="sub">Left: the 1.1.10 renderer (borders + <code>You:</code>/<code>AI:</code> prefixes).
+    Right: rewritten this round after <code>openai/app-server</code> <code>app-server-rs/tui</code>.
+    Both sides are bytes from the <b>real binary</b> running in a pty, not hand-drawn.</div>
 </header>
 <div class="grid">
-  <div class="pane"><h2><span class="tag bad">before</span> 框线版</h2><pre id="a"></pre></div>
-  <div class="pane"><h2><span class="tag good">after</span> App Server 风格</h2><pre id="b"></pre></div>
+  <div class="pane"><h2><span class="tag bad">before</span> bordered version</h2><pre id="a"></pre></div>
+  <div class="pane"><h2><span class="tag good">after</span> App Server style</h2><pre id="b"></pre></div>
 </div>
 <div class="ctrl">
-  <span>帧</span><input id="seek" type="range" min="0" value="0">
+  <span>frame</span><input id="seek" type="range" min="0" value="0">
   <span id="lbl"></span>
 </div>
 <div class="notes">
-  <b>看完左右两栏能直接读出的差别：</b>
+  <b>Differences you can read directly from the two columns:</b>
   <ul>
-    <li><b>框线不承重。</b>旧版每边各一道 border，正文只剩 58 列；中文每字占两格，
-        里面的 <code>│</code> 直接被挤歪（左栏第 3、8、11 行就是被挤坏的框）。新版没有框线，
-        靠 <code>▌</code> / <code>•</code> / <code>  └</code> 两列装订线区分角色。</li>
-    <li><b>层级靠字重，不靠颜色。</b><code>You:</code>/<code>AI:</code> 是标签；
-        App Server 用「符号 + 缩进」——<code>▌</code> 是用户，<code>•</code> 是助手与工具，
-        <code>  └</code> 是工具的下挂细节。</li>
-    <li><b>控制标记不出现。</b>左栏第 9 行的 <code>[DONE]</code> 是模型的控制标记，
-        旧版把它当正文画了出来；新版在提交时剥掉。</li>
-    <li><b>输入回显不留在屏幕上。</b>左栏第 29 行尾部残留了刚敲的那句话，
-        因为终端自己回显的字符不在 ratatui 的缓冲里，下一帧不会覆盖；
-        新版把光标先停到输入行，读完再整屏清一次。</li>
+    <li><b>Borders carry no weight.</b> The old version drew a border on each side, leaving only 58 columns for text; CJK glyphs take two cells each,
+        so the inner <code>│</code> gets pushed out of alignment (rows 3, 8 and 11 in the left column are the broken box). The new version has no borders and
+        uses <code>▌</code> / <code>•</code> / <code>  └</code> as a two-column gutter to tell roles apart.</li>
+    <li><b>Hierarchy comes from glyph weight, not color.</b> <code>You:</code>/<code>AI:</code> are labels;
+        App Server uses "symbol + indent" -- <code>▌</code> is the user, <code>•</code> is the assistant and tools,
+        <code>  └</code> is a tool's detail line.</li>
+    <li><b>Control markers never appear.</b> The <code>[DONE]</code> on row 9 of the left column is a model control marker that the
+        old version drew as text; the new version strips it on commit.</li>
+    <li><b>Typed input echo does not stay on screen.</b> Row 29 of the left column keeps the tail of the sentence just typed,
+        because characters echoed by the terminal itself are not in the ratatui buffer and the next frame does not overwrite them;
+        the new version parks the cursor on the input line, reads, then clears the whole screen once.</li>
   </ul>
 </div>
 <script>

@@ -191,11 +191,11 @@ impl Terminal {
 /// and the fallback is "internal" - never "done".
 pub fn failure_stage(cause: &str) -> &'static str {
     let c = cause.to_ascii_lowercase();
-    if c.contains("上下文窗口") || c.contains("context window") {
+    if c.contains("\u{4e0a}\u{4e0b}\u{6587}\u{7a97}\u{53e3}") || c.contains("context window") {
         "window"
     } else if c.contains("panicked") || c.contains("panic") {
         "tool"
-    } else if c.contains("墙钟") || c.contains("wall clock") || c.contains("max_turn_secs") {
+    } else if c.contains("\u{5899}\u{949f}") || c.contains("wall clock") || c.contains("max_turn_secs") {
         // v3.0 R9-H3-3: the turn own time ceiling. Matched on our own wording
         // on purpose: a provider that times out is a `provider` failure, and
         // mapping every "timeout" here would hide that.
@@ -213,8 +213,8 @@ pub fn failure_stage(cause: &str) -> &'static str {
     } else if c.contains("no such file")
         || c.contains("permission denied")
         || c.contains("read-only")
-        || c.contains("只读")
-        || c.contains("写入")
+        || c.contains("\u{53ea}\u{8bfb}")
+        || c.contains("\u{5199}\u{5165}")
         || c.contains("eacces")
         || c.contains("erofs")
     {
@@ -409,7 +409,7 @@ pub fn classify(
             // work, so "Done" is not a claim to audit but a false statement.
             // Checked before every rule below — in particular before
             // `no_side_effects` , which is exactly the short-circuit that made a
-            // single refused write report a green "完成" with an empty evidence
+            // single refused write report a green "Done" with an empty evidence
             // panel.
             if evidence.has_unrecovered_failure() {
                 let terminal = tool_failure_terminal(&evidence);

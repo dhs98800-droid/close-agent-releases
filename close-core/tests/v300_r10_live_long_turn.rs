@@ -102,14 +102,14 @@ fn fifty_five_steps_across_a_compaction_still_answer_where_it_is() {
     // to compact in the middle of the turn. What the test then reads is whether
     // the answer still knows the progress and the place.
     let task = format!(
-        "在当前目录里按顺序做两件事。\n\
-         第一阶段：逐个创建 {FILES} 个文件，f01.txt 到 f{FILES:02}.txt。\n\
-         规则：一次工具调用只创建一个文件（write_file），每写完一个就用 run_shell 跑一次 \"ls -l\" \
-         看一眼目录（这是检查，不是必须成功）；不要一次写多个文件，也不要写 shell 循环；\
-         每个文件的内容就是它自己的文件名。\n\
-         第二阶段：用 run_shell 执行 \"seq 1 12000 > big.txt\"，然后用 read_file 打开 big.txt，\
-         数出它有多少行。\n\
-         最后用三句话回答：(1) 一共创建了几个文件；(2) 它们放在哪个目录；(3) big.txt 有多少行。"
+        "\u{5728}\u{5f53}\u{524d}\u{76ee}\u{5f55}\u{91cc}\u{6309}\u{987a}\u{5e8f}\u{505a}\u{4e24}\u{4ef6}\u{4e8b}\u{3002}\n\
+         \u{7b2c}\u{4e00}\u{9636}\u{6bb5}\u{ff1a}\u{9010}\u{4e2a}\u{521b}\u{5efa} {FILES} \u{4e2a}\u{6587}\u{4ef6}\u{ff0c}f01.txt \u{5230} f{FILES:02}.txt\u{3002}\n\
+         \u{89c4}\u{5219}\u{ff1a}\u{4e00}\u{6b21}\u{5de5}\u{5177}\u{8c03}\u{7528}\u{53ea}\u{521b}\u{5efa}\u{4e00}\u{4e2a}\u{6587}\u{4ef6}\u{ff08}write_file\u{ff09}\u{ff0c}\u{6bcf}\u{5199}\u{5b8c}\u{4e00}\u{4e2a}\u{5c31}\u{7528} run_shell \u{8dd1}\u{4e00}\u{6b21} \"ls -l\" \
+         \u{770b}\u{4e00}\u{773c}\u{76ee}\u{5f55}\u{ff08}\u{8fd9}\u{662f}\u{68c0}\u{67e5}\u{ff0c}\u{4e0d}\u{662f}\u{5fc5}\u{987b}\u{6210}\u{529f}\u{ff09}\u{ff1b}\u{4e0d}\u{8981}\u{4e00}\u{6b21}\u{5199}\u{591a}\u{4e2a}\u{6587}\u{4ef6}\u{ff0c}\u{4e5f}\u{4e0d}\u{8981}\u{5199} shell \u{5faa}\u{73af}\u{ff1b}\
+         \u{6bcf}\u{4e2a}\u{6587}\u{4ef6}\u{7684}\u{5185}\u{5bb9}\u{5c31}\u{662f}\u{5b83}\u{81ea}\u{5df1}\u{7684}\u{6587}\u{4ef6}\u{540d}\u{3002}\n\
+         \u{7b2c}\u{4e8c}\u{9636}\u{6bb5}\u{ff1a}\u{7528} run_shell \u{6267}\u{884c} \"seq 1 12000 > big.txt\"\u{ff0c}\u{7136}\u{540e}\u{7528} read_file \u{6253}\u{5f00} big.txt\u{ff0c}\
+         \u{6570}\u{51fa}\u{5b83}\u{6709}\u{591a}\u{5c11}\u{884c}\u{3002}\n\
+         \u{6700}\u{540e}\u{7528}\u{4e09}\u{53e5}\u{8bdd}\u{56de}\u{7b54}\u{ff1a}(1) \u{4e00}\u{5171}\u{521b}\u{5efa}\u{4e86}\u{51e0}\u{4e2a}\u{6587}\u{4ef6}\u{ff1b}(2) \u{5b83}\u{4eec}\u{653e}\u{5728}\u{54ea}\u{4e2a}\u{76ee}\u{5f55}\u{ff1b}(3) big.txt \u{6709}\u{591a}\u{5c11}\u{884c}\u{3002}"
     );
 
     let started = std::time::Instant::now();

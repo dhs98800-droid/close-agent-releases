@@ -1,4 +1,4 @@
-//! v3.0 R8-F2: 侧边对话 — a second conversation that cannot leak into the first.
+//! v3.0 R8-F2: Side conversation -- a second conversation that cannot leak into the first.
 //!
 //! The judged points, as code: with the main conversation "running", the side
 //! pane sends and receives a reply; the two sides use DIFFERENT session ids;
@@ -15,6 +15,7 @@ fn web(name: &str) -> String {
 fn run(body: &str) -> String {
     let dom = web("tests/dom.js");
     let sc = web("side-chat.js");
+    let side_reply = "\u{4fa7}\u{8fb9}\u{7684}\u{56de}\u{7b54}";
     let script = format!(
         r#"
 var self = {{}};
@@ -49,7 +50,7 @@ var inst = CloseSideChat.create({{
     send: function (sid, text, cb) {{
       sent.push({{ sid: sid, text: text }});
       replies[sid] = (replies[sid] || []).concat([{{ role: "user", content: text }}]);
-      if (replyReady) replies[sid].push({{ role: "assistant", content: "侧边的回答" }});
+      if (replyReady) replies[sid].push({{ role: "assistant", content: "{side_reply}" }});
       cb({{ ok: true }});
     }},
     loadSession: function (cb) {{ cb(null); }},
@@ -64,6 +65,7 @@ function logSession() {{ var l = host.querySelector(".sc-log"); return l ? l.get
 "#,
         dom = dom,
         sc = sc,
+        side_reply = side_reply,
         body = body
     );
     common::eval(&script)
@@ -78,13 +80,13 @@ print("logSession=" + logSession());
 // The MAIN conversation is running right now; that is the judged situation.
 var mainRunning = true;
 replyReady = false;
-inst.send("侧边问一句");
+inst.send("\u{4fa7}\u{8fb9}\u{95ee}\u{4e00}\u{53e5}");
 print("mainRunning=" + mainRunning);
 print("sentSid=" + sent[0].sid);
 print("sentText=" + sent[0].text);
 print("pending=" + inst.isPending());
 // The reply lands on the server's side; one poll picks it up.
-replies[inst.sessionId()].push({ role: "assistant", content: "侧边的回答" });
+replies[inst.sessionId()].push({ role: "assistant", content: "\u{4fa7}\u{8fb9}\u{7684}\u{56de}\u{7b54}" });
 flush(1);
 print("pendingAfter=" + inst.isPending());
 print("bot=" + botRows());
@@ -97,7 +99,7 @@ print("allSide=" + (historyCalls.every(function (s) { return s === inst.sessionI
     assert_eq!(lines[1], "logSession=side-session-1", "the transcript is bound to that id");
     assert_eq!(lines[2], "mainRunning=true", "the main turn was running throughout");
     assert_eq!(lines[3], "sentSid=side-session-1", "the send names the side session");
-    assert_eq!(lines[4], "sentText=侧边问一句");
+    assert_eq!(lines[4], "sentText=\u{4fa7}\u{8fb9}\u{95ee}\u{4e00}\u{53e5}");
     assert_eq!(lines[5], "pending=true");
     assert_eq!(lines[6], "pendingAfter=false", "one poll after the reply ends the wait");
     assert_eq!(lines[7], "bot=1", "the side pane shows the reply it received");
@@ -125,7 +127,7 @@ var broken = CloseSideChat.create({
   }
 });
 broken.arm();
-broken.send("会不会串");
+broken.send("\u{4f1a}\u{4e0d}\u{4f1a}\u{4e32}");
 print("sidOne=" + sidOne);
 print("sidTwo=" + (broken.sessionId() || "none"));
 print("distinct=" + (sidOne !== broken.sessionId() ? "yes" : "no"));

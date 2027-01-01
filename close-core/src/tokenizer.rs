@@ -915,7 +915,7 @@ mod tests {
         let b = estimate("hello world and some more text");
         assert!(a > 0 && b > a);
         // CJK is denser per byte than ASCII, so it must cost more per char.
-        assert!(estimate("这是一个测试") > estimate("test"));
+        assert!(estimate("\u{8fd9}\u{662f}\u{4e00}\u{4e2a}\u{6d4b}\u{8bd5}") > estimate("test"));
     }
 
     #[test]
@@ -938,15 +938,15 @@ mod tests {
         let samples: &[(&str, &str)] = &[
             ("english", "The quick brown fox jumps over the lazy dog. Modern language models process text as sequences of tokens rather than characters. Understanding this distinction matters when you estimate costs, plan context budgets, or compare throughput across providers. Internationalization and interoperability require careful consideration of uncommon vocabulary."),
             ("english2", "She said that the meeting would probably start around three in the afternoon, although nobody had confirmed the room yet. We should bring the printed notes, the laptop with the presentation, and enough coffee for everyone because the discussion tends to run long when the quarterly numbers are involved."),
-            ("chinese", "现代语言模型把文本当作词元序列来处理，而不是逐个字符。理解这一点对于估算成本、规划上下文预算以及比较不同服务商的吞吐量都非常重要。我们需要仔细检查每一个模块，找出所有潜在的缺陷，并且把用户体验打磨到最好的状态。"),
-            ("chinese2", "今天下午的会议大概三点开始，不过还没有人确认会议室。请带上打印好的资料、装着演示文稿的笔记本电脑，还有足够大家喝的咖啡，因为每次讨论季度数据的时候，会议总是会拖得很长。"),
+            ("chinese", "\u{73b0}\u{4ee3}\u{8bed}\u{8a00}\u{6a21}\u{578b}\u{628a}\u{6587}\u{672c}\u{5f53}\u{4f5c}\u{8bcd}\u{5143}\u{5e8f}\u{5217}\u{6765}\u{5904}\u{7406}\u{ff0c}\u{800c}\u{4e0d}\u{662f}\u{9010}\u{4e2a}\u{5b57}\u{7b26}\u{3002}\u{7406}\u{89e3}\u{8fd9}\u{4e00}\u{70b9}\u{5bf9}\u{4e8e}\u{4f30}\u{7b97}\u{6210}\u{672c}\u{3001}\u{89c4}\u{5212}\u{4e0a}\u{4e0b}\u{6587}\u{9884}\u{7b97}\u{4ee5}\u{53ca}\u{6bd4}\u{8f83}\u{4e0d}\u{540c}\u{670d}\u{52a1}\u{5546}\u{7684}\u{541e}\u{5410}\u{91cf}\u{90fd}\u{975e}\u{5e38}\u{91cd}\u{8981}\u{3002}\u{6211}\u{4eec}\u{9700}\u{8981}\u{4ed4}\u{7ec6}\u{68c0}\u{67e5}\u{6bcf}\u{4e00}\u{4e2a}\u{6a21}\u{5757}\u{ff0c}\u{627e}\u{51fa}\u{6240}\u{6709}\u{6f5c}\u{5728}\u{7684}\u{7f3a}\u{9677}\u{ff0c}\u{5e76}\u{4e14}\u{628a}\u{7528}\u{6237}\u{4f53}\u{9a8c}\u{6253}\u{78e8}\u{5230}\u{6700}\u{597d}\u{7684}\u{72b6}\u{6001}\u{3002}"),
+            ("chinese2", "\u{4eca}\u{5929}\u{4e0b}\u{5348}\u{7684}\u{4f1a}\u{8bae}\u{5927}\u{6982}\u{4e09}\u{70b9}\u{5f00}\u{59cb}\u{ff0c}\u{4e0d}\u{8fc7}\u{8fd8}\u{6ca1}\u{6709}\u{4eba}\u{786e}\u{8ba4}\u{4f1a}\u{8bae}\u{5ba4}\u{3002}\u{8bf7}\u{5e26}\u{4e0a}\u{6253}\u{5370}\u{597d}\u{7684}\u{8d44}\u{6599}\u{3001}\u{88c5}\u{7740}\u{6f14}\u{793a}\u{6587}\u{7a3f}\u{7684}\u{7b14}\u{8bb0}\u{672c}\u{7535}\u{8111}\u{ff0c}\u{8fd8}\u{6709}\u{8db3}\u{591f}\u{5927}\u{5bb6}\u{559d}\u{7684}\u{5496}\u{5561}\u{ff0c}\u{56e0}\u{4e3a}\u{6bcf}\u{6b21}\u{8ba8}\u{8bba}\u{5b63}\u{5ea6}\u{6570}\u{636e}\u{7684}\u{65f6}\u{5019}\u{ff0c}\u{4f1a}\u{8bae}\u{603b}\u{662f}\u{4f1a}\u{62d6}\u{5f97}\u{5f88}\u{957f}\u{3002}"),
             ("rust", "pub fn resolve(model: &str, base_url: &str, enabled: bool) -> Directive {\n    let cap = capability_for_with(model, base_url, \"\");\n    let effort = if enabled { user_effort.or(Some(ReasoningEffort::Medium)) } else { None };\n    Directive { enabled, effort, wire: cap.wire, can_disable: cap.can_disable }\n}\n"),
             ("js", "function tokRatePaint() {\n  var targets = tokRateTargets();\n  if (!targets.length) return;\n  var ms = tokGenElapsedMs();\n  var rate = tokState.tokens / (ms / 1000);\n  for (var i = 0; i < targets.length; i++) targets[i].textContent = rate.toFixed(1) + \" tok/s\";\n}\n"),
             ("json", "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"system\",\"content\":\"You are a helpful assistant.\"},{\"role\":\"user\",\"content\":\"Hello\"}],\"stream\":true,\"max_tokens\":4096,\"temperature\":0.7}"),
             ("markdown", "## Work State\n### Completed\n- Fixed the tokenizer estimate (close-core/src/tokenizer.rs:700)\n- Added Gemini 3 thinking_level support\n\n### Next\n1. Run `cargo test --workspace`\n2. Package the 1.0.101 release\n"),
-            ("mixed", "用户说:请把 close-core/src/thinking/ 里的 reasoning_effort 改成 high,然后 run `cargo test -p close-core` 验证。The model should call tool_help with query keywords before guessing parameter names, because a wrong argument costs a whole round trip."),
+            ("mixed", "\u{7528}\u{6237}\u{8bf4}:\u{8bf7}\u{628a} close-core/src/thinking/ \u{91cc}\u{7684} reasoning_effort \u{6539}\u{6210} high,\u{7136}\u{540e} run `cargo test -p close-core` \u{9a8c}\u{8bc1}\u{3002}The model should call tool_help with query keywords before guessing parameter names, because a wrong argument costs a whole round trip."),
             ("digits", "Order 1234567890 total 1234.56 USD, ref 20241115-0042, phone +86 13800138000, id 9f8e7d6c5b4a3210."),
-            ("cjk_punct", "「你好,世界!」他说:「这是一个测试。」……真的吗?是的——当然是。"),
+            ("cjk_punct", "\u{300c}\u{4f60}\u{597d},\u{4e16}\u{754c}!\u{300d}\u{4ed6}\u{8bf4}:\u{300c}\u{8fd9}\u{662f}\u{4e00}\u{4e2a}\u{6d4b}\u{8bd5}\u{3002}\u{300d}\u{2026}\u{2026}\u{771f}\u{7684}\u{5417}?\u{662f}\u{7684}\u{2014}\u{2014}\u{5f53}\u{7136}\u{662f}\u{3002}"),
         ];
         let mut sum_ape = 0.0f64;
         for (name, text) in samples {

@@ -7,7 +7,7 @@
 //!     (submitted pinyin / closed the drawer behind the candidate window);
 //!   * search boxes filtered on IME preedit instead of committed text;
 //!   * the CLI TUI only recognised ASCII slash commands and misrouted
-//!     `/中文` to "Unknown command".
+//!     a slash followed by CJK text to "Unknown command".
 
 mod common;
 
@@ -193,12 +193,13 @@ fn ask_input_and_global_escape_ignore_ime_composition() {
         &shell,
         "if (askInput) askInput.addEventListener(\"keydown\", function (e) {",
     );
+    let typed = "\u{4f60}\u{597d}";
     let ask_script = format!(
         r#"
 {helper}
 var asks = [];
 function sendAskAnswer(v) {{ asks.push(v); }}
-var askInput = {{ value: "你好" }};
+var askInput = {{ value: "{typed}" }};
 var handler = function (e) {{ {body} }};
 function fire(over) {{
   var e = {{ key: "Enter", keyCode: 13, isComposing: false, preventDefault: function () {{}} }};
@@ -211,11 +212,12 @@ fire({{ keyCode: 229 }});
 print(JSON.stringify(asks));
 "#,
         helper = helper,
-        body = ask_body
+        body = ask_body,
+        typed = typed,
     );
     let asks = common::eval(&ask_script);
     assert_eq!(
-        asks, "[\"你好\"]",
+        asks, "[\"\u{4f60}\u{597d}\"]",
         "Enter during IME composition must confirm the candidate, not submit the answer: {asks}"
     );
 
@@ -285,7 +287,7 @@ fn cli_tui_normalises_fullwidth_commands_and_keeps_slash_messages_as_text() {
         "pub fn normalize_fullwidth(",
         "pub fn is_slash_command_line(",
         "pub fn normalize_paste(",
-        "normalize_paste(&text)",
+        "normalize_paste(text)",
         "if is_slash_command_line(&cmd_line)",
         "normalize_fullwidth_char(c).is_ascii_digit()",
         "normalize_fullwidth_char(c).eq_ignore_ascii_case(&'y')",
@@ -294,6 +296,6 @@ fn cli_tui_normalises_fullwidth_commands_and_keeps_slash_messages_as_text() {
     }
     assert!(
         !app.contains("if line.starts_with('/') {"),
-        "a message like /你好 must not be routed as a slash command"
+        "a message like /\u{4f60}\u{597d} must not be routed as a slash command"
     );
 }

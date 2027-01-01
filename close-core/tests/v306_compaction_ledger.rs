@@ -1,7 +1,7 @@
 //! v3.0.6 — compaction must keep what the task already decided.
 //!
 //! The old checkpoint had the right SHAPE and the wrong CONTENT: `Key Decisions`
-//! was filled only when a line happened to contain 决定/decided, capped at six
+//! was filled only when a line happened to contain a decide/decided marker, capped at six
 //! 160-char first lines, and — the actual loss — a previous checkpoint is a
 //! `Role::System` message that the collector skipped outright. Round two of a
 //! long task therefore folded round one's checkpoint away, and a decision made
@@ -38,18 +38,18 @@ fn tool(text: &str) -> ChatMessage {
 }
 
 /// The decision a resumed task must still know about.
-const DECISION: &str = "决定：配置存 SQLite，不用 JSON 文件";
+const DECISION: &str = "\u{51b3}\u{5b9a}\u{ff1a}\u{914d}\u{7f6e}\u{5b58} SQLite\u{ff0c}\u{4e0d}\u{7528} JSON \u{6587}\u{4ef6}";
 
 /// Round one: the decision is in the folded range and reaches the checkpoint.
 #[test]
 fn a_decision_survives_one_compaction_verbatim() {
     let messages = vec![
         ChatMessage::system("sys"),
-        user("把配置存起来"),
+        user("\u{628a}\u{914d}\u{7f6e}\u{5b58}\u{8d77}\u{6765}"),
         assistant(DECISION),
         assistant("now I will write the code"),
         tool("wrote src/db.rs"),
-        user("继续"),
+        user("\u{7ee7}\u{7eed}"),
     ];
     // Fold everything except the system prompt and the last user turn.
     let summary = checkpoint_summary(&messages, &[1, 2, 3, 4]);
@@ -67,7 +67,7 @@ fn a_decision_survives_one_compaction_verbatim() {
 fn a_decision_survives_a_second_compaction() {
     let first_round = vec![
         ChatMessage::system("sys"),
-        user("把配置存起来"),
+        user("\u{628a}\u{914d}\u{7f6e}\u{5b58}\u{8d77}\u{6765}"),
         assistant(DECISION),
         tool("wrote src/db.rs"),
     ];
@@ -106,10 +106,10 @@ fn a_long_narrative_cannot_push_the_decision_out() {
     ];
     let summary = checkpoint_summary(&messages, &[1, 2, 3, 4]);
     assert!(
-        summary.contains("配置存 SQLite"),
+        summary.contains("\u{914d}\u{7f6e}\u{5b58} SQLite"),
         "the ledger is protected from the clip: {} chars, decision present: {}",
         summary.chars().count(),
-        summary.contains("配置存 SQLite")
+        summary.contains("\u{914d}\u{7f6e}\u{5b58} SQLite")
     );
     // And it still fits its slot, with the sections in the documented order.
     assert!(summary.chars().count() <= 3_200, "checkpoint must stay bounded");
@@ -122,7 +122,7 @@ fn a_long_narrative_cannot_push_the_decision_out() {
 #[test]
 fn compact_messages_keeps_the_decision_across_two_rounds() {
     let mut messages = vec![ChatMessage::system("sys")];
-    messages.push(user("把配置存起来"));
+    messages.push(user("\u{628a}\u{914d}\u{7f6e}\u{5b58}\u{8d77}\u{6765}"));
     messages.push(assistant(DECISION));
     for i in 0..40 {
         messages.push(user(&format!("step {i} {}", "filler ".repeat(20))));
@@ -130,12 +130,12 @@ fn compact_messages_keeps_the_decision_across_two_rounds() {
     }
     let once = compact_messages(&messages, 1_200, 4, CompactLevel::Auto);
     assert!(
-        once.messages.iter().any(|m| m.content.contains("配置存 SQLite")),
+        once.messages.iter().any(|m| m.content.contains("\u{914d}\u{7f6e}\u{5b58} SQLite")),
         "round 1 must keep the decision"
     );
     let twice = compact_messages(&once.messages, 900, 4, CompactLevel::Auto);
     assert!(
-        twice.messages.iter().any(|m| m.content.contains("配置存 SQLite")),
+        twice.messages.iter().any(|m| m.content.contains("\u{914d}\u{7f6e}\u{5b58} SQLite")),
         "round 2 must keep it too: {:?}",
         twice.messages.iter().map(|m| m.content.chars().take(60).collect::<String>()).collect::<Vec<_>>()
     );

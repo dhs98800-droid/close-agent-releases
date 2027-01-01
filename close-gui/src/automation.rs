@@ -254,6 +254,7 @@ impl RuntimeWorkflowHost {
                     args_summary: reason.chars().take(160).collect(),
                     preview: close_core::confirm::preview_for(name, args, &cwd_abs),
                     risk_class: Some("guard_ask".to_string()),
+                    risk_explanation: close_core::safety::risk_explanation("guard_ask").to_string(),
                     expires_at: now.saturating_add(secs),
                     expires_at_iso: approval::iso8601(now.saturating_add(secs)),
                 };

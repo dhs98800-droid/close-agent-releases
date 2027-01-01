@@ -1,0 +1,177 @@
+# =============================================================================
+# English-only allowlist - the ratchet for scripts/english-only-check.py
+# =============================================================================
+#
+# The project carries one built-in language: English. A third party can still
+# change the interface language at runtime by importing a dictionary (schema v1,
+# see docs/i18n.md), so nothing in this repository needs a second language.
+#
+# These entries are the ONLY files allowed to hold text that is not English.
+# Each line is tab-separated:
+#
+#   <path-glob><TAB><reason>
+#
+# The list can only shrink: a path that no longer exists, or that no longer
+# holds the offending text, makes the gate fail with "stale allowlist entry"
+# so the waiver cannot outlive its reason.
+#
+# Only third-party material belongs here. Self-authored source, documentation,
+# tests and scripts do NOT. Vendored third-party files that are plain ASCII
+# (marked.min.js, katex.min.js, katex.min.css, katex-LICENSE.txt) need no
+# entry: the gate only flags non-Latin writing systems and full-width forms.
+#
+# ------------------------------------------------------------- gate 1 --------
+# Third-party libraries and license texts, vendored into the web client.
+# (Currently empty: every vendored web asset is plain ASCII. hljs.common.min.js
+# was rewritten as a self-authored shim, so it no longer needs a waiver.)
+
+
+# ------------------------------------------------------------ gate 2 --------
+# Escaped non-Latin code points (backslash-u escapes). The gate decodes them
+# and applies the same non-Latin ranges. Each entry below is a reviewed
+# exception with its reason; everything else must be ASCII English. Legacy
+# local data compatibility entries are documented in docs/i18n.md.
+#
+close-app-server/tests/transport.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-app-server/tests/turn_stream.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-app/src/lib.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-app/tests/v312_app_p2.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-cli/src/app_client.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-cli/src/style.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-cli/src/tool_row.rs	full-width sentence punctuation in subagent task text and width test fixture
+close-cli/src/tui/app.rs	full-width IME normalization for pasted commands/input and its tests
+close-cli/src/tui/render.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-cli/src/tui/stop.rs	stop-intent vocabulary includes non-English user phrases (functional input matcher) and tests
+close-cli/src/tui/store.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-cli/tests/tui_scenarios.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-cli/tests/v300_cli_parity.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-cli/tests/v311_ime_cli.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-cli/tests/v312_cli_p2.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-cli/tests/v410_skill_cli.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-cli/tests/v500_tui_fold.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-cli/tests/v511_cli_parity.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/advisor.rs	multilingual advisor-verdict keyword parser (non-English model replies) and tests
+close-core/src/agent/checkpoint.rs	multilingual decision/directive keyword matching for non-English conversations
+close-core/src/agent/checkpoint_protocol_tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/agent/compaction_levers_tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/agent/config.rs	multilingual query stopwords and config Unicode test fixtures
+close-core/src/agent/error_taxonomy_tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/agent/hook_runtime_wiring_tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/agent/ladder_tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/agent/tests/loop_cases.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/agent/tests/policy_cases.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/agent/tests/prompt_cases.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/app_server_bridge.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/automation/schedule_time.rs	full-width colon parsing and multibyte BYDAY test fixture
+close-core/src/categorize.rs	multilingual task-category keyword table (non-English user input) and tests
+close-core/src/compaction_engine/tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/context_budget.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/context_manager.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/credentials.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/document.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/exec_policy/tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/history_reduction.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/hooks_runtime.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/intercept/tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/journal/v312_p2_journal_tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/memory_store.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/openai_provider/provider.rs	non-English provider error phrase (connection) matcher
+close-core/src/openai_provider/tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/output_truncate.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/plan_ledger/model.rs	multilingual tool-category keyword table (non-English tool names)
+close-core/src/provider_error.rs	multilingual provider-overflow phrase matcher (non-English provider errors) and tests
+close-core/src/providers/mod.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/safety/risk.rs	multilingual prompt-injection pattern list (non-English injection phrases)
+close-core/src/safety/tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/sandbox_seatbelt.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/skill_pack.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/skill_route.rs	multilingual skill-trigger alias table and tests: matches non-English trigger words
+close-core/src/subagent_pool.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/thinking/apply.rs	multilingual thinking-rejection phrase matcher (non-English provider errors)
+close-core/src/thinking/tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/tokenizer.rs	CJK tokenizer regex and Unicode sample data: estimates non-Latin text
+close-core/src/tool_docs.rs	full-width sentence punctuation splitting for arbitrary tool text and tests
+close-core/src/tool_search.rs	CJK bigram tokenizer/punctuation tables and tests: natural-language search over non-Latin queries
+close-core/src/tools/ask_user.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/tools/cargo_exec.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/tools/categorize_session.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/tools/context_window.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/tools/mcp_registry.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/tools/read_file.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/tools/read_media.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/tools/run_shell.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/tools/spawn_agent/tests.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/src/tools/tool_help.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/tools/use_skill.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/tools/web_search.rs	CJK query-language detection (picks search engine) and Unicode decode tests
+close-core/src/tools/write_file.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/turn_outcome.rs	multilingual outcome-note classifier keywords (non-English notes) and tests
+close-core/src/unified_exec.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/util.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-core/src/verdict.rs	full-width bracket completion-marker parsing and test fixture
+close-core/tests/prompt_parity.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/r11_compaction.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/r11_live_long_turn.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/r11_truncation.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/tok_probe.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v110_context_budget.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v110_prompt_pack.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v1110_wire_pairing.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v113_wire_brutal.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v221_mcp_tools.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v300_r10_live_long_turn.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v306_compaction_ledger.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v306_done_e2e.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v306_live_turn.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v306_tokenizer_measure.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v402_multimodal_contract.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-core/tests/v410_skill_routing.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/src/drop_import.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-gui/src/dto.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-gui/src/events.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-gui/src/runtime.rs	non-English plan-complete marker prefix emitted by the model (stream stripping protocol)
+close-gui/src/server/atelier.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-gui/tests/bg_jobs.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/confirm_cancel.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v110_outcome_ui.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v220_session_paging.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v221_sse_events.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v300_failure_terminal.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v300_r10_tool_timeout.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v300_r8_paging.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v300_r8_panic.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v300_r8_review_e2e.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v300_r8_sidechat.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v300_r9_quota.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v300_tool_line.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v300_tool_line_cli.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v301_r24_tool_row.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v303_edit_row.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v310_keynames.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v311_enter_todo.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v311_ime_shortcuts.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v312_g08_search.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v313_g04_setup_wizard.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v313_gui_palette_help.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v402_close_jitter.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v402_close_mode.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v410_skill_api.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v422_drop_frontend.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/tests/v422_drop_paths.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/web/app-core.js	legacy local data only: old persisted Close-task fold marker; see docs/i18n.md
+close-gui/web/app-sessions.js	legacy local data only: full-width punctuation / CJK spacing normalization for old transcripts and model text; see docs/i18n.md
+close-gui/web/app-tools.js	legacy local data only: old persisted outcome prefix and full-width plan punctuation; see docs/i18n.md
+close-gui/web/katex.min.js	third-party minified math renderer (Unicode symbol tables)
+close-gui/web/tests/atelier_stage_missions.test.js	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/web/tests/mission_control.test.js	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/web/tests/mission_view.test.js	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/web/tests/tool_row_preview.test.js	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+close-gui/web/todo-panel.js	legacy local data only: plan-step parser accepts full-width list punctuation in arbitrary model text; see docs/i18n.md
+close-gui/web/tool_card.js	legacy local data only: sentence split on full-width punctuation in arbitrary model text/subagent titles; see docs/i18n.md
+close-lsp/src/lib.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-mcp/src/namespace.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-plugins/src/market.rs	test fixture in the #[cfg(test)] module: non-English sample text built at runtime from code points
+close-plugins/tests/v32_market_e2e.rs	test fixture: non-English sample text / Unicode ranges built at runtime from code points
+scripts/local-only-audit.py	multilingual cloud-term audit pattern (detects non-English cloud wording)
+scripts/package-source.sh	source-package gate: scans packaged files for CJK artifacts
+scripts/verify-source-package.py	source-package gate: CJK range validation pattern

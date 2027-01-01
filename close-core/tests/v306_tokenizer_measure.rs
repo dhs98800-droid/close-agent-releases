@@ -36,7 +36,7 @@ const LOG_SAMPLE: &str = r#"{"type":"tool_call_finished","task_id":"8f3c","call_
 
 const PROSE_SAMPLE: &str = "The context window is a budget. Compaction rewrites the transcript so the next request fits, and the decision to compact is made from an estimate of how many tokens the request will cost.";
 
-const ZH_SAMPLE: &str = "上下文窗口是一份预算。压缩会重写对话记录，使下一次请求仍然装得下；是否压缩，取决于这次请求大约要花多少 token。";
+const ZH_SAMPLE: &str = "\u{4e0a}\u{4e0b}\u{6587}\u{7a97}\u{53e3}\u{662f}\u{4e00}\u{4efd}\u{9884}\u{7b97}\u{3002}\u{538b}\u{7f29}\u{4f1a}\u{91cd}\u{5199}\u{5bf9}\u{8bdd}\u{8bb0}\u{5f55}\u{ff0c}\u{4f7f}\u{4e0b}\u{4e00}\u{6b21}\u{8bf7}\u{6c42}\u{4ecd}\u{7136}\u{88c5}\u{5f97}\u{4e0b}\u{ff1b}\u{662f}\u{5426}\u{538b}\u{7f29}\u{ff0c}\u{53d6}\u{51b3}\u{4e8e}\u{8fd9}\u{6b21}\u{8bf7}\u{6c42}\u{5927}\u{7ea6}\u{8981}\u{82b1}\u{591a}\u{5c11} token\u{3002}";
 
 fn samples() -> Vec<(&'static str, String)> {
     let dir = tempfile::tempdir().expect("tempdir");

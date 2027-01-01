@@ -1,4 +1,4 @@
-// v3.0 R7-C: 审查 — what THIS conversation wrote, file by file, with the diff.
+// v3.0 R7-C: review — what THIS conversation wrote, file by file, with the diff.
 //
 // The data already existed (/api/deliverables walks the task ledger by session
 // and folds each task's journal manifest into one index). What was missing is
@@ -210,7 +210,7 @@
     if (!sid) { S.items = []; paintList(); return Promise.resolve([]); }
     return getJSON("/api/deliverables?session=" + encodeURIComponent(sid)).then(function (d) {
       // The endpoint calls the list "items" (see /api/deliverables); reading
-      // "changes" made every 审查 list permanently empty even though the API
+      // "changes" made every review list permanently empty even though the API
       // returned rows — a defect only a real turn could show.
       S.items = (d && (d.items || d.changes)) || [];
       S.diffs = S.diffs || {};

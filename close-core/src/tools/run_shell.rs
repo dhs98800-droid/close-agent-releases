@@ -10,6 +10,27 @@
 
 use crate::tool::{Tool, ToolArgs, ToolOutput, ToolSpec};
 
+/// The POSIX shell used for model-issued commands.
+///
+/// Linux's /bin/sh is dash, which has no brace expansion, \[\[ ]], arrays or
+/// process substitution. A model that writes `mkdir -p a/{b,c}` (bash/zsh
+/// syntax it uses everywhere) got a literal directory named `{b,c}` on Linux
+/// while the same command worked on macOS. Prefer bash when it exists, fall
+/// back to sh: platform-neutral runtime detection, no compile-time OS branch
+/// beyond unix `exists()`.
+pub(crate) fn posix_shell() -> &'static str {
+    #[cfg(unix)]
+    {
+        if std::path::Path::new("/bin/bash").exists()
+            || std::path::Path::new("/usr/bin/bash").exists()
+            || std::path::Path::new("/usr/local/bin/bash").exists()
+        {
+            return "bash";
+        }
+    }
+    "sh"
+}
+
 // ---------------------------------------------------------------- capture ---
 //
 // v4.0.0 (N6): workflow shell chaining needs the RAW stdout of a shell step,
@@ -254,6 +275,7 @@ fn ask_sandbox_escalation(
         args_summary: reason.chars().take(160).collect(),
         preview,
         risk_class: Some("sandbox_escalation".to_string()),
+        risk_explanation: crate::safety::risk_explanation("sandbox_escalation").to_string(),
         expires_at: now.saturating_add(secs),
         expires_at_iso: crate::approval::iso8601(now.saturating_add(secs)),
     };
@@ -294,14 +316,17 @@ fn join_bounded(
     handle.join().unwrap_or_default()
 }
 
-/// unified_exec 每通道的输出上限。比工具层的 2000 行 / 50KB 截断大得多：
-/// 前者是"别把内存吃光"的硬边界，后者才是对模型展示的截断策略（见
-/// [truncate_output]）。留出余量也让增量进度推送在正常命令上不会碰到缓冲重排。
+/// Per-channel output limit of unified_exec. Much larger than the tool-level
+/// 2000-line / 50KB truncation: the former is a hard "do not eat all memory"
+/// bound, the latter is the display truncation policy (see [truncate_output]).
+/// Headroom also keeps incremental progress pushes from hitting a reordered
+/// buffer on normal commands.
 const UNIFIED_MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 
-/// 分流点：unix 走 [crate::unified_exec]（句柄化执行，超时由
-/// [crate::unified_exec::ExecRequest::timeout_ms] 承担）；非 unix 没有
-/// process_group / kill(-pgid) 语义，退回改动前的实现（成对守卫见下方同名函数）。
+/// Dispatch point: unix uses [crate::unified_exec] (handle-based execution, timeout
+/// carried by [crate::unified_exec::ExecRequest::timeout_ms]); non-unix has no
+/// process_group / kill(-pgid) semantics and falls back to the previous
+/// implementation (paired guards on the same-named function below).
 #[cfg(unix)]
 fn run_shell_command_full(
     command: &str,
@@ -313,16 +338,17 @@ fn run_shell_command_full(
     policy: &crate::sandbox::Policy,
     on_progress: &std::sync::Arc<dyn Fn(&str) + Send + Sync>,
 ) -> anyhow::Result<ToolOutput> {
-    // 后台任务需要把"活着的" stdin 管道交给 process_registry 供 bg_append 写入，
-    // 而 unified_exec 在 start 时就把 stdin 管道收进自己的写线程了。这条私有路径
-    // 保持旧实现，对外行为不变；普通工具调用不受影响。
+    // Background jobs need to hand the live stdin pipe to process_registry for
+    // bg_append writes, while unified_exec takes the stdin pipe into its own writer
+    // thread at start. This private path keeps the old implementation; external
+    // behavior is unchanged and normal tool calls are unaffected.
     if pipe_stdin {
         return run_shell_command_legacy(command, dir, timeout_secs, stdin_text, pipe_stdin, env, policy, on_progress);
     }
     run_shell_unified(command, dir, timeout_secs, stdin_text, env, policy, on_progress)
 }
 
-/// 非 unix：退回原来的实现（平台分支的另一半）。
+/// Non-unix: fall back to the original implementation (the other half of the platform branch).
 #[cfg(not(unix))]
 fn run_shell_command_full(
     command: &str,
@@ -337,17 +363,19 @@ fn run_shell_command_full(
     run_shell_command_legacy(command, dir, timeout_secs, stdin_text, pipe_stdin, env, policy, on_progress)
 }
 
-/// unix 主路径：一次调用走统一执行器。
+/// Unix main path: one call goes through the unified executor.
 ///
-/// 与旧实现的三处关键差异：
-/// 1. 超时由 `ExecRequest::timeout_ms` 判定（[crate::unified_exec::poll] 返回
-///    [crate::unified_exec::Poll::TimedOut]），到点后 [crate::unified_exec::kill]
-///    杀整个进程组，并返回**明确的超时文本**而不是通用错误。
-/// 2. 输出先落在 unified_exec 的有界缓冲里，再交给 [truncate_output] 做工具层
-///    截断 —— 两条上限都在，输出不会无限增长。
-/// 3. 沙箱策略仍在构造期生效：先让 [crate::sandbox::command] 把允许列表 / 脚本
-///    筛查 / 环境清洗烙进 Command，再交给
-///    [crate::unified_exec::start_prepared] 去 spawn 与搬运输出。
+/// Three key differences from the old implementation:
+/// 1. Timeout is decided by `ExecRequest::timeout_ms` ([crate::unified_exec::poll]
+///    returns [crate::unified_exec::Poll::TimedOut]); at the deadline
+///    [crate::unified_exec::kill] kills the whole process group and returns
+///    **explicit timeout text** rather than a generic error.
+/// 2. Output lands in the bounded unified_exec buffers first, then goes through
+///    [truncate_output] for tool-level truncation -- both limits hold, so output
+///    never grows without bound.
+/// 3. Sandbox policy still applies at construction: [crate::sandbox::command]
+///    bakes allowlist / script screening / env cleanup into the Command, then
+///    [crate::unified_exec::start_prepared] spawns and pumps the output.
 #[cfg(unix)]
 fn run_shell_unified(
     command: &str,
@@ -360,11 +388,11 @@ fn run_shell_unified(
 ) -> anyhow::Result<ToolOutput> {
     use crate::unified_exec::{self, ExecRequest, Poll};
 
-    let builder = match crate::sandbox::command(policy, "sh", &["-c".to_string(), command.to_string()]) {
+    let builder = match crate::sandbox::command(policy, posix_shell(), &["-c".to_string(), command.to_string()]) {
         Ok(c) => c,
         Err(e) => {
-            // 与旧路径一致：策略可以在任何进程启动前就拒绝，拒绝理由要可读，
-            // 并带上"不要重试"的提示。
+            // Same as the old path: policy can refuse before any process starts,
+            // the reason must be readable and carry a "do not retry" hint.
             let mut msg = format!("{e}");
             if let Some(note) = crate::sandbox::hint(&msg) {
                 msg.push_str(&format!("\n\n{note}"));
@@ -378,8 +406,9 @@ fn run_shell_unified(
         cwd: Some(std::path::PathBuf::from(dir)),
         env: env.to_vec(),
         stdin: stdin_text.map(|s| s.to_string()),
-        // 0 秒在旧实现里是"首次轮询立即超时"；这里按 1 秒下限处理，避免
-        // timeout_ms = 0 在 unified_exec 里表示"不设超时"（那会变成永不超时）。
+        // 0 seconds meant "time out on the first poll" in the old implementation;
+        // here a 1-second floor applies, because timeout_ms = 0 in unified_exec
+        // means "no timeout" (which would never time out).
         timeout_ms: u64::from(timeout_secs.max(1)) * 1000,
         max_output_bytes: UNIFIED_MAX_OUTPUT_BYTES,
         ..ExecRequest::default()
@@ -399,8 +428,8 @@ fn run_shell_unified(
             }
             Ok(Poll::Exited { code }) => break code.unwrap_or(-1),
             Ok(Poll::TimedOut) => {
-                // 超时是工具层的正常结果，不是错误：给模型明确的超时文本 +
-                // 可调大的提示，和旧实现逐字一致。
+                // Timeout is a normal tool-level result, not an error: give the
+                // model explicit timeout text plus a raise hint, word-for-word as before.
                 let _ = unified_exec::kill(&mut handle);
                 crate::process_registry::unregister_process(pid);
                 stream.pump(&handle, on_progress);
@@ -439,8 +468,8 @@ fn run_shell_unified(
     Ok(assemble_result(exit, &stdout, &stderr, &pre_image))
 }
 
-/// 进度流游标：unified_exec 的缓冲随时可读，这里只把"新出现的增量"推给
-/// on_progress，保持旧实现逐块流式回调的对外行为。
+/// Progress cursor: unified_exec buffers are readable at any time; push only the
+/// newly appeared delta to on_progress, keeping the chunked streaming behavior.
 #[cfg(unix)]
 #[derive(Default)]
 struct StreamCursor {
@@ -459,8 +488,9 @@ impl StreamCursor {
             (&mut self.stdout, handle.stdout()),
             (&mut self.stderr, handle.stderr()),
         ] {
-            // 截断后文本是"头 + 省略标记 + 尾"，前缀不再稳定，增量语义失效；
-            // 此时停止推送，最终结果仍由 assemble_result 完整给出。
+            // After truncation the text is "head + marker + tail", the prefix is
+            // no longer stable and delta semantics break; stop pushing, and the
+            // final result is still provided in full by assemble_result.
             if seen.is_truncated() || seen.text.len() <= *sent {
                 continue;
             }
@@ -473,10 +503,12 @@ impl StreamCursor {
     }
 }
 
-/// 把退出码与两路输出拼成工具结果文本（旧实现与统一执行器共用，保证格式不变）。
+/// Assemble the exit code and both output streams into the tool result text
+/// (shared by the old implementation and the unified executor; format unchanged).
 ///
-/// 输出先过 [truncate_output]（2000 行 / 50KB），过大时落临时文件并在结果里
-/// 写明路径，截断策略与改造前完全一致。
+/// Output goes through [truncate_output] first (2000 lines / 50KB); when too
+/// large it is written to a temp file whose path is named in the result, the
+/// same truncation policy as before.
 fn assemble_result(
     exit: i32,
     stdout: &str,
@@ -539,8 +571,9 @@ fn assemble_result(
     result.trim_end().to_string()
 }
 
-/// 改动前的实现，保留两处用途：非 unix 平台的唯一路径，以及 unix 上需要把
-/// live stdin 管道交给 process_registry 的后台任务（`_bg_pipe_stdin`）。
+/// The pre-change implementation, kept for two uses: the only path on non-unix
+/// platforms, and unix background jobs that hand the live stdin pipe to
+/// process_registry (`_bg_pipe_stdin`).
 fn run_shell_command_legacy(
     command: &str,
     dir: &str,
@@ -553,11 +586,12 @@ fn run_shell_command_legacy(
 ) -> anyhow::Result<ToolOutput> {
     use std::process::Stdio;
 
-    // Windows: cmd /C <command>; POSIX: sh -c <command>.
+    // Windows: cmd /C <command>; POSIX: bash -c when bash is installed
+    // (brace expansion, [[ ]], arrays), otherwise sh -c.
     let (shell, flag): (&str, &str) = if cfg!(windows) {
         ("cmd.exe", "/C")
     } else {
-        ("sh", "-c")
+        (posix_shell(), "-c")
     };
     // v1.0.117 (M4): the ONLY way this tool starts a process. `sandbox::command`
     // applies the policy before it starts (allowlist + shell screen + kernel
@@ -773,12 +807,12 @@ mod tests {
         assert!(out.contains("exit_code=3"), "got: {out}");
     }
 
-    // -- 统一执行器接线（unix：run_shell → unified_exec ---------------------
+    // -- unified executor wiring (unix: run_shell -> unified_exec ----------
     //
-    // 这些用例都通过 run_shell_command → run_shell_command_full 走到
-    // unified_exec 的句柄化路径（pipe_stdin = false）。加了 cfg(unix) 是因为
-    // 脚本语法与统一执行器本身都只在 unix 上有意义；非 unix 的旧实现由上面
-    // 未加守卫的用例覆盖。
+    // These cases all go run_shell_command -> run_shell_command_full -> the
+    // handle-based unified_exec path (pipe_stdin = false). cfg(unix) is here
+    // because script syntax and the unified executor only make sense on unix;
+    // the non-unix legacy implementation is covered by the unguarded cases above.
 
     #[cfg(unix)]
     fn run_via_unified(cmd: &str, timeout_secs: u32) -> anyhow::Result<ToolOutput> {
@@ -786,7 +820,7 @@ mod tests {
         run_shell_command(cmd, ".", timeout_secs, &noop)
     }
 
-    /// 成功命令：退出码与输出文本格式与改造前逐字一致。
+    /// Successful command: exit code and output text format are word-for-word as before.
     #[cfg(unix)]
     #[test]
     fn unified_path_matches_previous_output_format() {
@@ -796,7 +830,7 @@ mod tests {
         assert_eq!(out, "exit_code=0\nstdout:\nhello_unified", "got: {out}");
     }
 
-    /// 非零退出码：仍然拿到 stdout，退出码如实上报。
+    /// Non-zero exit: stdout is still captured and the exit code is reported faithfully.
     #[cfg(unix)]
     #[test]
     fn unified_path_keeps_stdout_on_nonzero_exit() {
@@ -807,8 +841,8 @@ mod tests {
         assert!(out.contains("before_fail"), "got: {out}");
     }
 
-    /// 超时：由 ExecRequest::timeout_ms 判定，返回明确超时文本（不是通用错误），
-    /// 且真的按超时时间收手（进程组被杀，调用方不被拖住）。
+    /// Timeout: decided by ExecRequest::timeout_ms, returns explicit timeout text
+    /// (not a generic error) and really stops on time (process group killed).
     #[cfg(unix)]
     #[test]
     fn unified_path_times_out_with_explicit_text() {
@@ -829,7 +863,7 @@ mod tests {
         );
     }
 
-    /// 大输出：仍然走 truncate_output（2000 行 / 50KB），不会因为换执行器而无限增长。
+    /// Large output: still goes through truncate_output (2000 lines / 50KB) and never grows unbounded.
     #[cfg(unix)]
     #[test]
     fn unified_path_truncates_large_output() {
@@ -839,24 +873,25 @@ mod tests {
         assert!(out.contains("exit_code=0"), "got: {out}");
         assert!(out.contains("... (truncated"), "got: {out}");
         assert!(out.contains("stdout_truncated_to:"), "got: {out}");
-        // 摘要只留前 200 行，最后一行不该出现在结果正文里。
+        // The summary keeps the first 200 lines; the last line must not appear in the result body.
         assert!(!out.contains("\n5000\n"), "got: {out}");
     }
 
-    /// Unicode：多字节字符跨读缓冲边界也不会被切碎。
+    /// Unicode: multibyte characters are never split across read buffer boundaries.
     #[cfg(unix)]
     #[test]
     fn unified_path_preserves_unicode_output() {
         let _serial = crate::process_registry::tests_guard();
         crate::process_registry::reset_cancel();
-        let out = run_via_unified("echo 'hello 中文 🎉'", 30).unwrap();
-        assert!(out.contains("中文"), "got: {out}");
+        let out = run_via_unified("echo 'hello \u{4e2d}\u{6587} \u{1f389}'", 30).unwrap();
+        assert!(out.contains("\u{4e2d}\u{6587}"), "got: {out}");
         assert!(out.contains("🎉"), "got: {out}");
         assert!(out.contains("exit_code=0"), "got: {out}");
     }
 
-    /// 命令不存在：basename 在允许列表内、但路径不存在，于是过得了筛查、由 shell
-    /// 真正去 exec —— 退出码 127 + 可读的 stderr，而不是 panic 或空输出。
+    /// Missing command: the basename is allowed but the path does not exist, so it
+    /// passes screening and the shell execs it -- exit 127 plus readable stderr,
+    /// never a panic or empty output.
     #[cfg(unix)]
     #[test]
     fn unified_path_reports_missing_binary_readably() {
@@ -870,8 +905,8 @@ mod tests {
         );
     }
 
-    /// 程序不在策略允许列表：要么给出可读拒绝，要么在 danger 模式下给 127，
-    /// 两种都是可读错误，绝不 panic / 挂住。
+    /// Program not in the policy allowlist: either a readable refusal or, in danger
+    /// mode, exit 127; both are readable errors, never a panic or hang.
     #[cfg(unix)]
     #[test]
     fn unified_path_refuses_unknown_program_readably() {

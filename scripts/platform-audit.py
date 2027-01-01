@@ -336,7 +336,7 @@ def main(root):
         hits, unguarded = scan_text(text)
         total += hits
         bad.extend((rel, ln, txt) for ln, txt in unguarded)
-    print(f"平台相关 API 命中: {total}   无 cfg 守卫: {len(bad)}")
+    print(f"platform-related API hits: {total}   without cfg guard: {len(bad)}")
     for rel, ln, txt in bad:
         print(f"  {rel}:{ln}  {txt}")
     return 1 if bad else 0

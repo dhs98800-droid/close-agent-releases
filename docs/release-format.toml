@@ -34,6 +34,10 @@ linux-x86_64 = "Close-Agent-{version}-linux-x86_64.AppImage"
 # `all`, for any uncommon platform). No platform list is hard-coded.
 macos-aarch64 = { asset = "Close-Agent-{version}-macos-aarch64.zip", kind = "app-bundle-zip", produced_by = "scripts/build-macos-dmg.sh -> scripts/package-macos-app-zip.sh" }
 linux-x86_64 = { asset = "Close-Agent-{version}-linux-x86_64-cli", kind = "executable", produced_by = "scripts/build-cross-cli.sh linux-x86_64" }
+# v5.3.1 (B-10): the Linux ARM build ships the same standalone `close`
+# executable as Linux x86_64. Without this row the updater would fall back
+# to the generic key and an ARM64 machine could never update itself.
+linux-aarch64 = { asset = "Close-Agent-{version}-linux-aarch64-cli", kind = "executable", produced_by = "scripts/build-cross-cli.sh linux-aarch64" }
 windows-x86_64 = { asset = "Close-Agent-{version}-windows-x64-cli.exe", kind = "executable", produced_by = "scripts/build-cross-cli.sh windows-x86_64" }
 # Generic / OS-family archives are optional update units for uncommon platforms:
 # name one Close-Agent-<version>-generic.zip (kind portable-zip) or an OS-family

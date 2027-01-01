@@ -1,58 +1,41 @@
-//! CLI/TUI display strings — English only.
+//! CLI/TUI display strings - English dictionary plus a user-replaceable dictionary.
 //!
-//! Product decision for 5.0.0: the GUI stays multilingual, but the terminal
-//! front end must be English-only. The `Lang` variants remain as inert API
-//! shells for source compatibility: `detect` always resolves to `Lang::En`,
-//! and every lookup returns the English string regardless of the caller's
-//! locale, so `CLOSE_LANG=zh_CN`, `LC_ALL=ja_JP.UTF-8` or `LANG=de_DE`
-//! can never make the CLI or TUI print a non-English word. Only English
-//! strings live in this table; the other locale columns were removed.
+//! Close Agent ships one built-in language: English. The English catalogue is
+//! the plain JSON file `close-cli/src/i18n/en.json` (schema v1, see
+//! `docs/i18n.md`). A third party can replace the terminal text with a
+//! dictionary of their own language:
+//!
+//!   * `close lang import <file> [name]` stores a dictionary under
+//!     `<config root>/i18n/`; `close lang use <name|file>` enables it and
+//!     `close lang reset` returns to English;
+//!   * `CLOSE_I18N_FILE=<path>` enables a dictionary file for one process;
+//!   * the TUI `/language` command mirrors all of the above and reloads the
+//!     interface immediately.
+//!
+//! Missing keys always fall back to the built-in English string, and
+//! `{placeholder}` substitution is a single safe pass (unknown placeholders
+//! stay visible). The GUI uses the same schema and the same store
+//! (`close_core::i18n`), so one dictionary file can translate both front ends.
 
-#![allow(clippy::manual_range_contains)]
+use std::collections::BTreeMap;
+use std::sync::{OnceLock, RwLock};
 
-/// Locale handle. Every variant resolves to the same English catalogue.
+/// Locale handle. Only English is built in; the type keeps the historical
+/// call-site API (`t(lang, key)`, `Lang::En`) stable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lang {
     En,
-    Zh,
-    Ja,
-    Ko,
-    De,
-    Fr,
-    Es,
-    Pt,
-    Ru,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 9] = [
-        Lang::En,
-        Lang::Zh,
-        Lang::Ja,
-        Lang::Ko,
-        Lang::De,
-        Lang::Fr,
-        Lang::Es,
-        Lang::Pt,
-        Lang::Ru,
-    ];
+    pub const ALL: [Lang; 1] = [Lang::En];
 
     pub fn code(self) -> &'static str {
-        match self {
-            Lang::En => "en",
-            Lang::Zh => "zh",
-            Lang::Ja => "ja",
-            Lang::Ko => "ko",
-            Lang::De => "de",
-            Lang::Fr => "fr",
-            Lang::Es => "es",
-            Lang::Pt => "pt",
-            Lang::Ru => "ru",
-        }
+        "en"
     }
 
-    /// Recognise a locale code. Recognition does not select a translation:
-    /// the CLI catalogue has no non-English cell.
+    /// Recognise a locale code. Only `en` is a built-in locale; custom
+    /// dictionaries are selected by dictionary file, not by locale code.
     pub fn from_code(code: &str) -> Option<Lang> {
         let head = code
             .trim()
@@ -62,43 +45,37 @@ impl Lang {
             .next()
             .unwrap_or("")
             .to_string();
-        Lang::ALL.iter().copied().find(|l| l.code() == head)
+        if head == "en" {
+            Some(Lang::En)
+        } else {
+            None
+        }
     }
 
-    /// Parse an environment locale. Always English: the terminal is English-only.
+    /// Parse an environment locale. Always English: the built-in catalogue is
+    /// English and custom dictionaries are opt-in files.
     pub fn parse_locale(_raw: &str) -> Lang {
         Lang::En
     }
 
-    /// Kept for source compatibility. The English catalogue carries no CJK.
+    /// Kept for source compatibility: the English catalogue carries no CJK.
     pub fn is_cjk(self) -> bool {
         false
     }
 
-    /// Position of the locale code in the historical manifest order.
+    /// Position in the registry (only English exists).
     pub fn index(self) -> usize {
-        match self {
-            Lang::En => 0,
-            Lang::Zh => 1,
-            Lang::Ja => 2,
-            Lang::Ko => 3,
-            Lang::De => 4,
-            Lang::Fr => 5,
-            Lang::Es => 6,
-            Lang::Pt => 7,
-            Lang::Ru => 8,
-        }
+        0
     }
 
     /// The tool-row template table to read (close-core/data/tool-text.json).
-    /// Always the English table now.
     pub fn tool_table(self) -> &'static str {
         "en"
     }
 }
 
-/// Detect the display locale. Always English, regardless of CLOSE_LANG or the
-/// POSIX locale variables.
+/// Detect the display locale. Always English; a custom dictionary is chosen by
+/// file (`CLOSE_I18N_FILE` or the stored active flag), never by `LANG`.
 pub fn detect() -> Lang {
     Lang::En
 }
@@ -108,158 +85,109 @@ pub fn detect_with<F: Fn(&str) -> Option<String>>(_get: F) -> Lang {
     Lang::En
 }
 
-/// One English display string.
-pub struct Entry {
-    pub key: &'static str,
-    pub en: &'static str,
+/// The built-in English catalogue, compiled into the binary.
+pub const BUILTIN_JSON: &str = include_str!("i18n/en.json");
+
+fn builtin() -> &'static BTreeMap<String, String> {
+    static BASE: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+    BASE.get_or_init(|| {
+        close_core::i18n::Dictionary::parse(BUILTIN_JSON)
+            .expect("built-in English CLI dictionary is valid")
+            .strings
+    })
 }
 
-macro_rules! entry {
-    ($key:literal, $en:literal) => {
-        Entry {
-            key: $key,
-            en: $en,
-        }
+type Overlay = Option<BTreeMap<String, String>>;
+
+fn active() -> &'static RwLock<Overlay> {
+    static ACTIVE: OnceLock<RwLock<Overlay>> = OnceLock::new();
+    ACTIVE.get_or_init(|| RwLock::new(None))
+}
+
+fn ensure_loaded() {
+    static INIT: OnceLock<()> = OnceLock::new();
+    INIT.get_or_init(reload);
+}
+
+/// Re-resolve the active custom dictionary (environment override first, then
+/// the stored active flag). An unreadable or invalid dictionary never crashes
+/// the front end: the terminal falls back to English and the problem is
+/// reported by `close lang status` / `/language`.
+pub fn reload() {
+    let map = match close_core::i18n::resolve() {
+        Ok(Some(resolved)) => Some(resolved.dictionary.strings),
+        _ => None,
     };
+    if let Ok(mut guard) = active().write() {
+        *guard = map;
+    }
 }
 
-/// Every terminal/CLI string. English only; no other locale columns exist.
-pub static TABLE: &[Entry] = &[
-    // ---- CLI refusal (bare `close` without a TTY) ----
-    entry!("cli.noSubcommand", "close: no subcommand"),
-    entry!("cli.helpHint", "close --help            list every command"),
-    entry!(
-        "cli.tuiHint",
-        "run `close` in a terminal for the interactive interface"
-    ),
-    // ---- TUI: plan strip & diff ----
-    entry!("tui.plan", "Plan"),
-    entry!("tui.plan.expand", " · Enter/e to expand"),
-    entry!("tui.plan.collapse", " · Enter/e to collapse"),
-    entry!("tui.plan.more", "… {n} more"),
-    entry!("tui.diff.more", "… {n} more lines"),
-    // ---- TUI: run receipts (same semantics as tool-text.json sum.*/dur.*) ----
-    entry!("sum.think", "{n} thoughts"),
-    entry!("sum.run", "ran {n} commands"),
-    entry!("sum.read", "viewed {n} files"),
-    entry!("sum.write", "edited {n} files"),
-    entry!("sum.search", "{n} searches"),
-    entry!("sum.other", "{n} other"),
-    entry!("sum.join", ", "),
-    entry!("dur.sec", "{s}s"),
-    entry!("dur.min", "{m}m {s}s"),
-    entry!("turn.total", "{d} total"),
-    // ---- TUI: status & footer ----
-    entry!("tui.status.stopped", "Stopped"),
-    entry!("tui.status.responding", "Responding"),
-    entry!("tui.status.working", "Working"),
-    entry!("tui.ready.hint", "press i to type"),
-    entry!("tui.receipt.expand", "  Space expand"),
-    entry!("tui.receipt.collapse", "  Space collapse"),
-    entry!("tui.footer.filter.clear", "  Esc clear"),
-    // ---- TUI: live fold summary ----
-    entry!("tui.fold.thinking", "Thinking"),
-    entry!("tui.fold.reading", "Reading {name}"),
-    entry!("tui.fold.reading.generic", "Reading files"),
-    entry!("tui.fold.editing", "Editing {name}"),
-    entry!("tui.fold.editing.generic", "Editing files"),
-    entry!("tui.fold.running", "Running {cmd}"),
-    entry!("tui.fold.running.generic", "Running a command"),
-    entry!("tui.fold.searching", "Searching {q}"),
-    entry!("tui.fold.searching.generic", "Searching files"),
-    entry!("tui.fold.calling", "Calling {tool}"),
-    entry!("tui.fold.working", "Working"),
-    entry!("tui.fold.edited", "Edited {n} files"),
-    entry!("tui.fold.thought", "Thought {n} times"),
-    entry!("tui.fold.viewed", "Viewed {n} files"),
-    entry!("tui.fold.ran", "Ran {n} commands"),
-    entry!("tui.fold.searched", "Searched {n} times"),
-    entry!("tui.fold.other", "{n} other tools"),
-    // ---- TUI: ask / approval cards ----
-    entry!("tui.ask.header", "Question 1/1"),
-    entry!("tui.ask.unanswered", " (1 unanswered)"),
-    entry!("tui.ask.type", "Type your answer"),
-    entry!("tui.ask.hint.free", "  Enter submit answer · Ctrl+C interrupt"),
-    entry!("tui.ask.hint.options", "  Enter submit answer · ↑ ↓ choose · Esc interrupt"),
-    entry!("tui.approval.title", "Approval needed"),
-    entry!("tui.approval.tool", "  tool  "),
-    entry!("tui.approval.hint", "  y approve · n deny · Esc deny · Ctrl+C cancel the turn"),
-    entry!("tui.approval.approved_running", "Allowed — running…"),
-    entry!("tui.approval.denied_now", "Denied · the model has been told"),
-    entry!("tui.approval.timeout", "Timed out"),
-    entry!("tui.approval.cancelled", "Cancelled"),
-    entry!("tui.approval.unavailable", "No interface to ask — denied"),
-    // ---- TUI: overlays ----
-    entry!("tui.picker.title", "Conversations"),
-    entry!("tui.picker.empty", "  no conversations yet"),
-    entry!("tui.picker.hint", "  Enter open · n new · d delete · Esc close"),
-    entry!("tui.picker.confirm_delete", "  press d again to delete '{t}'"),
-    entry!("tui.settings.title", "Settings"),
-    entry!("tui.settings.hint", "  Enter change · Esc close · providers & allowlists: change in the app"),
-    entry!("tui.help.keys", "Keys"),
-    entry!("tui.help.commands", "Commands"),
-    // ---- Automation panel ----
-    entry!("automation.title", "Automation"),
-    entry!("automation.subtitle", "schedules, goals, team tasks, workflows, webhooks"),
-    entry!("automation.empty", "no schedules, goals, team tasks, workflows or webhook rules yet"),
-    entry!("automation.keys", "  j/k move · p/Enter pause/resume/claim/complete/toggle · d delete · r refresh · Esc close"),
-    entry!("automation.keys.confirm", "  Press d again to delete · Esc cancel"),
-    entry!("automation.schedules", "Schedules"),
-    entry!("automation.goals", "Goal"),
-    entry!("automation.team", "Team"),
-    entry!("automation.webhooks", "Webhooks"),
-    entry!("automation.workflows", "Workflows"),
-    entry!("automation.unread", "unread"),
-    entry!("automation.hint", "Run `close automation <section>` to list; `close <command> --help` for details."),
-    entry!("auto.title", "Automation"),
-    entry!("auto.empty", "  no schedules, goals, team tasks, workflows or webhook rules yet"),
-    entry!("auto.hint", "  j/k move · p/Enter pause/resume/claim/complete/toggle · d delete · r refresh · Esc close"),
-    entry!("auto.confirmDelete", "  Press d again to delete · Esc cancel"),
-];
-
-/// Raw English translation for `key`. The `lang` parameter is ignored: the
-/// terminal is English-only. Returns `None` only for an unknown key.
-pub fn lookup(_lang: Lang, key: &str) -> Option<&'static str> {
-    TABLE.iter().find(|e| e.key == key).map(|e| e.en)
+/// The built-in English dictionary file text (for `close lang export`).
+pub fn builtin_dictionary_json() -> &'static str {
+    BUILTIN_JSON
 }
 
-/// Translate `key`; an unknown key returns the key itself so a missing entry is
-/// visible in tests instead of rendering a blank line.
-pub fn t(lang: Lang, key: &'static str) -> &'static str {
-    lookup(lang, key).unwrap_or(key)
+/// Number of keys in the built-in English dictionary.
+pub fn builtin_keys() -> usize {
+    builtin().len()
 }
 
-/// Fill `{name}` placeholders. Unknown placeholders stay visible (like
-/// close-core's tool_text::fill) so a missing variable can never vanish.
-pub fn fill(template: &str, vars: &[(&str, &str)]) -> String {
-    let mut out = String::with_capacity(template.len() + 16);
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('}') else {
-            out.push_str(&rest[open..]);
-            return out;
-        };
-        let name = &after[..close];
-        match vars.iter().find(|(k, _)| *k == name) {
-            Some((_, v)) => out.push_str(v),
-            None => {
-                out.push('{');
-                out.push_str(name);
-                out.push('}');
+/// The effective terminal catalogue: built-in English with the active custom
+/// dictionary overlaid. Handy for tests and for inspecting what is active.
+pub fn effective_strings() -> BTreeMap<String, String> {
+    ensure_loaded();
+    let mut out = builtin().clone();
+    if let Ok(guard) = active().read() {
+        if let Some(custom) = guard.as_ref() {
+            for (k, v) in custom {
+                out.insert(k.clone(), v.clone());
             }
         }
-        rest = &after[close + 1..];
     }
-    out.push_str(rest);
     out
 }
 
-/// Translate and fill placeholders. Always the English string.
+/// Current dictionary status (for `close lang status` and `/language`).
+pub fn current_status() -> close_core::i18n::DictionaryStatus {
+    close_core::i18n::status(builtin().len())
+}
+
+fn template(key: &str) -> Option<String> {
+    ensure_loaded();
+    if let Ok(guard) = active().read() {
+        if let Some(custom) = guard.as_ref() {
+            if let Some(value) = custom.get(key) {
+                return Some(value.clone());
+            }
+        }
+    }
+    builtin().get(key).cloned()
+}
+
+/// English (or active-dictionary) text for `key`. Returns `None` only for an
+/// unknown key.
+pub fn lookup(_lang: Lang, key: &str) -> Option<String> {
+    template(key)
+}
+
+/// Translate `key`. A missing key returns the key itself so a missing entry is
+/// visible in tests instead of rendering a blank line; a key missing from a
+/// custom dictionary falls back to the built-in English string.
+pub fn t(_lang: Lang, key: &'static str) -> String {
+    lookup(_lang, key).unwrap_or_else(|| key.to_string())
+}
+
+/// Fill `{name}` placeholders in one pass. Unknown placeholders stay visible
+/// so a missing variable can never vanish.
+pub fn fill(template: &str, vars: &[(&str, &str)]) -> String {
+    close_core::i18n::fill(template, vars)
+}
+
+/// Translate and fill placeholders.
 pub fn tf(lang: Lang, key: &str, vars: &[(&str, &str)]) -> String {
     match lookup(lang, key) {
-        Some(tmpl) => fill(tmpl, vars),
+        Some(tmpl) => fill(&tmpl, vars),
         None => key.to_string(),
     }
 }
@@ -292,101 +220,81 @@ mod tests {
                 || (0x4E00..=0x9FFF).contains(&u)
                 || (0xAC00..=0xD7AF).contains(&u)
                 || (0xF900..=0xFAFF).contains(&u)
+                || (0xFF00..=0xFFEF).contains(&u)
+                || (0x0400..=0x04FF).contains(&u)
         })
     }
 
     #[test]
-    fn tui_i18n_keys_are_unique_and_every_key_has_english_text() {
-        let mut keys = BTreeSet::new();
-        for e in TABLE {
-            assert!(keys.insert(e.key), "duplicate i18n key {}", e.key);
-            assert!(!e.en.trim().is_empty(), "{} has no English text", e.key);
+    fn english_dictionary_is_valid_unique_and_has_core_keys() {
+        let base = builtin();
+        assert!(base.len() >= 85, "terminal English catalogue shrank: {}", base.len());
+        for (k, v) in base {
+            assert!(!k.trim().is_empty());
+            assert!(!v.trim().is_empty(), "{k} has no English text");
+            assert!(!has_cjk(v), "English dictionary leaked a non-English script in {k}: {v:?}");
         }
-        assert!(TABLE.len() >= 70, "terminal English catalogue shrank: {}", TABLE.len());
-        for key in ["tui.plan", "tui.picker.title", "tui.status.stopped", "automation.title"] {
-            assert!(lookup(Lang::En, key).is_some(), "missing key {key}");
+        for key in [
+            "cli.noSubcommand",
+            "tui.plan",
+            "tui.picker.title",
+            "tui.status.stopped",
+            "automation.title",
+            "lang.title",
+            "lang.usage",
+        ] {
+            assert!(base.contains_key(key), "missing key {key}");
         }
+        // The raw JSON is a valid schema-v1 dictionary and pure ASCII text.
+        assert!(BUILTIN_JSON.is_ascii(), "English CLI dictionary file must be ASCII");
+        let parsed = close_core::i18n::Dictionary::parse(BUILTIN_JSON).expect("en.json parses");
+        assert_eq!(parsed.schema, 1);
+        assert_eq!(parsed.locale, "en");
     }
 
     #[test]
-    fn tui_i18n_table_and_lookups_are_english_only_for_every_language() {
-        for e in TABLE {
-            assert!(
-                !has_cjk(e.en),
-                "English table leaked CJK in {}: {:?}",
-                e.key,
-                e.en
-            );
-            assert!(
-                e.en.is_ascii() || !has_cjk(e.en),
-                "non-ASCII non-English text in {}: {:?}",
-                e.key,
-                e.en
-            );
-        }
+    fn lookups_resolve_builtin_english_for_every_lang_handle() {
+        assert_eq!(t(Lang::En, "tui.plan"), "Plan");
+        assert_eq!(t(Lang::En, "cli.noSubcommand"), "close: no subcommand");
+        assert_eq!(tf(Lang::En, "tui.plan.more", &[("n", "8")]), "… 8 more");
+        assert_eq!(tf(Lang::En, "sum.read", &[("n", "2")]), "viewed 2 files");
+        assert_eq!(tf(Lang::En, "tui.fold.edited", &[("n", "14")]), "Edited 14 files");
+        assert_eq!(tf(Lang::En, "missing.key", &[]), "missing.key");
         for l in Lang::ALL {
-            for e in TABLE {
-                assert_eq!(
-                    t(l, e.key),
-                    e.en,
-                    "locale {} must resolve {} to English",
-                    l.code(),
-                    e.key
-                );
-            }
-            assert_eq!(t(l, "tui.plan"), "Plan");
-            assert_eq!(tf(l, "tui.plan.more", &[("n", "8")]), "… 8 more");
-            assert_eq!(tf(l, "sum.read", &[("n", "2")]), "viewed 2 files");
-            assert_eq!(tf(l, "tui.fold.edited", &[("n", "14")]), "Edited 14 files");
-            assert_eq!(
-                t(l, "tui.approval.denied_now"),
-                "Denied · the model has been told"
-            );
-        }
-        for e in TABLE {
-            assert!(!has_cjk(t(Lang::Zh, e.key)), "{} returned CJK for Zh", e.key);
-            assert!(!has_cjk(t(Lang::Ja, e.key)), "{} returned CJK for Ja", e.key);
+            assert_eq!(l.code(), "en");
+            assert_eq!(l.tool_table(), "en");
+            assert_eq!(l.index(), 0);
+            assert!(!l.is_cjk());
+            assert_eq!(t(l, "automation.title"), "Automation");
         }
     }
 
     #[test]
-    fn tui_i18n_detection_always_resolves_to_english() {
-        let get_zh = |name: &str| -> Option<String> {
+    fn detection_always_resolves_to_english() {
+        let get = |name: &str| -> Option<String> {
             match name {
-                "CLOSE_LANG" => Some("zh_CN.UTF-8".into()),
+                "CLOSE_LANG" => Some("fr_FR.UTF-8".into()),
                 "LC_ALL" => Some("ja_JP.UTF-8".into()),
                 "LANG" => Some("de_DE.UTF-8".into()),
                 _ => None,
             }
         };
-        assert_eq!(detect_with(get_zh), Lang::En);
+        assert_eq!(detect_with(get), Lang::En);
         assert_eq!(detect(), Lang::En);
-        for l in Lang::ALL {
-            assert_eq!(Lang::parse_locale(l.code()), Lang::En);
-            assert_eq!(l.tool_table(), "en");
-            assert_eq!(
-                detect_with(|name| if name == "CLOSE_LANG" {
-                    Some(l.code().to_string())
-                } else {
-                    None
-                }),
-                Lang::En
-            );
+        assert_eq!(Lang::from_code("en"), Some(Lang::En));
+        assert_eq!(Lang::from_code("en-US"), Some(Lang::En));
+        for other in ["zh_CN.UTF-8", "ja-JP", "pt_BR", "C", "POSIX"] {
+            assert_eq!(Lang::parse_locale(other), Lang::En);
         }
-        assert_eq!(Lang::parse_locale("zh_CN.UTF-8"), Lang::En);
-        assert_eq!(Lang::parse_locale("ja-JP"), Lang::En);
-        assert_eq!(Lang::parse_locale("pt_BR"), Lang::En);
-        assert_eq!(Lang::parse_locale("C"), Lang::En);
-        assert_eq!(Lang::parse_locale("POSIX"), Lang::En);
     }
 
     #[test]
     fn placeholders_are_balanced_in_every_english_template() {
-        for e in TABLE {
-            let opened = e.en.matches('{').count();
-            let closed = e.en.matches('}').count();
-            assert_eq!(opened, closed, "unbalanced placeholders in {}", e.key);
-            let _ = placeholders(e.en);
+        for (key, value) in builtin() {
+            let opened = value.matches('{').count();
+            let closed = value.matches('}').count();
+            assert_eq!(opened, closed, "unbalanced placeholders in {key}");
+            let _ = placeholders(value);
         }
     }
 
@@ -394,8 +302,31 @@ mod tests {
     fn fill_expands_known_placeholders_and_keeps_unknown_ones() {
         assert_eq!(fill("a {x} b {y}", &[("x", "1")]), "a 1 b {y}");
         assert_eq!(fill("bad {open", &[("open", "1")]), "bad {open");
+        assert_eq!(fill("literal $& {x}", &[("x", "$1")]), "literal $& $1");
         assert_eq!(tf(Lang::En, "sum.read", &[("n", "5")]), "viewed 5 files");
-        assert_eq!(tf(Lang::Zh, "sum.read", &[("n", "5")]), "viewed 5 files");
-        assert_eq!(tf(Lang::En, "missing.key", &[]), "missing.key");
+    }
+
+    #[test]
+    fn custom_dictionary_overlays_and_missing_keys_fall_back_to_english() {
+        // Runtime-built non-ASCII value: repository sources stay ASCII-only.
+        let custom_value: String = [0x4F60u32, 0x597Du32]
+            .iter()
+            .map(|c| char::from_u32(*c).expect("valid scalar"))
+            .collect();
+        let raw = format!(
+            r#"{{"schema":1,"locale":"xx","name":"Test","strings":{{"tui.plan":"{}","tui.fold.extra":"{{n}} extra"}}}}"#,
+            custom_value
+        );
+        let dict = close_core::i18n::Dictionary::parse(&raw).expect("custom dict parses");
+        let merged = dict.overlay(builtin());
+        assert_eq!(merged.get("tui.plan").map(String::as_str), Some(custom_value.as_str()));
+        assert_eq!(merged.get("tui.plan.more").map(String::as_str), Some("… {n} more"));
+        assert_eq!(
+            close_core::i18n::fill(&merged["tui.fold.extra"], &[("n", "3")]),
+            "3 extra"
+        );
+        // A custom dictionary can only add/replace keys; English keys it omits
+        // stay untouched.
+        assert!(merged.contains_key("tui.status.stopped"));
     }
 }

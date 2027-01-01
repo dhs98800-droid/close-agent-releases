@@ -127,7 +127,7 @@ function makeHarness(opts) {
   function load(file) {
     vm.runInContext(fs.readFileSync(path.join(WEB, file), "utf8"), sandbox, { filename: file });
   }
-  load("i18n-core.js");
+  sandbox.UI_STRINGS = { en: JSON.parse(fs.readFileSync(path.join(WEB, "lang", "en.json"), "utf8")).strings };
   load("app-core.js");
   load("close-missions.js");
   return {
@@ -360,12 +360,12 @@ test("a failed action shows a visible error toast and re-enables the buttons", a
 test("paused and legacy rows show the right controls; Resume posts and flips back to active", async () => {
   const status = { "m-paused": "paused", "m-legacy": "legacy", "m-active": "active", "m-stopped": "stopped", "m-blocked": "blocked" };
   const h = makeHarness({
-    lang: "zh",
+    lang: "en",
     responder: function (url, init) {
       const method = (init && init.method) || "GET";
       if (url.indexOf("/api/atelier/missions") >= 0) {
         return jsonResponse({ ok: true, missions: Object.keys(status).map(function (id) {
-          return summary(id, "任务 " + id, status[id]);
+          return summary(id, "Mission " + id, status[id]);
         }) });
       }
       if (url.indexOf("/api/atelier/mission?") >= 0) {
@@ -376,7 +376,7 @@ test("paused and legacy rows show the right controls; Resume posts and flips bac
         status[body.id] = "active";
         return jsonResponse({
           ok: true, id: body.id, action: "resume", changed: true, status: "active",
-          mission: summary(body.id, "任务 " + body.id, "active"),
+          mission: summary(body.id, "Mission " + body.id, "active"),
         });
       }
       return jsonResponse({ ok: false, error: "unexpected", message: url }, 404);
@@ -389,8 +389,8 @@ test("paused and legacy rows show the right controls; Resume posts and flips bac
   assert.ok(buttonIn(paused, "stop"), "paused row has Stop");
   assert.ok(buttonIn(paused, "resume"), "paused row has Resume");
   assert.strictEqual(buttonIn(paused, "pause"), undefined, "paused row has no Pause");
-  assert.strictEqual(buttonIn(paused, "stop").textContent, "停止");
-  assert.strictEqual(buttonIn(paused, "resume").textContent, "继续");
+  assert.strictEqual(buttonIn(paused, "stop").textContent, "Stop");
+  assert.strictEqual(buttonIn(paused, "resume").textContent, "Resume");
 
   const legacy = rowById(h, "m-legacy");
   assert.ok(buttonIn(legacy, "stop"), "legacy row has Stop");
@@ -398,8 +398,8 @@ test("paused and legacy rows show the right controls; Resume posts and flips bac
   assert.strictEqual(buttonIn(legacy, "pause"), undefined);
 
   const active = rowById(h, "m-active");
-  assert.strictEqual(buttonIn(active, "stop").textContent, "停止");
-  assert.strictEqual(buttonIn(active, "pause").textContent, "暂停");
+  assert.strictEqual(buttonIn(active, "stop").textContent, "Stop");
+  assert.strictEqual(buttonIn(active, "pause").textContent, "Pause");
   assert.strictEqual(rowById(h, "m-stopped").querySelectorAll(".atelier-mission-actions").length, 0);
   assert.strictEqual(rowById(h, "m-blocked").querySelectorAll(".atelier-mission-actions").length, 0);
 
@@ -412,16 +412,16 @@ test("paused and legacy rows show the right controls; Resume posts and flips bac
   assert.strictEqual(nowActive.getAttribute("data-status"), "active");
   assert.ok(buttonIn(nowActive, "stop"), "active row keeps Stop");
   assert.strictEqual(buttonIn(nowActive, "resume"), undefined, "Resume gone after resuming");
-  assert.strictEqual(buttonIn(nowActive, "pause").textContent, "暂停");
+  assert.strictEqual(buttonIn(nowActive, "pause").textContent, "Pause");
 });
 
-test("Chinese failure toast is localized", async () => {
+test("failure toast is localized", async () => {
   const h = makeHarness({
-    lang: "zh",
+    lang: "en",
     responder: function (url, init) {
       const method = (init && init.method) || "GET";
       if (url.indexOf("/api/atelier/missions") >= 0) {
-        return jsonResponse({ ok: true, missions: [summary("m-aaa", "任务", "active")] });
+        return jsonResponse({ ok: true, missions: [summary("m-aaa", "Mission", "active")] });
       }
       if (url.indexOf("/api/atelier/mission?") >= 0) return jsonResponse({ ok: false, error: "not_used" }, 404);
       if (url.indexOf("/api/atelier/mission/pause") >= 0 && method === "POST") {
@@ -434,15 +434,14 @@ test("Chinese failure toast is localized", async () => {
   await settle();
   buttonIn(rowById(h, "m-aaa"), "pause").click();
   await settle();
-  assert.ok(!h.toast.classList.contains("hidden"), "zh toast visible");
+  assert.ok(!h.toast.classList.contains("hidden"), "toast visible");
   assert.strictEqual(h.toastMsg.textContent, h.t("atelier.action.pauseFailed", { err: "cannot pause right now" }));
-  assert.ok(h.toastMsg.textContent.indexOf("暂停任务失败") >= 0);
+  assert.ok(h.toastMsg.textContent.indexOf("Could not pause the mission") >= 0);
 });
 
-test("action i18n keys exist in both languages and en stays CJK-free", () => {
+test("action i18n keys exist in the built-in dictionary and stay ASCII", () => {
   const h = makeHarness();
   const en = h.sandbox.UI_STRINGS.en;
-  const zh = h.sandbox.UI_STRINGS.zh;
   const cjk = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af\uff00-\uffef]/;
   [
     "atelier.action.stop", "atelier.action.pause", "atelier.action.resume",
@@ -454,10 +453,6 @@ test("action i18n keys exist in both languages and en stays CJK-free", () => {
     assert.strictEqual(typeof en[k], "string", "en missing " + k);
     assert.ok(en[k].length > 0, "en empty " + k);
     assert.ok(!cjk.test(en[k]), "en must stay ASCII: " + k + " = " + en[k]);
-    assert.strictEqual(typeof zh[k], "string", "zh missing " + k);
-    assert.ok(zh[k].length > 0, "zh empty " + k);
-    assert.ok(cjk.test(zh[k]), "zh should be translated: " + k + " = " + zh[k]);
   });
   assert.ok(en["atelier.action.stopFailed"].indexOf("{err}") >= 0);
-  assert.ok(zh["atelier.action.stopFailed"].indexOf("{err}") >= 0);
 });

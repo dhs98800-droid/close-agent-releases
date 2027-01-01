@@ -532,7 +532,7 @@ fn the_card_summary_names_the_segments_that_need_confirmation() {
         "ls /tmp".to_string(),
         "curl https://example.com/x".to_string(),
     ]);
-    assert!(note.contains("2 段"), "{note}");
+    assert!(note.contains("2 segment(s)"), "{note}");
     assert!(note.contains("ls /tmp"), "{note}");
     assert!(note.contains("curl https://example.com/x"), "{note}");
     // Bounded like the raw argument summary it replaces.
@@ -665,12 +665,12 @@ fn an_explicit_deny_rule_still_beats_a_segment_allow() {
 fn unicode_paths_are_kept_when_a_segment_is_reported() {
     let exec = prefix_policy(&[], &["rm -rf*"]);
     match rule_outcome(
-        "cargo build && rm -rf /tmp/数据/文件",
+        "cargo build && rm -rf /tmp/\u{6570}\u{636e}/\u{6587}\u{4ef6}",
         &prefix_rules(&[], &[]),
         &exec,
     ) {
         RuleOutcome::Deny(message) => {
-            assert!(message.contains("/tmp/数据/文件"), "{message}");
+            assert!(message.contains("/tmp/\u{6570}\u{636e}/\u{6587}\u{4ef6}"), "{message}");
             assert!(message.contains("Segment 2"), "{message}");
         }
         other => panic!("expected Deny, got {other:?}"),
@@ -773,7 +773,7 @@ fn an_asking_segment_cards_once_and_the_card_names_it() {
     assert_eq!(cards.load(std::sync::atomic::Ordering::SeqCst), 1);
     let seen = seen.lock().unwrap();
     assert!(
-        seen[0].args_summary.contains("需逐段确认"),
+        seen[0].args_summary.contains("Needs per-segment confirmation"),
         "{}",
         seen[0].args_summary
     );

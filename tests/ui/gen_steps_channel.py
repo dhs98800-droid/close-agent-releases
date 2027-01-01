@@ -140,7 +140,7 @@ steps = [
         # offsetHeight is 0 here — this step checks state, and the NEXT step
         # checks the spring maths on a synthetic box.
         "name": "reasoning-opens-then-closes",
-        "js": ("handleReflection({text: ('推理段落 test. ').repeat(40)}); "
+        "js": ("handleReflection({text: ('Reasoning passage test. ').repeat(40)}); "
                "var all = document.querySelectorAll('.ref-think'); "
                "var el = all.length ? all[all.length - 1] : null; "
                "if (!el) throw new Error('no reasoning block'); "
@@ -149,7 +149,7 @@ steps = [
                "if (el.style.height === '') throw new Error('the collapse did not take ownership of height'); "
                "await new Promise(function(r){setTimeout(r, 450);}); "
                "if (el.dataset.collapsed !== '1') throw new Error('did not collapse'); "
-               "if (!/Thought|思考/.test(el.textContent)) throw new Error('label missing: '+el.textContent.slice(0,24)); "
+               "if (!/Thought|Thinking/.test(el.textContent)) throw new Error('label missing: '+el.textContent.slice(0,24)); "
                "if (el.style.height !== '') throw new Error('inline height not cleaned up'); "
                "if (el.classList.contains('collapsing')) throw new Error('still collapsing'); "
                "return {label: el.textContent.slice(0, 22), cls: el.className};"),
@@ -158,7 +158,7 @@ steps = [
     },
     {
         # The spring itself: it must move through intermediate heights and settle
-        # on the target, which is what "回弹曲线" means in practice.
+        # on the target, which is what the "rebound curve" means in practice.
         "name": "the-spring-animates-and-settles",
         "js": ("var d = document.createElement('div'); "
                "d.style.cssText = 'height:200px;overflow:hidden;position:absolute;left:-9999px;width:200px'; "

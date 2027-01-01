@@ -81,7 +81,7 @@ pub fn wordmark_rows() -> [String; 3] {
     rows
 }
 
-/// The brand line: `>_ Close Agent (v5.3.0)`, with the open conversation on
+/// The brand line: `>_ Close Agent (v5.3.1)`, with the open conversation on
 /// the right when there is room for both.
 ///
 /// The conversation title is the one fact the header can add that the status

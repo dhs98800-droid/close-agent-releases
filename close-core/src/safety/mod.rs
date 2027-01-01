@@ -158,6 +158,56 @@ pub const RISK_CLASSES: [RiskClass; 9] = [
     RC_PERSISTENCE,
 ];
 
+/// One plain sentence about what a risk category can cost the user (v5.3.1,
+/// T07). The approval cards show it next to the call so the decision is an
+/// informed one; it explains, it never answers for the user. Unknown ids (a
+/// new category, a judge label the table does not carry) get the neutral
+/// sentence, so a card never renders an empty explanation.
+pub fn risk_explanation(id: &str) -> &'static str {
+    match id {
+        "deletion" => {
+            "Files or directories are removed; what is gone may not come back."
+        }
+        "registry" => {
+            "Registry changes persist system-wide and can affect every user of this machine."
+        }
+        "batch_deletion" => {
+            "Many paths are removed in one call; a wrong pattern can take files you wanted to keep."
+        }
+        "system_dir" => {
+            "The target is under an OS-managed directory; writes there can break the system for every user."
+        }
+        "exfiltration" => {
+            "The command sends local data to another host; whatever leaves this machine is in the receiver's hands."
+        }
+        "destructive_shell" => {
+            "The command can overwrite or wipe data in one step, with no way back."
+        }
+        "git_destructive" => {
+            "Force pushes, hard resets and branch deletes can drop commits that only existed here."
+        }
+        "package_install" => {
+            "Installing a package runs its install scripts with this user's privileges."
+        }
+        "persistence" => {
+            "The change survives a reboot and runs again later, even when nobody is watching."
+        }
+        "injection" => {
+            "The model received text that looks like an embedded instruction; the call may not do what you intended."
+        }
+        "undecidable" | "judged" | "judge_timeout" => {
+            "No rule cleared this call; read the arguments before you decide."
+        }
+        "sandbox_escalation" => {
+            "The call needs more than the current sandbox allows; approving runs it with wider access."
+        }
+        "guard_ask" => {
+            "A permission guard could not clear this call on its own; read the arguments before you decide."
+        }
+        _ => "Read the arguments and decide whether this call should run.",
+    }
+}
+
 /// Roots whose contents belong to the operating system, not to the user's
 /// project. A write or delete under one of these is a system-directory
 /// operation whatever tool performed it.
@@ -229,7 +279,7 @@ use paths::local_app_data;
 use paths::norm_abs;
 use paths::normalize;
 use paths::parent_referenced_as_whole;
-use paths::path_is_under_attachments;
+use paths::path_is_under_dir;
 use paths::path_variants;
 use paths::recursive_delete_marker;
 use paths::resolve_dot_segments;

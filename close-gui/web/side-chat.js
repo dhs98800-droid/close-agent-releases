@@ -1,4 +1,4 @@
-// v3.0 R8-F2: 侧边对话 — a second conversation in the workbench.
+// v3.0 R8-F2: side chat — a second conversation in the workbench.
 //
 // The workbench needed a place to ask a question WITHOUT leaving the thread you
 // are working in. That is all this is: same workspace, its own session id, its

@@ -1,35 +1,35 @@
-# close-app — 桌面殼與打包（專管「視窗、IPC、安裝包、內嵌資源」）
+# close-app -- Desktop shell and packaging (owns "window, IPC, installers, embedded resources")
 
-Tauri 2 應用外殼：開視窗、載入 `http://127.0.0.1:<port>`、註冊 IPC 命令、
-權限（capabilities/ACL）、內嵌 python/cli 資源、產出 `.app` / `.dmg` / NSIS。
+Tauri 2 application shell: opens the window, loads `http://127.0.0.1:<port>`, registers IPC commands,
+permissions (capabilities/ACL), embeds python/cli resources, and produces `.app` / `.dmg` / NSIS.
 
-> 上層導覽：`../AGENT_ATLAS.md`
+> Parent guide: `../AGENT_ATLAS.md`
 
-## 關鍵檔案
+## Key files
 
-| 檔案 | 內容 |
+| File | Content |
 |---|---|
-| `src/main.rs` / `src/lib.rs` | 入口與 Tauri builder、`generate_handler!` 命令表 |
-| `build.rs` | **ACL 命令表宣告**（`tauri_build::Attributes…commands(&[...])`） |
-| `capabilities/default.json` | 權限：`allow-api-port` / `allow-pick-directory` / `allow-pick-gguf` / `allow-open-cli-terminal`、`core:window:allow-start-dragging`、macOS 專用 `remote.urls: ["http://127.0.0.1:*"]` |
-| `tauri.conf.json`（+ `.macos` / `.windows` 變體） | 版本、bundle、資源映射 |
-| `resources/` | `tokenizers/`、`webview2/`、`platforms/<target>/` 在樹裡；`python/`、`cli/` 由 `build.sh` 建置時產生（v1.0.120 起不再有 `ollama/`） |
-| `entitlements.plist` / `icons/` / `licenses/` | macOS 權限、圖示、授權 |
-| `scripts/` | `fetch-python.*` 等資源抓取腳本（v1.0.120 起不再內建引擎） |
+| `src/main.rs` / `src/lib.rs` | Entry point and Tauri builder, `generate_handler!` command table |
+| `build.rs` | **ACL command table declaration** (`tauri_build::Attributes...commands(&[...])`) |
+| `capabilities/default.json` | Permissions: `allow-api-port` / `allow-pick-directory` / `allow-pick-gguf` / `allow-open-cli-terminal`, `core:window:allow-start-dragging`, macOS-only `remote.urls: ["http://127.0.0.1:*"]` |
+| `tauri.conf.json` (+ `.macos` / `.windows` variants) | Version, bundle, resource mapping |
+| `resources/` | `tokenizers/`, `webview2/`, `platforms/<target>/` are in tree; `python/`, `cli/` are produced by `build.sh` at build time (no `ollama/` since v1.0.120) |
+| `entitlements.plist` / `icons/` / `licenses/` | macOS entitlements, icons, licenses |
+| `scripts/` | Resource fetch scripts such as `fetch-python.*` (no bundled engine since v1.0.120) |
 
-## 最容易踩的坑
+## Most common pitfalls
 
-- 一旦 `build.rs` 宣告了 app manifest，`generate_handler!` 裡**每個**命令都必須被
-  ACL 允許，否則前端回 `Command xxx not allowed by ACL`。
-- 增／刪 Tauri 命令 → `build.rs` 與 `capabilities/default.json` **必須同步改**。
-- 執行時資源路徑必須符合：macOS `Contents/Resources/python/bin/python3`、
-  Windows `<exe dir>\python\python.exe`。
-  v1.0.120 起不再內建推理引擎，本機模型由使用者自行啟動並以 base URL 接入。
-- Python 用 python-build-standalone，**不要**用 CPython embeddable zip（缺 site-packages）。
+- Once `build.rs` declares the app manifest, **every** command in `generate_handler!` must be
+  allowed by the ACL, otherwise the frontend gets `Command xxx not allowed by ACL`.
+- Adding or removing a Tauri command -> `build.rs` and `capabilities/default.json` **must change together**.
+- Runtime resource paths must match: macOS `Contents/Resources/python/bin/python3`,
+  Windows `<exe dir>\python\python.exe`.
+  No inference engine is bundled since v1.0.120; local models are started by the user and attached by base URL.
+- Python uses python-build-standalone; **do not** use the CPython embeddable zip (it lacks site-packages).
 
-## 建置
+## Build
 
 ```bash
-bash build.sh          # 根目錄，唯一入口
-cd close-app && cargo tauri build   # 只建 Tauri 部分時
+bash build.sh          # repository root, the only entry point
+cd close-app && cargo tauri build   # when building only the Tauri part
 ```

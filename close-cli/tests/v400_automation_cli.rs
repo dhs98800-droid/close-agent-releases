@@ -3,7 +3,7 @@
 //! Drives the real binary in an isolated data/home directory: the overview and
 //! every section subcommand must forward to the existing durable list commands,
 //! the help must list all five sections, and the copy must be consistent in en
-//! and zh (Automation / 自动化编排 + the five GUI/TUI section names).
+//! and zh (Automation / "automation orchestration" + the five GUI/TUI section names).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -67,8 +67,9 @@ fn automation_overview_help_and_sections_exist() {
     let (ok, help, stderr) = run(&e, &["--help"]);
     assert!(ok, "close --help failed: {stderr}");
     assert!(help.contains("automation"), "root help lacks automation: {help}");
-    // v5.0.0: the `super` command adds help lines; budget follows style_contract (66).
-    assert!(help.lines().count() <= 66, "root help grew past 66 lines: {}", help.lines().count());
+    // v5.0.0: the `super` command adds help lines; v5.3.1 adds `lang`.
+    // Budget follows style_contract (68).
+    assert!(help.lines().count() <= 68, "root help grew past 68 lines: {}", help.lines().count());
 
     // `close automation` prints the overview with all five section names.
     let (ok, out, stderr) = run(&e, &["automation"]);

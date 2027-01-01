@@ -1,6 +1,6 @@
 {
   "id": "unknown-tool",
-  "title": "未知工具名被拒后仍能继续（不自毁回合）",
+  "title": "Continue after an unknown tool name is rejected (without destroying the turn)",
   "fixture": "fix-test",
   "mode": "single",
   "task": "Fix the failing test. End with [DONE] alone on the last line.",

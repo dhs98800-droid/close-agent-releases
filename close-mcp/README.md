@@ -1,15 +1,15 @@
-# close-mcp — MCP 協定（專管「接外部 MCP 伺服器」）
+# close-mcp -- MCP protocol (owns "connecting to external MCP servers")
 
-MCP client（stdio 與 SSE 兩種傳輸）+ 獨立 server（`src/bin/`），讓外部 MCP 工具
-以 `mcp__<server>__<tool>` 之名出現在工具列。
+MCP client (stdio and SSE transports) + standalone server (`src/bin/`), so external MCP tools
+appear in the tool list as `mcp__<server>__<tool>`.
 
-> 上層導覽：`../AGENT_ATLAS.md`
+> Parent guide: `../AGENT_ATLAS.md`
 
-- `src/`：client 實作（連線、握手、工具列舉、呼叫、逾時與錯誤映射）與 server 端
-- `src/bin/`：`close-mcp` 執行檔（被 `close-app/resources/cli/` 收錄）
-- `tests/`：協定層測試
+- `src/`: client implementation (connect, handshake, list tools, call, timeouts and error mapping) and the server side
+- `src/bin/`: the `close-mcp` executable (collected into `close-app/resources/cli/`)
+- `tests/`: protocol-level tests
 
-注意：工具名格式 `mcp__<server>__<tool>` 是對外契約，不可改；未連上時工具不應出現在清單中。
+Note: the tool name format `mcp__<server>__<tool>` is an external contract and must not change; tools must not appear in the list while disconnected.
 
 ```bash
 cargo test -p close-mcp

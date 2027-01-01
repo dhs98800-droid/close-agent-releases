@@ -17,7 +17,7 @@
 //! |------------------|---------------------------------------|-------------------------|
 //! | Retryable        | 429, 5xx, timeout, connection reset   | retry (already bounded) |
 //! | NonRetryable     | 401/403, bad parameter, no such model | switch profile / fix key|
-//! | ContextOverflow  | context_length_exceeded, 上下文超限    | compact once, retry once|
+//! | ContextOverflow  | context_length_exceeded, context overflow | compact once, retry once|
 //!
 //! The retryable verdict is delegated to agent::is_retryable_turn_error, so the
 //! two can never disagree about whether a retry is allowed; what this module
@@ -79,13 +79,13 @@ pub struct Triage {
 }
 
 pub const ADVICE_RETRYABLE: &str =
-    "这是临时故障（限流/5xx/超时或连接中断），已经按退避重试过。下一步：等几秒再发一次；若连续失败，检查网络与代理，或切到另一个可用档。";
+    "This was a temporary failure (rate limit / 5xx / timeout or dropped connection), and it was already retried with backoff. Next step: wait a few seconds and send it again; if it keeps failing, check the network and proxy, or switch to another available profile.";
 
 pub const ADVICE_NON_RETRYABLE: &str =
-    "这类错误重试不会改变结果（鉴权/参数/模型名）。下一步：在设置 → 模型里核对 API Key、模型名与参数，或切换到另一个可用档。";
+    "Retrying will not change the result for this kind of error (auth / parameters / model name). Next step: check the API Key, model name and parameters in Settings -> Models, or switch to another available profile.";
 
 pub const ADVICE_CONTEXT_OVERFLOW: &str =
-    "上下文超出模型窗口。下一步：已自动压缩并重试一次；仍失败就把 max_tokens 调小，或换一个窗口更大的模型。";
+    "The context exceeds the model window. Next step: it was already compacted and retried once; if it still fails, lower max_tokens or switch to a model with a larger window.";
 
 /// Phrases that mean "the prompt does not fit", not "the network hiccuped".
 ///
@@ -109,7 +109,12 @@ const OVERFLOW_PHRASES: &[&str] = &[
 ];
 
 /// Chinese provider wordings (matched as data, kept verbatim).
-const OVERFLOW_CJK: &[&str] = &["上下文", "超长", "超出最大", "tokens 上限"];
+const OVERFLOW_CJK: &[&str] = &[
+    "\u{4e0a}\u{4e0b}\u{6587}",
+    "\u{8d85}\u{957f}",
+    "\u{8d85}\u{51fa}\u{6700}\u{5927}",
+    "tokens \u{4e0a}\u{9650}",
+];
 
 /// Is this message about the window rather than about transport or auth?
 pub fn is_context_overflow(msg: &str) -> bool {
@@ -127,7 +132,7 @@ pub fn is_context_overflow(msg: &str) -> bool {
 /// Advice for a request the provider rejected on its SHAPE (413/422), which is
 /// not an authentication problem and used to be reported as one.
 pub const ADVICE_REQUEST_REJECTED: &str =
-    "服务端按载荷拒绝了这次请求（413/422），不是 API Key 的问题。下一步：把请求缩小（压缩上下文、减少工具面或附件），或按提示修正参数名——重发同样的请求不会变好。";
+    "The server rejected this request based on its payload (413/422); this is not an API Key problem. Next step: shrink the request (compact the context, reduce the tool surface or attachments), or fix the parameter name as the error suggests - resending the same request will not help.";
 
 /// Phrases that mean "slow down", not "the prompt does not fit".
 ///
@@ -234,7 +239,7 @@ mod tests {
             ("context_length_exceeded: reduce the length of the messages", Class::ContextOverflow, Next::CompactAndRetryOnce),
             ("This model's maximum context length is 65536 tokens", Class::ContextOverflow, Next::CompactAndRetryOnce),
             ("BadRequest: prompt is too long: 210000 tokens", Class::ContextOverflow, Next::CompactAndRetryOnce),
-            ("上下文超出模型窗口", Class::ContextOverflow, Next::CompactAndRetryOnce),
+            ("\u{4e0a}\u{4e0b}\u{6587}\u{8d85}\u{51fa}\u{6a21}\u{578b}\u{7a97}\u{53e3}", Class::ContextOverflow, Next::CompactAndRetryOnce),
         ];
         for (msg, class, next) in cases {
             let t = classify(msg);
@@ -290,7 +295,7 @@ mod tests {
     #[test]
     fn every_advice_names_a_next_step() {
         for advice in [ADVICE_RETRYABLE, ADVICE_NON_RETRYABLE, ADVICE_CONTEXT_OVERFLOW] {
-            assert!(advice.contains("下一步"), "{advice}");
+            assert!(advice.contains("Next step"), "{advice}");
         }
     }
 
@@ -299,7 +304,7 @@ mod tests {
         let once = explain("HTTP 401 Unauthorized");
         let twice = explain(&once);
         assert_eq!(once, twice);
-        assert!(once.contains("下一步"), "{once}");
+        assert!(once.contains("Next step"), "{once}");
         assert!(once.starts_with("HTTP 401 Unauthorized"), "{once}");
     }
 }
@@ -337,11 +342,12 @@ mod p2_tests {
         ] {
             let t = classify(msg);
             assert_eq!(t.class, Class::NonRetryable, "{msg}");
-            assert!(t.advice.contains("载荷"), "{msg} -> {}", t.advice);
+            assert!(t.advice.contains("payload"), "{msg} -> {}", t.advice);
             // The old advice was "check your API Key in Settings"; the new one must
             // not send the user after the key at all.
             assert!(
-                !t.advice.contains("核对 API Key") && !t.advice.contains("核對 API Key"),
+                !t.advice.to_ascii_lowercase().contains("check your api key")
+                    && !t.advice.to_ascii_lowercase().contains("check the api key"),
                 "{msg} -> {}",
                 t.advice
             );

@@ -139,7 +139,7 @@ fn text_only_first_turn_without_keywords_does_not_settle() {
                 // Chinese replies below are model-reply fixtures — intentionally kept in Chinese.
                 // Chinese replies below are model-reply fixtures — intentionally kept in Chinese.
                 Ok(ChatResponse::text(
-                    "\u{597d}\u{7684}，\u{8fd9}\u{4ef6}\u{4e8b}\u{5206}\u{4e09}\u{6b65}。",
+                    "\u{597d}\u{7684}\u{ff0c}\u{8fd9}\u{4ef6}\u{4e8b}\u{5206}\u{4e09}\u{6b65}\u{3002}",
                 ))
             } else {
                 Ok(ChatResponse::text(
@@ -171,6 +171,62 @@ fn text_only_first_turn_without_keywords_does_not_settle() {
         outcome.steps >= 2,
         "text-only first turn must NOT settle (steps={})",
         outcome.steps
+    );
+}
+
+#[test]
+fn short_answer_without_done_settles_after_one_nudge_without_false_no_output_note() {
+    struct ShortAnswer(Arc<AtomicUsize>);
+    impl ModelProvider for ShortAnswer {
+        fn id(&self) -> &str {
+            "short-answer"
+        }
+        fn model(&self) -> &str {
+            "short-answer-model"
+        }
+        fn chat(&self, _req: ChatRequest) -> anyhow::Result<ChatResponse> {
+            self.0
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(ChatResponse::text("OK"))
+        }
+    }
+    let requests = Arc::new(AtomicUsize::new(0));
+    let providers = Arc::new(ProviderRegistry::new());
+    providers.register(ShortAnswer(requests.clone()));
+    let tools = Arc::new(RwLock::new(ToolRegistry::new()));
+    let agent = Agent::new(
+        providers,
+        tools,
+        AgentConfig {
+            provider_id: "short-answer".into(),
+            max_steps: 10,
+            ..Default::default()
+        },
+    );
+    let outcome = agent.run("say OK").unwrap();
+    assert_eq!(
+        outcome.outcome,
+        TurnOutcome::Settled,
+        "a short visible answer without [DONE] must settle as answered"
+    );
+    assert_eq!(outcome.phase, AgentPhase::Settled);
+    assert_eq!(outcome.terminal, crate::turn_outcome::Terminal::Done);
+    assert!(
+        requests.load(std::sync::atomic::Ordering::Relaxed) <= 2,
+        "the short answer must be requested at most twice (one nudge), got {}",
+        requests.load(std::sync::atomic::Ordering::Relaxed)
+    );
+    assert!(outcome.steps <= 2, "steps={}", outcome.steps);
+    assert!(
+        outcome.answer.contains("OK"),
+        "the answer must contain the model's visible reply: {:?}",
+        outcome.answer
+    );
+    assert!(
+        !outcome.answer.contains("no visible output")
+            && !outcome.answer.contains("neither tool calls"),
+        "no false no-output note may be appended: {:?}",
+        outcome.answer
     );
 }
 
@@ -305,7 +361,13 @@ fn never_done_runs_to_max_steps_with_visible_wrapup() {
             "nodone-model"
         }
         fn chat(&self, _req: ChatRequest) -> anyhow::Result<ChatResponse> {
-            Ok(ChatResponse::text("still working, no marker"))
+            // v5.3.1 (B-05): a SHORT no-[DONE] reply now legitimately settles
+            // as the model's answer after one nudge. This fixture exercises
+            // the long-text contract (keep going until max_steps), so it emits
+            // a reply above the short-answer threshold on every round.
+            Ok(ChatResponse::text(
+                "still working, no marker; the planned checks are not finished yet, so I will keep reporting the remaining steps in detail.",
+            ))
         }
     }
     let providers = Arc::new(ProviderRegistry::new());
@@ -417,7 +479,7 @@ fn done_marker_settles_immediately_for_test_task() {
         },
     );
     // Chinese task text below is a user-input fixture — intentionally kept in Chinese.
-    let outcome = agent.run("\u{5199}\u{4e00}\u{4e2a}\u{51fd}\u{6570}，\u{5e76}\u{5199} test_verify.py \u{6d4b}\u{8bd5}\u{5b83}").unwrap();
+    let outcome = agent.run("\u{5199}\u{4e00}\u{4e2a}\u{51fd}\u{6570}\u{ff0c}\u{5e76}\u{5199} test_verify.py \u{6d4b}\u{8bd5}\u{5b83}").unwrap();
     assert_eq!(outcome.outcome, TurnOutcome::Settled);
     // [DONE] settles immediately: step 1 runs read_file, step 2's [DONE]
     // ends the turn. The test-writing gate does NOT extend the run.
@@ -618,7 +680,7 @@ fn long_plan_without_tools_is_nudged_not_settled() {
         fn chat(&self, _req: ChatRequest) -> anyhow::Result<ChatResponse> {
             Ok(ChatResponse::text(
                 // Chinese reply is a model-reply fixture (execution-intent text) — intentionally kept in Chinese.
-                "\u{6211}\u{6765}\u{5b9e}\u{9645}\u{52a8}\u{624b}\u{68c0}\u{67e5}\u{4e00}\u{4e0b}\u{8fd9}\u{4e2a}\u{73af}\u{5883}\u{6709}\u{6ca1}\u{6709} bug。\u{5148}\u{5efa}\u{4e2a}\u{6e05}\u{5355}，\u{7136}\u{540e}\u{9010}\u{9879}\u{9a8c}\u{8bc1}：1. \u{68c0}\u{67e5} Python \u{73af}\u{5883} 2. \u{6d4b}\u{8bd5}\u{6587}\u{4ef6}\u{8bfb}\u{5199} 3. \u{68c0}\u{67e5} cargo 4. \u{9a8c}\u{8bc1}\u{8054}\u{7f51}。\u{6211}\u{5e94}\u{8be5}\u{7528} todo_write \u{521b}\u{5efa}\u{6e05}\u{5355}，\u{7136}\u{540e}\u{8c03}\u{7528} python_exec \u{68c0}\u{67e5}\u{73af}\u{5883}。",
+                "\u{6211}\u{6765}\u{5b9e}\u{9645}\u{52a8}\u{624b}\u{68c0}\u{67e5}\u{4e00}\u{4e0b}\u{8fd9}\u{4e2a}\u{73af}\u{5883}\u{6709}\u{6ca1}\u{6709} bug\u{3002}\u{5148}\u{5efa}\u{4e2a}\u{6e05}\u{5355}\u{ff0c}\u{7136}\u{540e}\u{9010}\u{9879}\u{9a8c}\u{8bc1}\u{ff1a}1. \u{68c0}\u{67e5} Python \u{73af}\u{5883} 2. \u{6d4b}\u{8bd5}\u{6587}\u{4ef6}\u{8bfb}\u{5199} 3. \u{68c0}\u{67e5} cargo 4. \u{9a8c}\u{8bc1}\u{8054}\u{7f51}\u{3002}\u{6211}\u{5e94}\u{8be5}\u{7528} todo_write \u{521b}\u{5efa}\u{6e05}\u{5355}\u{ff0c}\u{7136}\u{540e}\u{8c03}\u{7528} python_exec \u{68c0}\u{67e5}\u{73af}\u{5883}\u{3002}",
             ))
         }
     }
@@ -739,8 +801,8 @@ fn done_marker_is_tolerant_of_padding_case_and_fullwidth() {
     assert!(has_completion_claim("[done]"));
     assert!(has_completion_claim("[D O N E]"));
     assert!(has_completion_claim("[ DONE ]"));
-    assert!(has_completion_claim("［DONE］")); // full-width brackets (test fixture — kept as-is)
-    assert!(has_completion_claim("【DONE】")); // CJK brackets (test fixture — kept as-is)
+    assert!(has_completion_claim("\u{ff3b}DONE\u{ff3d}")); // full-width brackets (test fixture)
+    assert!(has_completion_claim("\u{3010}DONE\u{3011}")); // CJK brackets (test fixture)
     assert!(!has_completion_claim("d o n e")); // bare padded word, no brackets
                                                // v1.0.104 (audit C-02): a marker split across LINES is not a marker.
     assert!(!has_completion_claim("done: [D\nO\nN\nE]"));
@@ -768,7 +830,7 @@ fn done_marker_settles_immediately() {
         }
         fn chat(&self, _req: ChatRequest) -> anyhow::Result<ChatResponse> {
             // Chinese reply below is a model-reply fixture — intentionally kept in Chinese.
-            Ok(ChatResponse::text("\u{5df2}\u{4fee}\u{590d}\u{4e86} calc.py \u{7684} bug，\u{6d4b}\u{8bd5}\u{5168}\u{90e8}\u{901a}\u{8fc7}\n[DONE]"))
+            Ok(ChatResponse::text("\u{5df2}\u{4fee}\u{590d}\u{4e86} calc.py \u{7684} bug\u{ff0c}\u{6d4b}\u{8bd5}\u{5168}\u{90e8}\u{901a}\u{8fc7}\n[DONE]"))
         }
     }
     let providers = Arc::new(ProviderRegistry::new());
@@ -1365,7 +1427,7 @@ fn the_deadline_kills_an_in_flight_shell_and_leaves_no_process() {
             "pgrep -f {MARKER} must find nothing after the turn ends"
         );
     }
-    // 继续: a fresh turn is not poisoned by the timeout's cancellation.
+    // continue: a fresh turn is not poisoned by the timeout's cancellation.
     crate::process_registry::reset_cancel();
     let second = Agent::new(
         Arc::new(ProviderRegistry::new()),

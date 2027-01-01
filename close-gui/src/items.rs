@@ -34,7 +34,7 @@ pub const TASK_NEEDS_YOU: &str = "needs_you";
 pub const TASK_DONE: &str = "done";
 pub const TASK_STOPPED: &str = "stopped";
 
-/// One durable item ("事项").
+/// One durable item.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Item {
     pub id: String,
@@ -564,7 +564,7 @@ pub fn dispatch_task(
         )?;
         let _ = n;
         // A new task always means the item is in progress again: the old
-        // condition (status='todo') left a COMPLETED item showing 已完成 while
+        // condition (status='todo') left a COMPLETED item showing "Done" while
         // its newly dispatched task sat queued/running.
         c.execute(
             "UPDATE items SET status=?1, updated_at=?2, summary_at='' \
@@ -762,7 +762,7 @@ pub fn set_task_reviewing(db: &Db, session_id: &str) -> Result<()> {
     if let Some(id) = item_id {
         // v3.1.2 follow-up: settle_task had already marked the item done when the
         // last task finished; moving that task to "reviewing" must also move the
-        // item back to in_progress, or the rail shows 已完成 while the review
+        // item back to in_progress, or the rail shows "Done" while the review
         // is still running.
         recompute_item_status(db, &id)?;
     }
@@ -946,7 +946,7 @@ pub fn recompute_item_status(db: &Db, item_id: &str) -> Result<String> {
 /// inside `Db::init`, where the mutex is already held — calling
 /// `recompute_item_status` there would deadlock).
 pub(crate) fn recompute_with_conn(c: &rusqlite::Connection, item_id: &str) -> Result<String> {
-    // v3.1.2 (audit P2 #24): reviewing is work in progress (待复核), NOT done —
+    // v3.1.2 (audit P2 #24): reviewing is work in progress (awaiting review), NOT done —
     // an item whose tasks are all under review was reported done too early.
     // planned rows are counted in `total` as tasks that have not started yet:
     // all-planned is todo, a mix of done + planned is still in progress.

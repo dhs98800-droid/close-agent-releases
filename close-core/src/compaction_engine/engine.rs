@@ -131,13 +131,28 @@ impl CompactionEngine {
             let Some(pruned_text) = prune_text(&original.content, &config)? else {
                 continue;
             };
+            let call_id = original.tool_call_id.clone().unwrap_or_default();
+            let tool_name = original.name.clone().unwrap_or_default();
+            // v5.3.1: the text the pruner is about to drop is archived on
+            // disk and the transcript gets the archive reference next to the
+            // prune marker, so the agent can read that text back instead of
+            // losing it. The prune contract itself is unchanged: the text is
+            // still shrunk, and a prune that cannot shrink it still errors.
+            let replacement_text = crate::tool_output_archive::externalize(
+                &tool_name,
+                &call_id,
+                &original.content,
+                &pruned_text,
+                PRUNE_MARKER,
+                config.threshold_chars,
+            )
+            .unwrap_or_else(|| pruned_text.clone());
             let chars_before = code_point_length(&original.content);
-            let chars_after = code_point_length(&pruned_text);
+            let chars_after = code_point_length(&replacement_text);
             let mut message = original.clone();
-            message.content = pruned_text;
+            message.content = replacement_text;
             let shadow_tokens = estimate_message(&original);
             session.append_compaction_prune((seq, seq), &[seq], shadow_tokens);
-            let call_id = original.tool_call_id.clone().unwrap_or_default();
             let replacement_seq = session.append_replacement_event(
                 NodeKind::Tool,
                 message,

@@ -1,10 +1,10 @@
-//! v3.0.3 R27 (front end): the 未知会话 row at the bottom of the panel.
+//! v3.0.3 R27 (front end): the unknown-session row at the bottom of the panel.
 //!
 //! Criteria:
 //!   * a conversation with no rows but unknown-session records still shows the
 //!     chip (otherwise the row is unreachable);
 //!   * the row is closed by default and lists nothing until opened;
-//!   * opened, it lists the records and offers 清除;
+//!   * opened, it lists the records and offers Clear;
 //!   * the model text is escaped (it ends up in an attribute as well).
 //!
 //! The shipped functions are executed by boa; `fetch` is not called anywhere
@@ -163,7 +163,7 @@ print("loading-clear=" + loading.indexOf("sa-unknown-clear") + "|has-loading=" +
     let open = lines.next().unwrap();
     assert!(
         open.contains("sa-unknown-item") && open.contains("sa-unknown-clear"),
-        "opened, it lists the records and offers 清除: {open}"
+        "opened, it lists the records and offers Clear: {open}"
     );
     assert!(
         open.contains("subagent.unknown.clear") && open.contains("old one"),
@@ -192,20 +192,13 @@ print(subAgentUnknownSectionHtml(1, [{ task_id: "x", task: '<script>alert(1)</sc
     );
 }
 
-/// The required copy is in BOTH dictionaries (the R27 wording is exact).
+/// The required copy is in the English catalogue (the R27 wording is exact).
 #[test]
 fn the_row_and_the_clear_action_are_translated() {
-    // v4.0.0: the UI string catalogue moved from app-core.js to i18n-core.js
-    // after the nine-locale split; the required wording itself is unchanged.
-    let src = web("i18n-core.js");
-    assert!(
-        src.contains("\"subagent.unknown.row\": \"未知会话（{n} 条）\""),
-        "the Chinese row must read 未知会话（N 条）"
-    );
-    assert!(src.contains("\"subagent.unknown.clear\": \"清除\""), "清除");
+    let src = web("lang/en.json");
     assert!(
         src.contains("\"subagent.unknown.row\": \"Unknown session ({n})\""),
-        "and the English one must exist too"
+        "the English row wording must exist"
     );
     assert!(src.contains("\"subagent.unknown.clear\": \"Clear\""), "Clear");
 }
@@ -234,6 +227,6 @@ fn an_empty_list_still_reaches_the_row_and_nothing_is_fetched_early() {
     );
     assert!(
         src.contains("method: \"POST\"") && src.contains("subAgentsUnknownClearUrl()"),
-        "清除 is an explicit POST"
+        "Clear is an explicit POST"
     );
 }

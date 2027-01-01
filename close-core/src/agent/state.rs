@@ -77,8 +77,12 @@ impl NoProgressGuard {
         duplicate_calls: usize,
         total_calls: usize,
     ) -> RoundAction {
+        // v5.3.1 (B-05): only a round with NO visible text is "no output".
+        // A non-empty short answer is visible output; the no-DONE contract is
+        // handled by the short-reply settle in run_loop, never by claiming the
+        // model was silent.
         let unproductive = !mutated
-            && visible_chars < NO_PROGRESS_MIN_TEXT
+            && visible_chars == 0
             && (total_calls == 0 || duplicate_calls == total_calls);
 
         if !unproductive {

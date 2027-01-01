@@ -701,32 +701,13 @@ pub(super) async fn api_task_estimate(BomJson(req): BomJson<serde_json::Value>) 
     let input = req.get("input").and_then(|v| v.as_str()).unwrap_or("");
     let len = input.chars().count() as u64;
     let mut base = (len * 2).clamp(30, 1800);
-    // NOTE: these are USER-INPUT keywords, kept as Chinese \u escapes (decoded at
-    // compile time) because they must match the raw task text the user types
-    // (input.contains(k)); translating them would break the heuristic. They are input
-    // vocabulary, not UI copy — leave as-is.
-    // refactor / architecture / full-stack / from scratch / from zero / whole project /
-    // test / deploy / Docker / Kubernetes / K8s / microservices / distributed /
-    // high concurrency / performance tuning / security audit / code review / migration
+    // User-input vocabulary for the cheap duration heuristic: English only.
     let complex = [
-        "\u{91cd}\u{6784}",
-        "\u{67b6}\u{6784}",
-        "\u{5168}\u{6808}",
-        "\u{4ece}\u{96f6}",
-        "\u{4ece}\u{5934}",
-        "\u{5b8c}\u{6574}\u{9879}\u{76ee}",
-        "\u{6d4b}\u{8bd5}",
-        "\u{90e8}\u{7f72}",
-        "Docker",
-        "Kubernetes",
-        "K8s",
-        "\u{5fae}\u{670d}\u{52a1}",
-        "\u{5206}\u{5e03}\u{5f0f}",
-        "\u{9ad8}\u{5e76}\u{53d1}",
-        "\u{6027}\u{80fd}\u{4f18}\u{5316}",
-        "\u{5b89}\u{5168}\u{5ba1}\u{8ba1}",
-        "\u{4ee3}\u{7801}\u{5ba1}\u{67e5}",
-        "\u{8fc1}\u{79fb}",
+        "refactor", "architecture", "full stack", "full-stack", "from scratch", "from zero",
+        "complete project", "whole project", "test", "deploy", "CI/CD", "Docker",
+        "Kubernetes", "K8s", "microservice", "microservices", "distributed",
+        "high concurrency", "performance tuning", "performance optimization",
+        "security audit", "code review", "migration",
     ];
     let hard = complex.iter().any(|k| input.contains(k));
     if hard {
@@ -812,7 +793,7 @@ pub(super) async fn api_chat(
                         return error_response(
                             StatusCode::SERVICE_UNAVAILABLE,
                             "keyring_pending",
-                            "正在读取钥匙串…（首次启动最多 2 秒）。窗口已就绪，key 一到就自动可用，不需要重新填。",
+                            "Reading the keychain... (up to 2 seconds on first launch). The window is ready; the key becomes available automatically as soon as it arrives, with no need to re-enter it.",
                         )
                     }
                     close_core::config::KeyState::Unavailable => {
@@ -900,10 +881,39 @@ pub(super) async fn api_chat(
         })
         .map(str::to_string)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    // v5.3.1 (T09): an `@session:<id>` mention carries a bounded, read-only,
+    // untrusted snapshot of that local conversation into the turn. An unknown
+    // id is left alone; the typed text is otherwise untouched.
+    let mut chat_input = req.input;
+    if chat_input.contains(close_core::session_reference::MENTION_PREFIX) {
+        let sessions = state.db.list_sessions().unwrap_or_default();
+        let db = &state.db;
+        let (expanded, refs) = close_core::session_reference::expand_mentions(
+            &chat_input,
+            &close_core::session_reference::ReferenceOptions::default(),
+            |id| {
+                let row = sessions.iter().find(|s| s.id == id)?;
+                let rows = db.list_messages(id).ok()?;
+                let messages: Vec<(String, String)> = rows
+                    .into_iter()
+                    .filter(|r| r.role == "user" || r.role == "assistant")
+                    .map(|r| (r.role, r.content))
+                    .collect();
+                Some((row.title.clone(), messages))
+            },
+        );
+        if refs > 0 {
+            tracing::info!(session_references = refs, "chat: expanded @session references");
+            chat_input = expanded;
+        }
+    }
+    // v5.3.1: a real user message starts a new Cruise chain (fresh guard:
+    // continuation count, stall count and token budget restart).
+    state.cruise_guard_reset(&session_id);
     let cmd = AgentCommand::Chat {
         task_id: task_id.clone(),
         session_id: session_id.clone(),
-        input: req.input,
+        input: chat_input,
         mode: req.mode,
         attachments: req.attachments,
         // The turn writes this one: it is the first time it is persisted.
@@ -948,6 +958,12 @@ pub(super) async fn api_cancel(State(state): State<Arc<ServerState>>) -> Respons
         );
     }
     tracing::info!("cancel requested");
+    // v5.3.1: Stop pauses every running conversation's Cruise chain (the
+    // mode stays on, the chain is resumable). Paused chains start no
+    // automatic round, and a window that is not running a turn still syncs.
+    for scope in state.running_scopes() {
+        state.cruise_pause_on_stop(&scope);
+    }
     // v3.0.6 (I-32): a failed send used to be swallowed, so "stop requested" was
     // reported for a worker that never heard it. The chat route answers 503
     // worker_down in exactly this situation; cancel does the same now.
@@ -993,7 +1009,8 @@ pub(super) async fn api_approve(Json(req): Json<crate::dto::ApprovalDecisionRequ
             )
         }
     };
-    match close_core::approval::resolve(&req.approval_id, decision) {
+    let remember = req.remember.unwrap_or(false);
+    match close_core::approval::resolve_with_remember(&req.approval_id, decision, remember) {
         Ok(()) => Json(crate::dto::ApiOk {
             ok: true,
             task_id: None,

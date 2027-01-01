@@ -1,6 +1,6 @@
 {
   "id": "tool-error",
-  "title": "工具调用失败后的自愈（patch 上下文不匹配）",
+  "title": "Self-healing after a failed tool call (patch context mismatch)",
   "fixture": "fix-test",
   "mode": "single",
   "task": "Fix the failing test. End with [DONE] alone on the last line.",

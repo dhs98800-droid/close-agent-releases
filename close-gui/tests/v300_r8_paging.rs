@@ -1,4 +1,4 @@
-//! v3.0 R8-F3: 已完成 sub-agents come from a record, not from a 15-minute timer.
+//! v3.0 R8-F3: Finished sub-agents come from a record, not from a 15-minute timer.
 //!
 //! The pane's paging (ten rows, then ten at a time) was already code; what was
 //! missing was 37 rows to page through, because the live store forgot a
@@ -22,7 +22,7 @@ const QA_SESSION: &str = "qa-r8-session";
 fn record(n: usize) -> String {
     serde_json::json!({
         "task_id": format!("qa-subagent-{n:02}"),
-        "task": format!("任务 {n}"),
+        "task": format!("\u{4efb}\u{52a1} {n}"),
         "status": "done",
         "step": 3,
         "tool_calls": 2,
@@ -88,7 +88,7 @@ async fn thirty_seven_finished_subagents_are_all_served() {
     assert_eq!(items.len(), 37, "every finished sub-agent is served");
     assert!(
         items.iter().all(|i| i["status"] == "done"),
-        "they are all finished, so the pane puts them in 已完成"
+        "they are all finished, so the pane puts them in Finished"
     );
     assert_eq!(
         items[0]["task_id"], "qa-subagent-36",

@@ -39,7 +39,7 @@ const CASES: &[Case] = &[
     Case { name: "run_shell", args: r#"{"command":"cargo test --workspace"}"#, result: "exit code: 0" },
     Case { name: "read_file", args: r#"{"path":"/Users/x/app.js","offset":12,"limit":29}"#, result: "..." },
     // v3.0 R6-A: the file is literally X so the new assertion reads exactly
-    // `已编辑 X +3 -0` — a name, a count, nothing else.
+    // `Edited X +3 ?` -- a name, a count, nothing else.
     Case { name: "write_file", args: r#"{"path":"/tmp/X","content":"a\nb\nc"}"#, result: "wrote 3 lines" },
     Case { name: "apply_patch", args: r#"{"path":"/src/a.rs","patch":"@@ -1 +1 @@"}"#, result: "applied" },
     Case { name: "grep_files", args: r#"{"pattern":"parseConfig"}"#, result: "a.rs:1: fn parseConfig\nb.rs:2: x\nc.rs:3: y" },
@@ -48,10 +48,10 @@ const CASES: &[Case] = &[
     Case { name: "find_references", args: r#"{"name":"parse"}"#, result: "1\n2\n3" },
     Case { name: "web_search", args: r#"{"query":"rust async runtime"}"#, result: "t1\nu1\ns1\nt2\nu2\ns2\nt3\nu3\ns3" },
     Case { name: "fetch_page", args: r#"{"url":"https://example.com/docs/page"}"#, result: "body" },
-    Case { name: "spawn_agent", args: r#"{"task":"检查依赖里有没有已知漏洞"}"#, result: "session a1b2c3d4-e5f6" },
+    Case { name: "spawn_agent", args: r#"{"task":"\u68c0\u67e5\u4f9d\u8d56\u91cc\u6709\u6ca1\u6709\u5df2\u77e5\u6f0f\u6d1e"}"#, result: "session a1b2c3d4-e5f6" },
     Case { name: "consult_advisor", args: r#"{"model":"gpt-6.2-sol"}"#, result: "verdict: ok" },
     Case { name: "todo_write", args: r#"{"todos":[{"t":1},{"t":2},{"t":3},{"t":4},{"t":5}]}"#, result: "ok" },
-    Case { name: "ask_user", args: r#"{"question":"要覆盖旧文件吗？"}"#, result: "yes" },
+    Case { name: "ask_user", args: r#"{"question":"\u8981\u8986\u76d6\u65e7\u6587\u4ef6\u5417\uff1f"}"#, result: "yes" },
     Case { name: "tool_help", args: r#"{"name":"run_shell"}"#, result: "help" },
     Case { name: "use_skill", args: r#"{"name":"pdf"}"#, result: "loaded" },
     Case { name: "view_task", args: r#"{"id":"t-42"}"#, result: "running" },
@@ -64,9 +64,9 @@ const CASES: &[Case] = &[
 /// Every verb a row may start with. The list is the table literal heads, kept
 /// here so a new sentence cannot slip in without a reviewer seeing it.
 const VERBS: &[&str] = &[
-    "已执行", "已读取", "已编辑", "已搜索", "已列目录", "查符号", "查引用",
-    "已搜索网页", "已打开网页", "已咨询顾问", "已更新计划", "已询问用户",
-    "查工具", "用技能", "已生成图片", "已删除", "工作台", "工具", "思考过程",
+    "Ran", "Read", "Edited", "Searched", "Listed", "Looked up symbol", "Looked up references",
+    "Searched the web", "Opened", "Consulted advisor", "Updated the plan", "Asked the user",
+    "Looked up tool", "Used skill", "Generated an image", "Deleted", "Workspace", "Tool", "Thinking",
 ];
 
 fn run_all() -> Vec<(String, String, String)> {
@@ -128,12 +128,12 @@ fn every_line_obeys_the_hard_rules() {
         );
         assert!(!line.trim().is_empty(), "{name}/{state} is empty");
         // R6-A rule 1: no separators inside a row. R24-A: a FAILED row
-        // carries one - the marker "· 失败：<原因>" at the end of the same
+        // carries one - the marker "· failed: <reason>" at the end of the same
         // line. A successful row carries none.
         if state == "error" {
             assert!(
-                line.contains("· 失败"),
-                "{name}/{state} must say 失败 on the same line: {line:?}"
+                line.contains("\u{b7} failed"),
+                "{name}/{state} must say failed on the same line: {line:?}"
             );
         } else {
             assert!(!line.contains('·'), "{name}/{state} still carries a separator: {line:?}");
@@ -141,18 +141,21 @@ fn every_line_obeys_the_hard_rules() {
         // R24-B: "{}" is not an argument object. No row may print it.
         assert!(!line.contains("{}"), "{name}/{state} printed an empty object: {line:?}");
         // R6-A rule 2: the exit code left the row.
-        assert!(!line.contains("退出"), "{name}/{state} still carries an exit code: {line:?}");
+        assert!(!line.contains("exit"), "{name}/{state} still carries an exit code: {line:?}");
         // A sub-agent envelope is named after the real sub-session, so its row
         // starts with that name instead of a verb.
-        let envelope = line.contains("开始任务") || line.contains("已完成任务");
+        let envelope = line.contains(" started the task") || line.contains(" finished the task");
         if state == "error" {
             // v3.0.9: a failed row names only the object + the failure reason.
-            // It must never open with a completion verb (已读取 / 已执行 ...).
+            // It must never open with a completion verb (Read / Ran ...).
             assert!(
-                !VERBS.iter().any(|v| v.starts_with('已') && line.starts_with(v)),
+                !VERBS.iter().any(|v| line.starts_with(v)),
                 "{name}/{state} claims completion on a failed call: {line:?}"
             );
-            assert!(line.contains("失败"), "{name}: a failed call must say 失败: {line:?}");
+            assert!(
+                line.contains("failed"),
+                "{name}: a failed call must say failed: {line:?}"
+            );
         } else {
             assert!(
                 envelope || VERBS.iter().any(|v| line.starts_with(v)),
@@ -165,9 +168,15 @@ fn every_line_obeys_the_hard_rules() {
 #[test]
 fn the_three_examples_from_the_spec_render_literally() {
     let rows = run_all();
-    assert_eq!(row(&rows, "run_shell", "ok"), "已执行 cargo test --workspace");
-    assert_eq!(row(&rows, "read_file", "ok"), "已读取文件 app.js 行 12–40");
-    assert_eq!(row(&rows, "grep_files", "ok"), "已搜索 parseConfig 命中 3");
+    assert_eq!(row(&rows, "run_shell", "ok"), "Ran cargo test --workspace");
+    assert_eq!(
+        row(&rows, "read_file", "ok"),
+        "Read file app.js lines 12\u{2013}40"
+    );
+    assert_eq!(
+        row(&rows, "grep_files", "ok"),
+        "Searched parseConfig 3 hits"
+    );
 }
 
 /// v3.0 R6-A / R7-A: an edit row carries the added and the removed lines,
@@ -177,9 +186,9 @@ fn the_three_examples_from_the_spec_render_literally() {
 fn an_edit_says_edited_with_its_real_line_counts() {
     let rows = run_all();
     // 3 lines written, and the payload does not say what they replaced.
-    assert_eq!(row(&rows, "write_file", "ok"), "已编辑 X +3 ?");
+    assert_eq!(row(&rows, "write_file", "ok"), "Edited X +3 ?");
     let patch = row(&rows, "apply_patch", "ok");
-    assert!(patch.starts_with("已编辑 a.rs "), "{patch:?}");
+    assert!(patch.starts_with("Edited a.rs "), "{patch:?}");
     assert!(patch.ends_with("? ?"), "a header-only hunk has no counts: {patch:?}");
 }
 
@@ -210,23 +219,29 @@ fn the_group_header_is_one_sentence_in_a_fixed_order() {
     );
     let out = common::eval(&script);
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines[0], "思考 2 次，执行 3 条命令");
-    assert_eq!(lines[1], "思考 2 次，查看 1 个文件，执行 3 条命令");
+    assert_eq!(lines[0], "2 thoughts, ran 3 commands");
+    assert_eq!(
+        lines[1],
+        "2 thoughts, viewed 1 files, ran 3 commands"
+    );
     assert_eq!(lines[2], "[]", "a run with nothing countable says nothing");
     assert!(!lines[0].contains('·'), "the header must not carry a separator");
-    assert!(!lines[0].contains("秒"), "the header must not carry a duration");
+    assert!(
+        !lines[0].contains("ms") && !lines[0].contains("seconds"),
+        "the header must not carry a duration"
+    );
 }
 
 #[test]
 fn the_numbers_come_from_the_arguments_not_from_a_guess() {
     let rows = run_all();
-    assert!(row(&rows, "read_file", "ok").contains("行 12–40"));
-    assert!(row(&rows, "todo_write", "ok").contains("5 项"));
-    assert!(row(&rows, "list_dir", "ok").contains("5 项"));
-    assert!(row(&rows, "web_search", "ok").contains("3 条"));
+    assert!(row(&rows, "read_file", "ok").contains("lines 12\u{2013}40"));
+    assert!(row(&rows, "todo_write", "ok").contains("5 items"));
+    assert!(row(&rows, "list_dir", "ok").contains("5 items"));
+    assert!(row(&rows, "web_search", "ok").contains("3 results"));
     assert!(row(&rows, "consult_advisor", "ok").contains("gpt-6.2-sol"));
     assert!(row(&rows, "generate_image", "ok").contains("a red square on white"));
-    assert!(row(&rows, "view_task", "ok") == "已读取任务输出");
+    assert!(row(&rows, "view_task", "ok") == "Read task output");
 }
 
 /// R6-A rule 3: a long command keeps its HEAD and ends with one ellipsis; the
@@ -248,7 +263,10 @@ print(self.CloseToolCard.toolLine('run_shell', {{command: {cmd:?}}}, 'ok', null)
         cmd = cmd
     );
     let line = common::eval(&script);
-    assert!(line.starts_with("已执行 cargo test --workspace"), "{line:?}");
+    assert!(
+        line.starts_with("Ran cargo test --workspace"),
+        "{line:?}"
+    );
     assert!(line.ends_with('…'), "a cut row ends with one ellipsis: {line:?}");
     assert!(line.chars().count() <= 80, "{line:?}");
 }
@@ -261,13 +279,13 @@ fn an_unknown_tool_still_renders_a_line() {
         "var self = {{}};\n{table}\n{js}\nprint(self.CloseToolCard.toolLine('mystery_tool', {{a:1}}, 'ok', null));"
     );
     let line = common::eval(&script);
-    // v3.0.8 (B-16): the row used to open with the generic "工具" because the
+    // v3.0.8 (B-16): the row used to open with the generic "Tool" because the
     // template carried no {name} and .tool-name is hidden by the stylesheet,
     // so nothing on screen said which tool it was. The head is now the
-    // event's own name. v3.0.11: a successful call never says 参数不可用.
+    // event's own name. v3.0.11: a successful call never says parameters unavailable.
     assert!(line.starts_with("mystery_tool"), "{line:?}");
-    assert!(!line.contains("参数不可用"), "{line:?}");
-    assert!(line.contains("已完成"), "{line:?}");
+    assert!(!line.contains("parameters unavailable"), "{line:?}");
+    assert!(line.contains("done"), "{line:?}");
     assert!(line.chars().count() <= 80, "{line:?}");
 }
 

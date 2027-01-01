@@ -38,9 +38,10 @@ use std::sync::RwLock;
 /// Rendered by Settings -> Safety under the mode selector. Worded as the limit,
 /// not as a promise: a user who reads only this line must not conclude that the
 /// whole process tree is contained.
-pub const EGRESS_LIMITS: &str = "本策略只管这个进程内发出的请求（模型、fetch_page、web_search、\
-浏览器、图片生成、自动更新、MCP 的 HTTP/SSE 传输）。run_shell 起的子进程、hook 脚本、\
-MCP 子进程自己的网络、插件的 socket 不走这里——它们不受这三档约束。";
+pub const EGRESS_LIMITS: &str = "This policy only governs requests sent from this process (model calls, \
+fetch_page, web_search, the browser, image generation, auto-update, and MCP's HTTP/SSE transport). \
+Child processes started by run_shell, hook scripts, an MCP subprocess's own network traffic, and \
+plugin sockets do not go through here - they are not subject to these three tiers.";
 
 /// The host part of an absolute URL, normalized the SAME way the HTTP client
 /// (reqwest via the WHATWG `url` crate) parses it.

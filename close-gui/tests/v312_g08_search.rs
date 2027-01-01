@@ -154,7 +154,7 @@ fn db_search_returns_grouped_snippets_and_message_location() {
         .add_message(
             "s1",
             "assistant",
-            "The v3.1.0 changelog says 会话全文搜索上线 with FTS5 trigram snippets",
+            "The v3.1.0 changelog says \u{4f1a}\u{8bdd}\u{5168}\u{6587}\u{641c}\u{7d22}\u{4e0a}\u{7ebf} with FTS5 trigram snippets",
             None,
             "2026-03-01T10:02:00Z",
         )
@@ -164,7 +164,7 @@ fn db_search_returns_grouped_snippets_and_message_location() {
 
     let resp = db
         .search_all(&SearchOpts {
-            query: "全文搜索".into(),
+            query: "\u{5168}\u{6587}\u{641c}\u{7d22}".into(),
             ..Default::default()
         })
         .unwrap();
@@ -180,10 +180,18 @@ fn db_search_returns_grouped_snippets_and_message_location() {
     assert_eq!(h.message_id, m2, "hit points at the persisted message row");
     assert_eq!(h.seq, 2);
     assert_eq!(h.role, "assistant");
-    assert!(h.snippet.contains("全文搜索"), "snippet: {}", h.snippet);
+    assert!(
+        h.snippet.contains("\u{5168}\u{6587}\u{641c}\u{7d22}"),
+        "snippet: {}",
+        h.snippet
+    );
     assert!(!h.highlights.is_empty(), "snippet has highlight ranges");
     let marked = slice_utf16(&h.snippet, h.highlights[0].start, h.highlights[0].end);
-    assert_eq!(marked, "全文搜索", "highlight range slices to the matched term");
+    assert_eq!(
+        marked,
+        "\u{5168}\u{6587}\u{641c}\u{7d22}",
+        "highlight range slices to the matched term"
+    );
     assert_eq!(resp.index_status, "ok");
     assert!(resp.sessions.iter().any(|s| s.id == "s1"));
 
@@ -420,7 +428,10 @@ fn db_search_archive_time_and_pagination() {
 fn db_search_handles_fts_syntax_and_short_queries() {
     let (_dir, db) = temp_db();
     db.create_session("spec", "Specials", "2026-03-01T00:00:00Z").unwrap();
-    let message = r#"we handled alpha*beta (gamma) "quoted phrase" AND OR NOT near:field ^caret -minus %percent% under_score back\slash apostrophe's and go now with 量子纠缠"#;
+    let message = concat!(
+        r#"we handled alpha*beta (gamma) "quoted phrase" AND OR NOT near:field ^caret -minus %percent% under_score back\slash apostrophe's and go now with "#,
+        "\u{91cf}\u{5b50}\u{7ea0}\u{7f20}"
+    );
     let id = db.add_message("spec", "user", message, None, "2026-03-01T00:01:00Z").unwrap();
 
     for query in [
@@ -486,7 +497,7 @@ fn db_search_handles_fts_syntax_and_short_queries() {
     assert_eq!(short_en.content_groups[0].hits[0].message_id, id);
     let short_zh = db
         .search_all(&SearchOpts {
-            query: "量子".into(),
+            query: "\u{91cf}\u{5b50}".into(),
             ..Default::default()
         })
         .unwrap();
@@ -909,15 +920,8 @@ fn search_ui_is_wired_to_the_full_text_api_with_safe_highlight_nodes() {
 }
 
 #[test]
-fn search_i18n_keys_exist_in_both_languages() {
-    let core = web("i18n-core.js");
-    let en_at = core.find("\n  en: {").expect("en block");
-    let zh_at = core.find("\n  zh: {").expect("zh block");
-    assert!(en_at < zh_at);
-    let en = &core[en_at..zh_at];
-    let after_zh = &core[zh_at..];
-    let zh_end = after_zh.find("\n};").unwrap_or(after_zh.len());
-    let zh = &after_zh[..zh_end];
+fn search_i18n_keys_exist_in_the_english_catalogue() {
+    let catalogue = web("lang/en.json");
     for key in [
         "session.search",
         "search.panel.aria",
@@ -942,19 +946,16 @@ fn search_i18n_keys_exist_in_both_languages() {
         "search.degraded",
     ] {
         let line = format!("\"{key}\":");
-        assert!(en.contains(&line), "EN missing {key}");
-        assert!(zh.contains(&line), "ZH missing {key}");
+        assert!(catalogue.contains(&line), "EN missing {key}");
     }
-    let en_placeholder = en
+    let placeholder = catalogue
         .lines()
         .find(|l| l.contains("\"session.search\":"))
         .unwrap();
-    assert!(en_placeholder.contains("titles and messages"), "placeholder advertises content search");
-    let zh_placeholder = zh
-        .lines()
-        .find(|l| l.contains("\"session.search\":"))
-        .unwrap();
-    assert!(zh_placeholder.contains("消息"), "zh placeholder advertises message search");
+    assert!(
+        placeholder.contains("titles and messages"),
+        "placeholder advertises content search"
+    );
 }
 
 
@@ -973,7 +974,7 @@ function show(segs) {{
   return segs.map(function (s) {{ return (s.hit ? "1:" : "0:") + s.text; }}).join("|");
 }}
 print(show(splitHighlightSegments("alpha beta gamma", [{{start: 6, end: 10}}])));
-print(show(splitHighlightSegments("世界你好", [{{start: 0, end: 2}}, {{start: 4, end: 7}}, {{start: 1, end: 3}}])));
+print(show(splitHighlightSegments(String.fromCharCode(0x4e16, 0x754c, 0x4f60, 0x597d), [{{start: 0, end: 2}}, {{start: 4, end: 7}}, {{start: 1, end: 3}}])));
 print(show(splitHighlightSegments("😀 token", [{{start: 0, end: 2}}])));
 print(show(splitHighlightSegments("abc", [])));
 print(JSON.stringify(computeHighlightRanges("Release Notes", "notes release")));
@@ -999,7 +1000,7 @@ print(host.children.map(function (c) {{
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], "0:alpha |1:beta|0: gamma", "basic slice: {out}");
     assert_eq!(
-        lines[1], "1:世界你|0:好",
+        lines[1], "1:\u{4e16}\u{754c}\u{4f60}|0:\u{597d}",
         "overlapping/out-of-range UTF-16 ranges are clamped and merged: {out}"
     );
     assert_eq!(lines[2], "1:😀|0: token", "surrogate pair offsets are UTF-16 units: {out}");

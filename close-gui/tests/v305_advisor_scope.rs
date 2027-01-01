@@ -4,7 +4,7 @@
 //! file proves the GUI half:
 //!
 //!   * switching the model is GLOBAL — it clears every session binding, so the
-//!     next conversation runs the same model (「设一次，所有对话都一样」);
+//!     next conversation runs the same model ("set once, every conversation is the same");
 //!   * `/api/profiles` and `/api/reasoning` report the GLOBAL model, not a
 //!     conversation-bound one;
 //!   * `/api/advisor` names the worker's model and refuses a same-model pick;
@@ -292,11 +292,15 @@ fn the_skip_is_a_real_event_and_the_client_renders_it() {
         app.contains("renderAdvisorSkipped(event)"),
         "the skip must be rendered, not swallowed"
     );
-    // Both languages carry the sentence, and it says what happened.
+    // The English catalogue carries the sentence, and it says what happened.
+    let catalogue = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/lang/en.json"),
+    )
+    .expect("lang/en.json");
     for key in ["\"advisor.skipped\"", "\"advisor.skipped.detail\""] {
         assert!(
-            app.matches(key).count() >= 2,
-            "{key} must exist in the en and the zh dictionary"
+            catalogue.matches(key).count() >= 1,
+            "{key} must exist in the English catalogue"
         );
     }
 }

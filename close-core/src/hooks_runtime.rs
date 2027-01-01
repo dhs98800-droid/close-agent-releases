@@ -711,7 +711,7 @@ mod tests {
     #[test]
     fn block_reason_is_preserved_verbatim() {
         let mut rt = runtime(HookBudget::unbounded());
-        let reason = "危险操作：禁止写入 /etc 🚫 (含 Unicode)";
+        let reason = "\u{5371}\u{9669}\u{64cd}\u{4f5c}\u{ff1a}\u{7981}\u{6b62}\u{5199}\u{5165} /etc \u{1f6ab} (\u{542b} Unicode)";
         rt.register(Probe::new(HookPoint::PreTool, "veto", HookOutcome::block(reason), journal()));
         let report = rt.run(HookPoint::PreTool, &ctx("{}"));
         assert_eq!(report.block_reason.as_deref(), Some(reason));

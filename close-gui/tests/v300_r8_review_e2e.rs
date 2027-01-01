@@ -1,4 +1,4 @@
-//! v3.0 R8-F3: 审查 with a REAL turn.
+//! v3.0 R8-F3: Review with a REAL turn.
 //!
 //! The R7 suite proved the diff maths on strings. What it could not show is
 //! the chain that matters: a turn runs, the tools write two files, the journal
@@ -10,7 +10,7 @@
 //! execution, the journal, the ledger, the HTTP index.
 //!
 //! The last assertion closes the loop the criteria care about: the green and
-//! red numbers the 审查 row shows are computed from the REAL backup and the
+//! red numbers the review row shows are computed from the REAL backup and the
 //! REAL file by the same review.js the browser runs.
 
 mod common;
@@ -117,7 +117,7 @@ async fn a_turn_that_wrote_two_files_leaves_two_review_rows() {
         &app,
         "/api/chat",
         &token,
-        serde_json::json!({ "input": "写两个文件", "session_id": sid, "mode": "do" }),
+        serde_json::json!({ "input": "\u{5199}\u{4e24}\u{4e2a}\u{6587}\u{4ef6}", "session_id": sid, "mode": "do" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "the turn is accepted");
@@ -148,7 +148,7 @@ async fn a_turn_that_wrote_two_files_leaves_two_review_rows() {
     let items = index["items"].as_array().expect("items");
     // The pane must read the field this endpoint actually sends. It used to
     // read "changes", which is why a list of two real files rendered as an
-    // empty 审查 — the R7 tests passed because they never crossed this join.
+    // empty review -- the R7 tests passed because they never crossed this join.
     let review = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web").join("review.js"),
     )
@@ -157,7 +157,7 @@ async fn a_turn_that_wrote_two_files_leaves_two_review_rows() {
         review.contains("d.items"),
         "review.js must read the list this API returns (items), not a field it never sends"
     );
-    assert_eq!(items.len(), 2, "审查 lists exactly the two files the turn touched");
+    assert_eq!(items.len(), 2, "review lists exactly the two files the turn touched");
 
     let kinds: Vec<&str> = items.iter().map(|i| i["kind"].as_str().unwrap_or("")).collect();
     assert!(kinds.contains(&"created"), "one row is a created file: {kinds:?}");
@@ -189,7 +189,7 @@ async fn a_turn_that_wrote_two_files_leaves_two_review_rows() {
         .backup_path
         .as_ref()
         .expect("a modified file keeps its pre-image");
-    // The row must carry that path: 审查 diffs the file against it. The API
+    // The row must carry that path: review diffs the file against it. The API
     // used to omit it, so a modified file was diffed against nothing and every
     // line counted as added.
     let served_backup = modified_row["backup_path"].as_str().unwrap_or("");

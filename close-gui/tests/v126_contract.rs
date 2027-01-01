@@ -187,20 +187,15 @@ fn the_safety_pane_has_every_control_and_no_dead_confirm_string() {
     assert!(js.contains("renderEffectiveIntercept"));
     assert!(js.contains("/api/approve"));
     assert!(js.contains("risk_classes"));
-    // Wording in both languages: the derivation must be visible, not implied.
+    // The wording must be visible, not implied.
     assert!(js.contains("set.intercept.effectiveSandbox"));
-    assert!(js.contains("实际"));
     assert!(js.contains("Effective") || js.contains("set.intercept.effective"));
     assert!(!js.contains("set.confirm.timeout"));
     assert!(!js.contains("confirm_token"));
-    // §13 item 11: the OS language picks the dictionary; it is no longer pinned
-    // to "en" at boot.
-    assert!(js.contains("navigator.language"), "currentLang must follow the OS language");
-    assert!(js.contains("indexOf(\"zh\")"));
-    assert!(
-        !js.contains("currentLang = \"en\";"),
-        "the hardcoded boot override must be gone"
-    );
+    // v5.3.1: one built-in language, English. The language is replaced only
+    // through the dictionary interface, never chosen from the OS locale.
+    assert!(js.contains("var currentLang = \"en\";"), "currentLang is pinned to English");
+    assert!(!js.contains("navigator.language"), "the client no longer picks a locale from the OS");
 
     let card = web("tool_card.js");
     assert!(card.contains("approval-card"));
@@ -273,7 +268,7 @@ fn send_approval_cannot_claim_success_before_a_200() {
 /// makes the mapping fall back to a key name in the UI and this test red.
 #[test]
 fn approval_title_keys_are_specific_and_the_old_generic_key_is_gone() {
-    let js = close_gui::server::app_js_source();
+    let js = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/lang/en.json")).expect("lang/en.json");
     for key in [
         "approval.title.delete",
         "approval.title.write",

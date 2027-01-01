@@ -85,11 +85,12 @@ function makeHarness(opts) {
     vm.runInContext(fs.readFileSync(path.join(WEB, file), "utf8"), sandbox, { filename: file });
   }
   // index.html order (the slices the fold/narration paths touch).
-  load("i18n-core.js");
+  sandbox.UI_STRINGS = { en: JSON.parse(fs.readFileSync(path.join(WEB, "lang", "en.json"), "utf8")).strings };
   load("marked.min.js");
   load("tool_text.js");
   load("app-core.js");
   load("tool_card.js");
+  load("approval_float.js");
   load("app-chat.js");
   load("app-tools.js");
   load("activity.js");

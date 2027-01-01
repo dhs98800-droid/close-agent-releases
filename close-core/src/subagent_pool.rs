@@ -933,13 +933,13 @@ mod tests {
     #[test]
     fn unicode_summaries_are_truncated_on_char_boundaries() {
         let pool = SubagentPool::new(1).with_summary_chars(5);
-        let text = "🎉✅中文测试😀".repeat(20);
+        let text = "\u{1f389}\u{2705}\u{4e2d}\u{6587}\u{6d4b}\u{8bd5}\u{1f600}".repeat(20);
         let out = pool
             .run_batch(tasks(&["cjk"]), move |_task, _cancel| Ok(text.clone()))
             .expect("batch");
         let summary = &out.results[0].summary;
         assert_eq!(summary.chars().count(), 5);
-        assert_eq!(summary, "🎉✅中文测");
+        assert_eq!(summary, "\u{1f389}\u{2705}\u{4e2d}\u{6587}\u{6d4b}");
     }
 
     #[test]

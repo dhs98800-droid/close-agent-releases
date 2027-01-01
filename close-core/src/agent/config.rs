@@ -26,6 +26,9 @@ impl AgentConfig {
         // Wire + window resolve through the active profile first.
         self.wire_api = cfg.effective_wire_api();
         self.context_window = cfg.context_window() as usize;
+        // v5.3.1: the MCP disclosure threshold is a share of the window, so
+        // the running model publishes its window to the disclosure policy.
+        crate::tools::mcp_disclosure::set_context_window(self.context_window);
         // [model] / active profile — model request and approval posture.
         if let Some(m) = cfg.model.as_ref() {
             self.max_steps = m.max_steps.map(|s| s as usize).unwrap_or(usize::MAX);
@@ -375,8 +378,8 @@ pub fn find_marker_span(text: &str) -> Option<(usize, usize)> {
             continue;
         }
         let norm = match c {
-            '\u{FF3B}' | '\u{3010}' => '[', // full-width [ or CJK 【
-            '\u{FF3D}' | '\u{3011}' => ']', // full-width ] or CJK 】
+            '\u{FF3B}' | '\u{3010}' => '[', // full-width [ or CJK bracket
+            '\u{FF3D}' | '\u{3011}' => ']', // full-width ] or CJK bracket
             _ => c.to_ascii_lowercase(),
         };
         items.push((i, norm, c.len_utf8()));

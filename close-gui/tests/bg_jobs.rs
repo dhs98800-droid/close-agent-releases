@@ -1032,7 +1032,7 @@ fn bg_read_never_splits_a_multibyte_character() {
     // 3000 CJK characters = 9000 bytes: the first read MUST stop on a boundary.
     let id = start_shell(
         &h,
-        "python3 -c \"import sys; sys.stdout.write('中'*3000)\"",
+        "python3 -c \"import sys; sys.stdout.write('\\u4e2d'*3000)\"",
         json!({}),
     );
     let row = wait_for_status_any(&h, &id, &["succeeded", "failed"], Duration::from_secs(20));
@@ -1045,7 +1045,7 @@ fn bg_read_never_splits_a_multibyte_character() {
     let out = call(&h, "bg_read", json!({ "job_id": id, "offset": 0 }));
     let v: Value = serde_json::from_str(&out).unwrap();
     let tail = v["tail"].as_str().unwrap();
-    assert!(tail.chars().all(|c| c == '中' || c == '\n' || c == '[' || c.is_ascii()));
+    assert!(tail.chars().all(|c| c == '\u{4e2d}' || c == '\n' || c == '[' || c.is_ascii()));
     assert!(tail.chars().count() > 0);
     // next_offset must equal the byte length of what was returned.
     assert_eq!(v["next_offset"].as_u64().unwrap(), tail.len() as u64);

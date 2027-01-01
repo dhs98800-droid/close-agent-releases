@@ -356,7 +356,7 @@ pub struct WorkspaceRuntime {
 /// that back to the **agent's** write scope only.
 ///
 /// The panel is read-only, and the user's complaint was concrete: with the
-/// agent scoped to `~/Desktop/工作`, `workspace_open` refused `~/Desktop` and
+/// agent scoped to `~/Desktop/work`, `workspace_open` refused `~/Desktop` and
 /// `~/workspace` with "outside the workspace roots" — the panel could not show
 /// the user their own files. So the configured dirs still decide the agent's
 /// cwd, but the panel's readable roots are configured dirs **plus** `$HOME`
@@ -2980,7 +2980,7 @@ mod tests {
     /// v1.0.131: the configured directory scopes the AGENT, not the read-only
     /// panel. The panel must still show the user's own home — that is what
     /// makes `workspace_open` on `~/Desktop` / `~/workspace` work while the
-    /// agent works in `~/Desktop/工作`. The process cwd is still NOT added.
+    /// agent works in `~/Desktop/work`. The process cwd is still NOT added.
     /// v1.0.131 (review): adding $HOME to the readable roots made a second
     /// text channel reachable; these are the credential locations the reviewer
     /// proved were readable through /api/workspace/text. content_denied now

@@ -1,6 +1,6 @@
-# close-dist — 發行輔助（目前是佔位）
+# close-dist -- Release helper (currently a placeholder)
 
-只有 `DIST_VERSION` 常數；**真正的打包邏輯在 `../close-app/` 與根目錄
-`build.sh` / `build.ps1`**。看到這個 crate 不要期待它會產出安裝包。
+Only the `DIST_VERSION` constant; **the real packaging logic lives in `../close-app/` and the root
+`build.sh` / `build.ps1`**. Do not expect this crate to produce an installer.
 
-> 上層導覽：`../AGENT_ATLAS.md`　建置入口：`../BUILD.md`
+> Parent guide: `../AGENT_ATLAS.md`  Build entry: `../BUILD.md`

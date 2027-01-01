@@ -113,11 +113,11 @@ class BuildScriptTests(unittest.TestCase):
 
     def test_package_source_has_no_self_contradicting_review_include(self):
         body = (SCRIPTS / "package-source.sh").read_text(encoding="utf-8")
-        self.assertNotIn("--include '审查提示词", body,
+        self.assertNotIn("--include 'REVIEW-PROMPT", body,
                          "an include for a banned review prompt is dead/contradictory")
         self.assertNotRegex(body, r"--include\s+['\"]?[^'\"\n]*REVIEW-PROMPT")
         self.assertIn("NEUTRAL_BANNED", body)
-        self.assertIn("审查提示词", body)
+        self.assertIn("REVIEW-PROMPT", body)
 
     def test_close_window_ignored_test_has_manual_entry(self):
         wrapper = SCRIPTS / "verify-close-window.sh"
@@ -320,7 +320,7 @@ class CloseLauncherTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="v312-launcher-"))
-        self.app = self.tmp / 'Close "Agent" 中文.app'
+        self.app = self.tmp / 'Close "Agent" Chinese.app'
         cli = self.app / "Contents" / "Resources" / "close-cli" / "close"
         cli.parent.mkdir(parents=True)
         cli.write_text('#!/bin/sh\nprintf "ARGS:%s\\n" "$*"\nexit 0\n', encoding="utf-8")

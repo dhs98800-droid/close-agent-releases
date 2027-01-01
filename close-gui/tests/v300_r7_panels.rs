@@ -55,7 +55,7 @@ fn css_rule_after(css: &str, marker: &str, selector: &str) -> String {
 #[test]
 fn a_turn_that_thought_twice_and_ran_three_commands_says_so() {
     let line = card_eval("print(self.CloseToolCard.summaryLine({think: 2, run: 3}));");
-    assert_eq!(line, "思考 2 次，执行 3 条命令");
+    assert_eq!(line, "2 thoughts, ran 3 commands");
 }
 
 /// The ownership rule, without a DOM: each thought belongs to the last group
@@ -77,7 +77,7 @@ fn every_thought_is_counted_by_exactly_one_group() {
 
 /// The header counts thoughts because the counting code looks for reasoning
 /// blocks outside the group body. A regression here is exactly the R6 defect:
-/// two thoughts and three commands rendered as only "执行 3 条命令".
+/// two thoughts and three commands rendered as only "ran 3 commands".
 #[test]
 fn the_header_counts_reasoning_blocks_that_are_not_cards() {
     let js = web("app-tools.js");
@@ -130,7 +130,7 @@ fn the_expanded_pane_is_one_container_with_two_sections() {
     let advice = js.find("function adviceSection(").expect("the advice section must exist");
     let advice_body = &js[advice..];
     assert!(advice_body.contains("if (!hint) return null;"),
-        "a call that did not fail has no 建议 section");
+        "a call that did not fail has no advice section");
 }
 
 /// A4: the shine names the row's own state, is painted behind the text, and is
@@ -162,20 +162,20 @@ fn the_shine_exists_only_while_the_row_is_running() {
 /// A5: +N is what was added, -M is what was removed, and a number the call did
 /// not carry is `?`.
 ///
-/// v3.0 R24: the arrows left the row. The reference row reads "已编辑 f +17 -0",
+/// v3.0 R24: the arrows left the row. The reference row reads "Edited f +17 -0",
 /// so the sign carries the meaning and two arrow glyphs per row do not.
 #[test]
 fn an_edit_never_invents_a_count() {
     let create = card_eval(
         "print(self.CloseToolCard.toolLine('create_file', {path: '/tmp/a.rs', content: 'a\\nb\\nc'}, 'ok', null));",
     );
-    assert_eq!(create, "已编辑 a.rs +3 -0", "a new file removes nothing");
+    assert_eq!(create, "Edited a.rs +3 -0", "a new file removes nothing");
     let write = card_eval(
         "print(self.CloseToolCard.toolLine('write_file', {path: '/tmp/a.rs', content: 'a\\nb'}, 'ok', null));",
     );
-    assert_eq!(write, "已编辑 a.rs +2 ?", "an overwrite has no measured removal");
+    assert_eq!(write, "Edited a.rs +2 ?", "an overwrite has no measured removal");
     let unknown = card_eval(
         "print(self.CloseToolCard.toolLine('apply_patch', {path: '/tmp/a.rs'}, 'ok', null));",
     );
-    assert_eq!(unknown, "已编辑 a.rs ? ?", "a call with no diff measures nothing");
+    assert_eq!(unknown, "Edited a.rs ? ?", "a call with no diff measures nothing");
 }

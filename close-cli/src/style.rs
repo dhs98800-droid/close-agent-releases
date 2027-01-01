@@ -1091,8 +1091,8 @@ mod tests {
         assert_eq!(fit("abcdef", 4), "abc…");
         assert_eq!(fit("abc", 4), "abc");
         // 6 CJK chars = 12 columns; at 5 columns we can fit 2 (4 cols) + …
-        assert_eq!(fit("模型名称测试", 5), "模型…");
-        assert_eq!(display_width("模型名称测试"), 12);
+        assert_eq!(fit("\u{6a21}\u{578b}\u{540d}\u{79f0}\u{6d4b}\u{8bd5}", 5), "\u{6a21}\u{578b}\u{2026}");
+        assert_eq!(display_width("\u{6a21}\u{578b}\u{540d}\u{79f0}\u{6d4b}\u{8bd5}"), 12);
     }
 
     #[test]
@@ -1121,7 +1121,7 @@ mod v431_width_tests {
 
     #[test]
     fn wide_emoji_zero_width_and_tabs_are_measured_in_cells() {
-        assert_eq!(display_width("模型名称测试"), 12);
+        assert_eq!(display_width("\u{6a21}\u{578b}\u{540d}\u{79f0}\u{6d4b}\u{8bd5}"), 12);
         assert_eq!(display_width("😀"), 2, "emoji takes two terminal cells");
         assert_eq!(display_width("a😀b"), 4);
         // Combining acute accent adds no column.
@@ -1142,8 +1142,8 @@ mod v431_width_tests {
         assert_eq!(clip_ellipsis("abcdef", 0), "");
         assert_eq!(clip_ellipsis("abcdef", 1), "…");
         // 7 CJK chars = 14 columns; at 7 columns 3 chars (6 cols) + … = 7.
-        let cut = clip_ellipsis("模型名称测试模", 7);
-        assert_eq!(cut, "模型名…");
+        let cut = clip_ellipsis("\u{6a21}\u{578b}\u{540d}\u{79f0}\u{6d4b}\u{8bd5}\u{6a21}", 7);
+        assert_eq!(cut, "\u{6a21}\u{578b}\u{540d}\u{2026}");
         assert_eq!(display_width(&cut), 7);
         // Emoji: 2 columns each; at 5 columns two emoji (4 cols) + ….
         let emoji = clip_ellipsis("😀😀😀😀", 5);

@@ -97,8 +97,8 @@ fn the_settings_pane_has_the_controls_the_api_reads() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
     let html = std::fs::read_to_string(root.join("index.html")).expect("index.html");
     let core = std::fs::read_to_string(root.join("app-core.js")).expect("app-core.js");
-    // v4.0.0: the UI string catalog lives in i18n-core.js (nine-locale split).
-    let strings = std::fs::read_to_string(root.join("i18n-core.js")).expect("i18n-core.js");
+    // v5.3.1: the built-in GUI dictionary is web/lang/en.json (schema v1).
+    let strings = std::fs::read_to_string(root.join("lang/en.json")).expect("lang/en.json");
     let shell = std::fs::read_to_string(root.join("app-shell.js")).expect("app-shell.js");
 
     for id in [
@@ -120,13 +120,12 @@ fn the_settings_pane_has_the_controls_the_api_reads() {
             "app-shell.js does not post {key}"
         );
     }
-    // The two bilingual blocks must both carry the new labels, or the pane shows
-    // a key name in one language.
+    // The built-in English dictionary carries the new label.
     assert!(strings.contains("\"set.autoUpdate\""), "the label is not translated");
     assert_eq!(
         strings.matches("\"set.autoUpdate\":").count(),
-        2,
-        "one label per language block (en + zh)"
+        1,
+        "the English dictionary carries one label for the setting"
     );
 }
 

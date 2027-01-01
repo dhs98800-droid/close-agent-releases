@@ -1,4 +1,4 @@
-//! v3.0.11 CLI P2 regressions (audit "二、P2 -> close-cli" 1-14).
+//! v3.0.11 CLI P2 regressions (audit "part 2, P2 -> close-cli" 1-14).
 //!
 //! Every CLI-level test runs the real close binary against a throwaway
 //! config/data root; TUI-only behaviours compile the same source modules the
@@ -388,7 +388,7 @@ fn undo_task_json_flag_prints_json_failure() {
 fn trace_prefix_slice_is_char_safe_for_a_non_ascii_session_id() {
     let base = unique_dir("trace-utf8");
     let (home, data) = env_dirs(&base);
-    let id = "会话一二三四五六七八";
+    let id = "\u{4f1a}\u{8bdd}\u{4e00}\u{4e8c}\u{4e09}\u{56db}\u{4e94}\u{516d}\u{4e03}\u{516b}";
     {
         let db = close_gui::db::Db::open_at(&data.join("close.db")).expect("open db");
         db.create_session(id, "unicode session", "2026-01-01T00:00:00Z")
@@ -410,7 +410,7 @@ fn trace_prefix_slice_is_char_safe_for_a_non_ascii_session_id() {
     );
     assert!(!err.contains("panicked"), "the byte slice panicked: {err}");
     assert!(
-        err.contains("[resume] session=会话一二三四五六"),
+        err.contains("[resume] session=\u{4f1a}\u{8bdd}\u{4e00}\u{4e8c}\u{4e09}\u{56db}\u{4e94}\u{516d}"),
         "the trace line must show the first 8 characters: {err}"
     );
 }

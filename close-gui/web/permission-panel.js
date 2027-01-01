@@ -125,14 +125,10 @@
         note.textContent = "";
         note.style.display = "none";
       }
-      if (downgrade && downgrade.message) {
-        // Reflect the resolved knob in the sandbox selector so the user sees
-        // what the untrusted downgrade actually selected.
-        var sandbox = byId("set-sandbox");
-        if (sandbox && status.default_resolution && status.default_resolution.sandbox) {
-          sandbox.value = status.default_resolution.sandbox;
-        }
-      }
+      // v5.3.1 (B-04): the downgrade is an EFFECTIVE runtime view, not a
+      // persisted choice. Never copy default_resolution back into the sandbox
+      // selector: that selector mirrors config.toml, and a later Save would
+      // silently rewrite a configured danger tier to the untrusted fallback.
     }
   }
 

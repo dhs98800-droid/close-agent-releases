@@ -7,13 +7,13 @@ use super::*;
 pub(super) fn key_failure_sentence(kind: close_core::secrets::KeyFailureKind) -> &'static str {
     match kind {
         close_core::secrets::KeyFailureKind::Unauthorized => {
-            "钥匙串没有回应：它可能还锁着，或者这个版本还没有拿到授权。解锁后重试一次。"
+            "The keychain did not respond: it may still be locked, or this build has not been granted access yet. Unlock it and try again."
         }
         close_core::secrets::KeyFailureKind::Missing => {
-            "钥匙串里已经没有这条密钥了（条目被删除了）。重新填一次密钥就能用。"
+            "This key is no longer in the keychain (the entry was deleted). Enter the key again and it will work."
         }
         close_core::secrets::KeyFailureKind::Unavailable => {
-            "钥匙串暂时不可用。等一会儿再试，或者重新填一次密钥。"
+            "The keychain is temporarily unavailable. Try again in a moment, or enter the key again."
         }
     }
 }
@@ -56,7 +56,7 @@ pub(super) async fn api_keyring_retry_slot(state: &Arc<ServerState>, slot: &str)
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "keyring_config_failed",
-                &format!("配置文件读不出来：{e}"),
+                &format!("Cannot read the config file: {e}"),
             )
         }
     };
@@ -64,7 +64,7 @@ pub(super) async fn api_keyring_retry_slot(state: &Arc<ServerState>, slot: &str)
         return error_response(
             StatusCode::BAD_REQUEST,
             "keyring_no_slot",
-            &format!("没有这个模型（{slot}），它可能已经被删掉了。"),
+            &format!("No such model ({slot}); it may have been deleted."),
         );
     };
     // The human window, not the 1.5 s boot bound: the OS may be showing
@@ -92,7 +92,7 @@ pub(super) async fn api_keyring_retry_slot(state: &Arc<ServerState>, slot: &str)
                 "state": "ok",
                 "storage": "keychain",
                 "reason": "",
-                "message": "钥匙串读到了这条密钥，这个模型现在可以用了。",
+                "message": "The keychain returned this key; the model is usable again.",
             }))
             .into_response()
         }
@@ -111,7 +111,7 @@ pub(super) async fn api_keyring_retry_slot(state: &Arc<ServerState>, slot: &str)
         Err(join) => error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "keyring_retry_task",
-            &format!("重试钥匙串的线程异常退出：{join}"),
+            &format!("The keychain retry thread exited abnormally: {join}"),
         ),
     }
 }
@@ -119,7 +119,7 @@ pub(super) async fn api_keyring_retry_slot(state: &Arc<ServerState>, slot: &str)
 /// v3.0 R20-B: write the key back into the keychain.
 ///
 /// This is the second of the three ways out, and it is the one the pane
-/// offers under 「重新填写」. The user types the key, it goes into the
+/// offers under "Enter it again". The user types the key, it goes into the
 /// keychain, and the file keeps only the reference — the same promise
 /// every other key already makes.
 pub(super) async fn api_keyring_put(
@@ -132,7 +132,7 @@ pub(super) async fn api_keyring_put(
         return error_response(
             StatusCode::BAD_REQUEST,
             "keyring_write_invalid",
-            "要写回钥匙串，需要指定是哪个模型、以及完整的密钥。",
+            "To write a key back to the keychain, name the model and provide the full key.",
         );
     }
     // A masked echo (`sk-****abcd`) is never stored: it would destroy the
@@ -141,7 +141,7 @@ pub(super) async fn api_keyring_put(
         return error_response(
             StatusCode::BAD_REQUEST,
             "keyring_write_masked",
-            "这个密钥是打码的（里面带 *），写进钥匙串会毁掉真正的密钥。请填完整的密钥。",
+            "This key is masked (it contains *); storing it in the keychain would destroy the real key. Enter the full key.",
         );
     }
     let mut cfg = match load_cfg_for_write() {
@@ -152,7 +152,7 @@ pub(super) async fn api_keyring_put(
         return error_response(
             StatusCode::BAD_REQUEST,
             "keyring_no_slot",
-            &format!("没有这个模型（{slot}）。"),
+            &format!("No such model ({slot})."),
         );
     }
     // v4.2.1: the runtime dials the active profile, so refilling the legacy
@@ -183,7 +183,7 @@ pub(super) async fn api_keyring_put(
                 "state": "unavailable",
                 "storage": "keychain",
                 "reason": "unavailable",
-                "message": format!("钥匙串没有收下这条密钥：{e}"),
+                "message": format!("The keychain did not accept this key: {e}"),
             }))
             .into_response();
         }
@@ -191,7 +191,7 @@ pub(super) async fn api_keyring_put(
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "keyring_write_task",
-                &format!("写钥匙串的线程异常退出：{join}"),
+                &format!("The keychain write thread exited abnormally: {join}"),
             )
         }
     };
@@ -219,7 +219,7 @@ pub(super) async fn api_keyring_put(
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "keyring_write_save_failed",
-                &format!("密钥已经进了钥匙串，但配置文件没写成：{e}"),
+                &format!("The key is in the keychain, but the config file could not be written: {e}"),
             )
         }
     };
@@ -230,7 +230,7 @@ pub(super) async fn api_keyring_put(
         "state": "ok",
         "storage": "keychain",
         "reason": "",
-        "message": "密钥已经写回钥匙串，这个模型现在可以用了。",
+        "message": "The key was written back to the keychain; the model is usable again.",
         "warnings": warnings,
     }))
     .into_response()
@@ -253,7 +253,7 @@ pub(super) async fn api_keyring_plaintext(
         return error_response(
             StatusCode::BAD_REQUEST,
             "keyring_plaintext_invalid",
-            "要暂存明文，需要指定是哪个模型、以及完整的密钥。",
+            "To store the key in plaintext, name the model and provide the full key.",
         );
     }
     let mut cfg = match load_cfg_for_write() {
@@ -264,7 +264,7 @@ pub(super) async fn api_keyring_plaintext(
         return error_response(
             StatusCode::BAD_REQUEST,
             "keyring_no_slot",
-            &format!("没有这个模型（{slot}）。"),
+            &format!("No such model ({slot})."),
         );
     }
     // The in-memory config holds the RESOLVED keys; writing that out would
@@ -285,7 +285,7 @@ pub(super) async fn api_keyring_plaintext(
         return error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "keyring_plaintext_save_failed",
-            &format!("没能把密钥写进 config.toml：{e}"),
+            &format!("Could not write the key into config.toml: {e}"),
         );
     }
     let _ = state.command_tx.send(AgentCommand::ReloadProviders);
@@ -295,14 +295,14 @@ pub(super) async fn api_keyring_plaintext(
         "state": "plaintext",
         "storage": "plaintext",
         "reason": "",
-        "message": "密钥已经以明文写进 config.toml。可以随时改回钥匙串。",
+        "message": "The key was written in plaintext to config.toml. You can move it back to the keychain at any time.",
     }))
     .into_response()
 }
 
 /// v3.0 R20-B: put a plaintext key BACK into the keychain.
 ///
-/// The undo for 「临时用本机明文」. The key is already on the disk, so this
+/// The undo for "temporarily use local plaintext". The key is already on the disk, so this
 /// is a MOVE, not a copy: the file ends up with a reference again and the
 /// plaintext is gone.
 pub(super) async fn api_keyring_reseal(
@@ -314,7 +314,7 @@ pub(super) async fn api_keyring_reseal(
         return error_response(
             StatusCode::BAD_REQUEST,
             "keyring_reseal_invalid",
-            "要改回钥匙串，需要指定是哪个模型。",
+            "To move a key back to the keychain, name the model.",
         );
     }
     let mut cfg = match load_cfg_for_write() {
@@ -342,7 +342,7 @@ pub(super) async fn api_keyring_reseal(
         return error_response(
             StatusCode::BAD_REQUEST,
             "keyring_reseal_nothing",
-            &format!("这个模型（{slot}）现在没有明文密钥可以搬回钥匙串。"),
+            &format!("This model ({slot}) has no plaintext key to move back to the keychain."),
         );
     };
     let write = tokio::task::spawn_blocking({
@@ -359,7 +359,7 @@ pub(super) async fn api_keyring_reseal(
                 "state": "unavailable",
                 "storage": "plaintext",
                 "reason": "unavailable",
-                "message": format!("钥匙串没有收下这条密钥：{e}"),
+                "message": format!("The keychain did not accept this key: {e}"),
             }))
             .into_response();
         }
@@ -367,7 +367,7 @@ pub(super) async fn api_keyring_reseal(
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "keyring_reseal_task",
-                &format!("写钥匙串的线程异常退出：{join}"),
+                &format!("The keychain write thread exited abnormally: {join}"),
             )
         }
     };
@@ -383,7 +383,7 @@ pub(super) async fn api_keyring_reseal(
         return error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "keyring_reseal_save_failed",
-            &format!("密钥已经进了钥匙串，但配置文件没写成：{e}"),
+            &format!("The key is in the keychain, but the config file could not be written: {e}"),
         );
     }
     let _ = state.command_tx.send(AgentCommand::ReloadProviders);
@@ -393,13 +393,13 @@ pub(super) async fn api_keyring_reseal(
         "state": "ok",
         "storage": "keychain",
         "reason": "",
-        "message": "密钥已经搬回钥匙串，config.toml 里不再有明文。",
+        "message": "The key was moved back to the keychain; config.toml no longer holds plaintext.",
     }))
     .into_response()
 }
 
 /// GET /api/settings —current model settings (api_key masked).
-/// v3.0 R14-K: where the keychain stands right now, for 设置 → 安全.
+/// v3.0 R14-K: where the keychain stands right now, for Settings -> Security.
 ///
 /// "reading" is a real, user-visible state — the window is up and the keys are
 /// not back yet. It must never be rendered as "no key", which is what the app
@@ -411,6 +411,10 @@ pub(super) async fn api_keyring_status() -> Json<serde_json::Value> {
         "note": close_core::config::key_state_note(),
         "store": close_core::secrets::store_kind(),
         "persistent": close_core::secrets::store_is_persistent(),
+        // v5.3.1: probed once per process. false = no keychain on this
+        // machine (headless Linux without Secret Service); keys stay in
+        // config.toml (mode 0600) and the migrate button is disabled.
+        "available": close_core::secrets::store_available(),
         "key_errors": cfg.key_errors,
         // v3.0 R20: the STRUCTURED view of the same facts. The pane
         // renders one row per slot from this, not from the sentences.
@@ -422,7 +426,7 @@ pub(super) async fn api_keyring_status() -> Json<serde_json::Value> {
 /// clicks it.
 ///
 /// spawn_blocking + a 90 s ceiling: the OS shows an authorization prompt that
-/// only a human can answer, and the settings pane shows「正在等待系统授权」while
+/// only a human can answer, and the settings pane shows "waiting for system authorization" while
 /// this is in flight. A temporary store is refused up front, because moving a
 /// key into it would replace a working plaintext key with a reference that dies
 /// at exit.
@@ -431,7 +435,7 @@ pub(super) async fn api_keyring_migrate(State(state): State<Arc<ServerState>>) -
         return error_response(
             StatusCode::BAD_REQUEST,
             "keyring_ephemeral",
-            "当前是临时 key 存储（CLOSE_CODE_KEYRING=memory），进程退出后什么都不剩：迁移会把 key 换成一条读不回来的引用。已拒绝，config.toml 未改动，key 仍在明文里。",
+            "The current key store is temporary (CLOSE_CODE_KEYRING=memory) and nothing survives process exit: migrating would replace the key with a reference that cannot be read back. Refused; config.toml is unchanged and the key is still in plaintext.",
         );
     }
     let path = close_core::config::Config::user_data_dir().join("config.toml");
@@ -446,7 +450,7 @@ pub(super) async fn api_keyring_migrate(State(state): State<Arc<ServerState>>) -
                     return error_response(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "keyring_prewarm_task",
-                        &format!("迁移已写入，但随后的钥匙串预热线程异常退出：{e}。重启应用即可。" ),
+                        &format!("Migration was written, but the following keychain prewarm thread exited abnormally: {e}. Restart the app." ),
                     )
                 }
             };
@@ -454,9 +458,9 @@ pub(super) async fn api_keyring_migrate(State(state): State<Arc<ServerState>>) -
                 let _ = state.command_tx.send(AgentCommand::ReloadProviders);
             }
             // v3.0 R20: the migration moved every plaintext key into the
-            // keychain, so the 「keep it in plaintext」 choices are stale
+            // keychain, so the "keep it in plaintext" choices are stale
             // now. Leaving them would keep the settings page saying
-            // 明文存储 for keys that are in the keychain.
+            // "plaintext storage" for keys that are in the keychain.
             if let Ok(mut cfg) = close_core::config::Config::load_for_write() {
                 if !cfg.keyring.plaintext.is_empty() {
                     cfg.keyring.plaintext.clear();
@@ -479,17 +483,17 @@ pub(super) async fn api_keyring_migrate(State(state): State<Arc<ServerState>>) -
         Ok(Ok(Err(e))) => error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "keyring_migrate_failed",
-            &format!("迁移失败，config.toml 未被改动：{e}"),
+            &format!("Migration failed; config.toml was not changed: {e}"),
         ),
         Ok(Err(join)) => error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "keyring_migrate_task",
-            &format!("迁移线程异常退出：{join}"),
+            &format!("The migration thread exited abnormally: {join}"),
         ),
         Err(_) => error_response(
             StatusCode::GATEWAY_TIMEOUT,
             "keyring_migrate_timeout",
-            "系统授权 90 秒内没有返回。已停止等待，config.toml 未改动；请在系统弹窗点「允许」后重试。",
+            "System authorization did not return within 90 seconds. Stopped waiting; config.toml was not changed. Click Allow in the system dialog and try again.",
         ),
     }
 }
@@ -514,7 +518,7 @@ pub(super) async fn api_keyring_retry(
     // v3.0 R17-D: the button gets a HUMAN window (one total budget), not the
     // 1.5 s boot bound. With an ad-hoc signature the Keychain prompts once per
     // item after every rebuild; a 1.5 s deadline answered none of them and threw
-    // the grants away, so 「重试钥匙串」 could never succeed on a fresh build.
+    // the grants away, so "Retry keychain" could never succeed on a fresh build.
     let prewarm = match tokio::task::spawn_blocking(|| {
         close_core::config::prewarm_key_refs_with_timeout(close_core::secrets::AUTHORIZE_TIMEOUT)
     })
@@ -525,7 +529,7 @@ pub(super) async fn api_keyring_retry(
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "keyring_prewarm_task",
-                &format!("钥匙串预热线程异常退出：{e}"),
+                &format!("The keychain prewarm thread exited abnormally: {e}"),
             )
         }
     };
@@ -752,7 +756,7 @@ pub(super) async fn api_settings_get() -> Json<crate::dto::SettingsView> {
         // v1.0.126: the configured tier, the EFFECTIVE tier, and where the
         // effective one came from. `auto` is not a fourth tier: it is the
         // absence of an explicit choice, and the UI must explain the
-        // derivation (e.g. "跟随沙箱：workspace ⇒ 实际 smart").
+        // derivation (e.g. "follow sandbox: workspace => effective smart").
         intercept: if cfg.tools.intercept.trim().is_empty() {
             "auto".to_string()
         } else {
@@ -1163,8 +1167,9 @@ pub(super) async fn api_settings_post(
         }
     }
     // v3.0.3 F1: the per-turn wall clock. Validated here, never clamped: a
-    // negative, a word and a value above 24 h are a readable 400, and the file
-    // is not touched (the save happens at the end of this handler).
+    // negative and a word are a readable 400, and the file is not touched (the
+    // save happens at the end of this handler). v5.3.1: the old 24-hour cap is
+    // gone, so any whole number of seconds is accepted.
     if let Some(raw) = req.max_turn_secs.as_ref() {
         match parse_max_turn_secs_value(raw) {
             Ok(secs) => cfg.tools.max_turn_secs = secs,
@@ -1987,7 +1992,7 @@ pub(super) async fn api_profile_active(
             return error_response(
                 StatusCode::CONFLICT,
                 "switch_failed",
-                &format!("切换到「{}」失败：{}", target, reason),
+                &format!("Failed to switch to \"{}\": {}", target, reason),
             );
         }
         Ok(close_core::capability::SwitchOutcome::Committed) => {}

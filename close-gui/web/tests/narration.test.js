@@ -17,7 +17,7 @@ test("live narration attaches after the matching tool card and dedupes by call_i
   const note = notes[0];
   assert.strictEqual(note.getAttribute("data-author"), "model");
   assert.strictEqual(note.getAttribute("data-call-id"), "call-9");
-  assert.ok(/旁注/.test(note.textContent), "zh label comes from activity.narration.label: " + note.textContent);
+  assert.ok(/Note/.test(note.textContent), "the label comes from activity.narration.label: " + note.textContent);
   assert.ok(/Checking what the external tool returned/.test(note.textContent));
   assert.ok(!note.classList.contains("tool-card"), "not a tool card");
   assert.ok(!note.classList.contains("bubble"), "not a conversation bubble");
@@ -30,7 +30,7 @@ test("live narration attaches after the matching tool card and dedupes by call_i
   assert.strictEqual(h.messageList.querySelectorAll(".narration-note").length, 1, "same call_id is not painted twice");
   // A narration is not activity work: the summary counts stay unchanged.
   const label = h.messageList.querySelector(".turn-head-label").textContent;
-  assert.ok(!/旁注|Note/.test(label), "narration never enters the summary: " + label);
+  assert.ok(!/Note/.test(label), "narration never enters the summary: " + label);
   assert.strictEqual(h.messageList.querySelectorAll(".tool-card").length, 1, "narration is not a tool call");
 });
 

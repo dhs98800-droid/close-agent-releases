@@ -411,7 +411,7 @@ def main():
         check(KEY in disk, "plaintext: the key is now in config.toml, in the clear")
         plain_line = page.eval("(function(){var b=document.querySelector('#keyring-plaintext');"
                                "return b&&!b.classList.contains('hidden')?b.textContent:'';})()")
-        check("plaintext" in plain_line.lower() or "\u660e\u6587" in plain_line,
+        check("plaintext" in plain_line.lower() or "in the clear" in plain_line.lower(),
               "plaintext: the page says so, out loud (%r)" % plain_line[:50])
         shot(page, os.path.join(args.out, "keyring-plaintext-1400x900.png"))
 

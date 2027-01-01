@@ -1,7 +1,7 @@
-// v3.0 R8-F1: 画布 — file cards laid out on a grid you can pan and marquee.
+// v3.0 R8-F1: canvas — file cards laid out on a grid you can pan and marquee.
 //
 // What a conversation produces is files: a screenshot, a report, a patch. The
-// workbench could list them (Files) and diff them (审查) but there was no place
+// workbench could list them (Files) and diff them (Review) but there was no place
 // to PUT three of them side by side and then talk about them. This pane is that
 // place, and nothing else: no freehand drawing, no zoom, no connectors. Three
 // verbs — put a card down, send its path to the composer, take it off — plus

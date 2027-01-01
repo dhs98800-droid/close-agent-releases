@@ -13,7 +13,7 @@ fn probe_strings() {
         "The quick brown fox jumps over the lazy dog.",
         "hello world",
         "internationalization",
-        "你好世界",
+        "\u{4f60}\u{597d}\u{4e16}\u{754c}",
         "def foo(bar):",
         "    let x = 42;",
     ] {

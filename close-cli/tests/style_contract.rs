@@ -320,11 +320,12 @@ fn help_is_decorated_but_still_parseable() {
     );
     assert!(stdout.contains("examples"), "the examples block is missing");
     // v5.0.0: the CLI gained subcommands in main.rs (not the TUI), so the
-    // help budget moves from 62 to 66 lines; the parseability checks above
-    // stay unchanged.
+    // help budget moved from 62 to 66 lines; v5.3.1 adds the `lang` dictionary
+    // command family, moving it to 68. The parseability checks above stay
+    // unchanged.
     assert!(
-        stdout.lines().count() <= 66,
-        "help grew past the 66-line budget: {}",
+        stdout.lines().count() <= 68,
+        "help grew past the 68-line budget: {}",
         stdout.lines().count()
     );
 }

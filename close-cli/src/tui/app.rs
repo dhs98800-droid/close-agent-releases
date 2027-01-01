@@ -200,6 +200,49 @@ pub enum AgentEvent {
         queued_turn: usize,
         queued_step: usize,
     },
+    /// v5.3.1: Cruise Mode started another automatic round for this
+    /// conversation. The worker sends it right before it runs the next
+    /// round, so the screen can say so while it happens.
+    CruiseContinued {
+        /// 1-based round number in the current chain.
+        round: u32,
+        /// Configured round limit (0 = unlimited).
+        max_rounds: u32,
+        /// One English sentence: why this round was started.
+        note: String,
+        /// The neutral continuation prompt that was sent as an ordinary
+        /// user turn.
+        prompt: String,
+        /// Tokens accounted in the chain so far.
+        tokens_used: u64,
+        /// Wall-clock time spent in the chain so far.
+        elapsed_ms: u64,
+    },
+    /// v5.3.1: the Cruise chain paused (model stopped, user stop, guardrail
+    /// or failure) while the mode stays on. `reason` is the English sentence
+    /// shown to the user; `stop_reason` is the stable machine-readable reason.
+    CruisePaused {
+        reason: String,
+        stop_reason: String,
+        round: u32,
+        tokens_used: u64,
+        elapsed_ms: u64,
+    },
+    /// v5.3.1: the model finished its turn and the Cruise chain completed.
+    /// The mode stays on as a session mode; no further round starts.
+    CruiseCompleted {
+        reason: String,
+        stop_reason: String,
+        round: u32,
+        tokens_used: u64,
+        elapsed_ms: u64,
+    },
+    /// v5.3.1: Cruise Mode was switched off (explicit /cruise off). `reason`
+    /// is a short English sentence; `stop_reason` is the stable wire reason.
+    CruiseOff {
+        reason: String,
+        stop_reason: String,
+    },
     /// v3.2: model-request retry scheduled / started.
     Retry {
         retry: u32,
@@ -229,6 +272,10 @@ pub enum Mode {
     Approval,
     /// v3.1.2: the automation panel (schedules / goals / team tasks / workflows / webhooks).
     Automation,
+    /// v5.3.1: the panel palette (`/panels`): walk it with j/k, open a panel
+    /// with Enter. The desktop app opens its panels from a command palette;
+    /// the terminal now opens them from the same kind of list.
+    Panels,
     Quit,
 }
 
@@ -298,9 +345,9 @@ pub enum ComposerEnter {
 }
 
 /// Fold the full-width forms a Chinese IME produces into ASCII for command
-/// detection: `／` -> `/`, `ｈｅｌｐ` -> `help`, `１` -> `1`, and the
-/// ideographic space to a normal space. Arguments are only folded by this
-/// helper where ASCII syntax matters (commands), never in a free-text message.
+/// detection: full-width solidus -> `/`, full-width `help` -> `help`, full-width
+/// `1` -> `1`, and the ideographic space to a normal space. Arguments are only
+/// folded by this helper where ASCII syntax matters (commands), never in a free-text message.
 pub fn normalize_fullwidth(s: &str) -> String {
     s.chars().map(normalize_fullwidth_char).collect()
 }
@@ -330,6 +377,24 @@ pub fn is_slash_command_line(line: &str) -> bool {
 
 /// Normalise line endings from a clipboard paste (Windows CRLF / CR -> LF) so
 /// multi-line Chinese/English ties stay one message with correct cursor rows.
+/// What a paste should become in the composer.
+///
+/// v5.3.1: the desktop app accepts a dropped file. A terminal gets the same
+/// thing when the user pastes the path of a file: the path becomes an `@`
+/// reference, so the file is inlined by the very mechanism the `@` command
+/// uses, with the same policy check and the same size cap.
+///
+/// Anything else is pasted as text, with CRLF/CR normalised to LF.
+pub fn pasted_text_to_insert(text: &str) -> String {
+    let trimmed = text.trim();
+    if !trimmed.is_empty() && !trimmed.contains('\n') {
+        let path = std::path::Path::new(trimmed);
+        if path.is_file() {
+            return format!("@{trimmed}");
+        }
+    }
+    normalize_paste(text)
+}
 pub fn normalize_paste(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
@@ -429,6 +494,15 @@ pub struct App {
     /// user was mid-draft. Set on the way out, consumed by
     /// `hand_back_the_keyboard()` — an interruption is not a cancellation.
     pub draft_pending: bool,
+    /// v5.3.1 (T12): what the composer draft on disk last looked like, so the
+    /// event loop can save it only when it actually changed. A draft file
+    /// rewrite per keystroke is harmless on an SSD but still waste; the
+    /// compare makes the write happen on idle ticks and on the way out.
+    pub last_saved_draft: String,
+    /// v5.3.1 (T08): show credentials in full. Off by default: the
+    /// transcript draws every credential with its tail covered, and the
+    /// `/reveal` command flips this for the session.
+    pub reveal_secrets: bool,
     pub status: String,
     /// Sticky message the footer keeps showing even after the next `Ready`
     /// event clears `status` — used for "Sessions unavailable: …", which was
@@ -538,11 +612,63 @@ pub struct App {
     /// Whether this turn already asked the worker to cancel. Reset when a new
     /// turn is submitted or the turn settles.
     pub cancel_requested: bool,
+    /// v5.3.1: Cruise Mode switch. The screen flips it and the worker reads
+    /// it at every round boundary, so both sides share one value. The
+    /// on/off state is also persisted on the session row, so the mode
+    /// follows the conversation across restarts.
+    pub cruise_flag: std::sync::Arc<AtomicBool>,
+    /// v5.3.1: shared paused bit with the worker, so /cruise pause is seen
+    /// immediately even between two rounds.
+    pub cruise_paused_flag: std::sync::Arc<AtomicBool>,
+    /// v5.3.1: chain state shown by the status bar and `/cruise status`.
+    /// `cruise_paused` is true while the mode is on but the chain waits for
+    /// the user (model stop, user stop, failure or guardrail).
+    pub cruise_paused: bool,
+    /// Last automatic round number in the current chain.
+    pub cruise_round: u32,
+    /// Tokens accounted in the current chain.
+    pub cruise_tokens_used: u64,
+    /// Wall-clock time accounted in the current chain.
+    pub cruise_elapsed_ms: u64,
+    /// Stable wire reason of the last chain stop, when any.
+    pub cruise_stop_reason: Option<String>,
+    /// One English sentence explaining the last Cruise transition.
+    pub cruise_note: Option<String>,
+    /// Guardrails in force (from [tools] cruise_* settings).
+    pub cruise_limits: close_core::cruise::CruiseLimits,
     /// v3.1.2: automation panel rows + selection + two-press delete confirmation.
     pub automation_rows: Vec<crate::tui::panels::AutomationRow>,
     pub automation_sel: usize,
     pub automation_confirm_delete: bool,
+    /// v5.3.1: the panel palette (`/panels`). The terminal's map from a
+    /// desktop panel to its command, as a list the user can walk and open.
+    pub panels: crate::tui::panels::ListPicker,
+    /// v5.3.1: true when no model is configured, so the empty state can say
+    /// how to configure one.
+    pub needs_setup: bool,
+    /// v5.3.1: a transient error, shown next to the composer.
+    ///
+    /// The desktop app shows a failed command as a red toast under the input
+    /// box for a few seconds. The terminal wrote the same failure into the
+    /// transcript and into the dim status line, where it looked like any other
+    /// status word and was wiped by the next event.
+    pub toast: Option<Toast>,
 }
+
+/// A transient error line under the composer.
+///
+/// v5.3.1: it expires on its own, so a failure does not stay on screen
+/// forever, and it never overwrites the sticky `notice` (a database that
+/// could not be opened stays visible).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Toast {
+    pub text: String,
+    pub at: std::time::Instant,
+}
+
+/// How long a toast stays on screen. The desktop app keeps its error toast for
+/// six seconds; the terminal does the same.
+pub const TOAST_TTL: Duration = Duration::from_secs(6);
 
 impl App {
     pub fn new(to_agent: Sender<UserInput>, from_agent: Receiver<AgentEvent>, ui: Style) -> Self {
@@ -572,6 +698,8 @@ impl App {
             raw_mode: true,
             pending_slash: false,
             draft_pending: false,
+            last_saved_draft: String::new(),
+            reveal_secrets: false,
             plan_mode: false,
             chat_state: ListState::default(),
             log_state: ListState::default(),
@@ -592,6 +720,9 @@ impl App {
             session_title: String::new(),
             picker: Picker::new(Vec::new()),
             settings: SettingsPanel::new(Vec::new()),
+            panels: crate::tui::panels::ListPicker::new(Vec::new()),
+            needs_setup: false,
+            toast: None,
             model_choices: Vec::new(),
             ask: None,
             approval: None,
@@ -604,6 +735,15 @@ impl App {
             turn_message_base: 0,
             help_scroll: 0,
             cancel_flag: std::sync::Arc::new(AtomicBool::new(false)),
+            cruise_flag: std::sync::Arc::new(AtomicBool::new(false)),
+            cruise_paused_flag: std::sync::Arc::new(AtomicBool::new(false)),
+            cruise_paused: false,
+            cruise_round: 0,
+            cruise_tokens_used: 0,
+            cruise_elapsed_ms: 0,
+            cruise_stop_reason: None,
+            cruise_note: None,
+            cruise_limits: close_core::cruise::CruiseLimits::default(),
             cancel_requested: false,
             automation_rows: Vec::new(),
             automation_sel: 0,
@@ -1355,6 +1495,10 @@ impl App {
                         }
                     }
                     self.status = "Error".to_string();
+                    // v5.3.1: the failure also lands under the composer, in
+                    // the error colour. A dim status word that the next
+                    // event wipes is not a report.
+                    self.set_toast(format!("Error: {e}"));
                 }
                 // The agent thread is parked inside the tool call until one of
                 // these is answered; the overlay is the only thing on screen
@@ -1398,6 +1542,114 @@ impl App {
                     }
                     self.push_system(text);
                     self.status = "Note".to_string();
+                }
+                // v5.3.1: Cruise Mode moved on. The worker sends this right
+                // before it runs the next automatic round, with the reason
+                // the round was started, so the screen says why it continues.
+                AgentEvent::CruiseContinued {
+                    round,
+                    max_rounds,
+                    note,
+                    tokens_used,
+                    elapsed_ms,
+                    ..
+                } => {
+                    // v5.3.1: ignore stale chain events after an explicit off
+                    // (the off may race an event already in flight).
+                    if self.cruise_on() {
+                        self.cruise_paused = false;
+                        self.cruise_paused_flag.store(false, Ordering::SeqCst);
+                        self.cruise_round = round;
+                        self.cruise_tokens_used = tokens_used;
+                        self.cruise_elapsed_ms = elapsed_ms;
+                        self.cruise_stop_reason = None;
+                        let text = if note.trim().is_empty() {
+                            if max_rounds > 0 {
+                                format!("Cruise round {round}/{max_rounds}: continuing the task")
+                            } else {
+                                format!("Cruise round {round}: continuing the task")
+                            }
+                        } else {
+                            note.clone()
+                        };
+                        self.cruise_note = Some(text.clone());
+                        self.status = text.clone();
+                        self.push_system(text);
+                    }
+                }
+                // v5.3.1: the chain paused while the mode stays on. The
+                // sentence says why (model stop, user stop, guardrail).
+                AgentEvent::CruisePaused {
+                    reason,
+                    stop_reason,
+                    round,
+                    tokens_used,
+                    elapsed_ms,
+                } => {
+                    if self.cruise_on() {
+                        self.cruise_paused = true;
+                        self.cruise_paused_flag.store(true, Ordering::SeqCst);
+                        self.cruise_round = round;
+                        self.cruise_tokens_used = tokens_used;
+                        self.cruise_elapsed_ms = elapsed_ms;
+                        self.cruise_stop_reason = Some(stop_reason);
+                        let text = if reason.trim().is_empty() {
+                            "Cruise paused: waiting for you.".to_string()
+                        } else {
+                            reason.clone()
+                        };
+                        self.cruise_note = Some(text.clone());
+                        self.status = text.clone();
+                        self.push_system(text);
+                    }
+                }
+                // v5.3.1: the model finished its turn; the chain completed and
+                // the mode stays on as a session mode.
+                AgentEvent::CruiseCompleted {
+                    reason,
+                    stop_reason,
+                    round,
+                    tokens_used,
+                    elapsed_ms,
+                } => {
+                    if self.cruise_on() {
+                        self.cruise_paused = false;
+                        self.cruise_paused_flag.store(false, Ordering::SeqCst);
+                        self.cruise_round = round;
+                        self.cruise_tokens_used = tokens_used;
+                        self.cruise_elapsed_ms = elapsed_ms;
+                        self.cruise_stop_reason = Some(stop_reason);
+                        let text = if reason.trim().is_empty() {
+                            "Cruise stopped: the model finished its turn.".to_string()
+                        } else {
+                            reason.clone()
+                        };
+                        self.cruise_note = Some(text.clone());
+                        self.status = text.clone();
+                        self.push_system(text);
+                    }
+                }
+                // v5.3.1: Cruise Mode was switched off.
+                AgentEvent::CruiseOff {
+                    reason,
+                    stop_reason,
+                } => {
+                    self.cruise_flag.store(false, Ordering::SeqCst);
+                    self.cruise_paused = false;
+                    self.cruise_paused_flag.store(false, Ordering::SeqCst);
+                    self.cruise_stop_reason = if stop_reason.is_empty() {
+                        None
+                    } else {
+                        Some(stop_reason)
+                    };
+                    let text = if reason.trim().is_empty() {
+                        "Cruise Mode off".to_string()
+                    } else {
+                        reason.clone()
+                    };
+                    self.cruise_note = Some(text.clone());
+                    self.status = text.clone();
+                    self.push_system(text);
                 }
                 AgentEvent::Cancelled { answer } => {
                     // v5.1.0: commit the interrupted turn EXACTLY once.
@@ -1543,6 +1795,14 @@ impl App {
         // turn's Stop cannot cancel this one.
         self.cancel_flag.store(false, Ordering::SeqCst);
         self.cancel_requested = false;
+        // A real user message starts a new Cruise chain under an enabled mode:
+        // the paused bit of the previous chain must not stop the new round.
+        if self.cruise_on() && self.cruise_paused {
+            self.cruise_paused = false;
+            self.cruise_paused_flag.store(false, Ordering::SeqCst);
+            self.cruise_stop_reason = None;
+            self.cruise_note = None;
+        }
         // The process-wide Stop flag is sticky (the registry keeps it set
         // until something clears it), and a stop gesture sets it. Without
         // this reset the NEXT turn's long-running tools would abort at once.
@@ -1566,12 +1826,183 @@ impl App {
         self.chat_scroll = 0;
     }
 
-    /// v5.3.0: one stop gesture.
+    /// v5.3.1: switch Cruise Mode on or off for this conversation.
     ///
-    /// Cancels the turn in flight, kills the children it started and stops
-    /// the Atelier mission behind it. The status bar keeps its word for a
-    /// stopped task; the detail goes into the transcript, where a line of
-    /// prose fits.
+    /// The flag is shared with the worker, so the next round boundary sees
+    /// it at once. The session row keeps the state, so the mode follows the
+    /// conversation and survives a restart. Switching it off cancels the
+    /// running round at the call site (Esc / Ctrl+C / /stop / /cruise off) and
+    /// forgets the chain record; switching it on starts from an idle chain.
+    pub fn set_cruise(&mut self, on: bool) {
+        self.cruise_flag.store(on, Ordering::SeqCst);
+        self.cruise_paused_flag.store(false, Ordering::SeqCst);
+        self.cruise_paused = false;
+        self.cruise_round = 0;
+        self.cruise_tokens_used = 0;
+        self.cruise_elapsed_ms = 0;
+        self.cruise_stop_reason = None;
+        self.cruise_note = None;
+        if let Some(session) = self.session_id.clone() {
+            if let Some(store) = self.store.as_ref() {
+                if let Err(e) = store.set_session_cruise(&session, on) {
+                    self.status = format!("Could not save the Cruise setting: {e}");
+                    return;
+                }
+                let _ = store.clear_cruise_chain(&session);
+            }
+        }
+        let _ = self.to_agent.send(super::UserInput::Cruise(if on {
+            super::CruiseInput::On
+        } else {
+            super::CruiseInput::Off
+        }));
+        let note = if on {
+            "Cruise Mode on - keeps working across rounds; stops when the model finishes, waits for you, you stop it, or a guardrail pauses it".to_string()
+        } else {
+            "Cruise Mode off".to_string()
+        };
+        self.cruise_note = Some(note.clone());
+        self.status = note;
+    }
+
+    /// v5.3.1: whether Cruise Mode is on right now.
+    pub fn cruise_on(&self) -> bool {
+        self.cruise_flag.load(Ordering::SeqCst)
+    }
+
+    /// v5.3.1: record a paused chain (state, reason, note) while the mode stays
+    /// on. Existing counters are preserved; the worker writes the final
+    /// authoritative record when its boundary settles.
+    fn record_cruise_pause(
+        &mut self,
+        reason: close_core::cruise::CruiseStopReason,
+        note: &str,
+    ) {
+        self.cruise_paused = true;
+        self.cruise_paused_flag.store(true, Ordering::SeqCst);
+        self.cruise_stop_reason = Some(reason.as_wire().to_string());
+        self.cruise_note = Some(note.to_string());
+        if let (Some(store), Some(session)) = (self.store.as_ref(), self.session_id.as_ref()) {
+            let mut rec = store.cruise_chain(session).unwrap_or_default();
+            rec.state = close_core::cruise::CruiseChainState::Paused;
+            rec.stop_reason = Some(reason);
+            rec.note = note.to_string();
+            let _ = store.save_cruise_chain(session, &rec);
+        }
+    }
+
+    /// v5.3.1: pause the chain from the screen. A round in flight is
+    /// cancelled with the shared stop path; an idle paused chain just keeps
+    /// its state. The mode stays on so the chain can be resumed.
+    pub fn pause_cruise(&mut self) {
+        if !self.cruise_on() {
+            self.status = "Cruise Mode is off - nothing to pause.".to_string();
+            return;
+        }
+        if self.cruise_paused {
+            self.status = "Cruise is already paused. Use /cruise resume to continue.".to_string();
+            return;
+        }
+        if self.turn_started.is_some() && !self.cancel_requested {
+            self.stop_current_task();
+            return;
+        }
+        // No round is running (for example between two rounds): tell the
+        // worker immediately so it cannot start the next round.
+        let _ = self
+            .to_agent
+            .send(super::UserInput::Cruise(super::CruiseInput::Pause));
+        let note = "Cruise paused: you stopped the turn. Send a message or /cruise resume to continue.";
+        self.record_cruise_pause(close_core::cruise::CruiseStopReason::Cancelled, note);
+        self.push_system(note.to_string());
+        self.status = note.to_string();
+    }
+
+    /// v5.3.1: resume a paused chain with a fresh guard and the neutral
+    /// continuation prompt. Errors are explained instead of silently ignored.
+    pub fn resume_cruise(&mut self) {
+        if !self.cruise_on() {
+            self.status = "Cruise Mode is off - use /cruise on first.".to_string();
+            return;
+        }
+        if !self.cruise_paused {
+            self.status = "Cruise is not paused - nothing to resume.".to_string();
+            return;
+        }
+        self.cruise_paused = false;
+        self.cruise_paused_flag.store(false, Ordering::SeqCst);
+        // Same reset as a fresh submit: a Stop that has not yet been
+        // acknowledged by the screen must not cancel the resumed round.
+        self.cancel_flag.store(false, Ordering::SeqCst);
+        self.cancel_requested = false;
+        close_core::process_registry::reset_cancel();
+        self.cruise_stop_reason = None;
+        self.cruise_note = None;
+        if let (Some(store), Some(session)) = (self.store.as_ref(), self.session_id.as_ref()) {
+            if let Some(mut rec) = store.cruise_chain(session) {
+                rec.state = close_core::cruise::CruiseChainState::Running;
+                rec.stop_reason = None;
+                rec.guard = close_core::cruise::CruiseGuard::new();
+                rec.note = String::new();
+                let _ = store.save_cruise_chain(session, &rec);
+            }
+        }
+        // A resume starts a fresh chain: the guard counters restart and the
+        // worker opens a round with the neutral continuation prompt.
+        self.cruise_round = 0;
+        self.cruise_tokens_used = 0;
+        self.cruise_elapsed_ms = 0;
+        let _ = self.to_agent.send(super::UserInput::Cruise(super::CruiseInput::Resume));
+        let note = "Cruise resumed: continuing the task".to_string();
+        self.cruise_note = Some(note.clone());
+        self.status = note.clone();
+        self.push_system(note);
+    }
+
+    /// v5.3.1: one-line state and counters for the status display and
+    /// `/cruise status`.
+    pub fn cruise_status_lines(&self) -> Vec<String> {
+        let mode = if !self.cruise_on() {
+            "off".to_string()
+        } else if self.cruise_paused {
+            format!(
+                "on (paused: {})",
+                self.cruise_stop_reason.as_deref().unwrap_or("unknown")
+            )
+        } else {
+            "on (running)".to_string()
+        };
+        let lim = self.cruise_limits;
+        let rounds = if lim.max_rounds == 0 {
+            "unlimited".to_string()
+        } else {
+            lim.max_rounds.to_string()
+        };
+        let budget = if lim.token_budget == 0 {
+            "unlimited".to_string()
+        } else {
+            lim.token_budget.to_string()
+        };
+        let mut lines = vec![
+            format!("Cruise Mode: {mode}"),
+            format!(
+                "Chain: round {} of {} - {} / {} tokens - {}s elapsed",
+                self.cruise_round,
+                rounds,
+                self.cruise_tokens_used,
+                budget,
+                self.cruise_elapsed_ms / 1000
+            ),
+            format!("Limits: {}", lim.describe()),
+        ];
+        if let Some(note) = &self.cruise_note {
+            if !note.trim().is_empty() {
+                lines.push(format!("Last: {note}"));
+            }
+        }
+        lines
+    }
+
     pub fn stop_current_task(&mut self) {
         let session = self.session_id.clone().unwrap_or_default();
         let report = crate::tui::stop::stop_all(
@@ -1580,6 +2011,23 @@ impl App {
             "stopped from the terminal",
         );
         self.cancel_requested = true;
+        // v5.3.1: with Cruise on, Stop pauses the chain instead of turning
+        // the mode off: Esc, Ctrl+C and /stop all land here, cancel the round
+        // in flight, and leave a resumable paused chain with a clear reason.
+        // The session row keeps Cruise on; only /cruise off disables it.
+        if self.cruise_on() {
+            let _ = self
+                .to_agent
+                .send(super::UserInput::Cruise(super::CruiseInput::Pause));
+            let note = "Cruise paused: you stopped the turn. Send a message or /cruise resume to continue.";
+            self.record_cruise_pause(close_core::cruise::CruiseStopReason::Cancelled, note);
+            self.push_system(note.to_string());
+            self.status = note.to_string();
+            if !report.note.is_empty() {
+                self.push_system(report.note);
+            }
+            return;
+        }
         self.status = close_cli::i18n::t(self.lang, "tui.status.stopped").to_string();
         if !report.note.is_empty() {
             self.push_system(report.note);
@@ -1627,14 +2075,92 @@ impl App {
     /// Expand `@query` references in a message into inline file content.
     /// Fuzzy-matches the current working directory recursively; content is
     /// injected for matching files, else a hint is shown.
+    ///
+    /// v5.3.1 (T09): `@session:<id>` mentions are replaced by a bounded,
+    /// read-only snapshot of that local conversation (see
+    /// `close_core::session_reference`). An unknown id is left alone and the
+    /// message goes through unchanged.
     pub fn expand_refs(&mut self, msg: &str) -> String {
         let (expanded, count) = crate::tui::refs::expand_refs(msg, ".", 4000);
-        if count > 0 {
-            self.status = format!("Injected {count} file reference(s)");
+        let mut referenced = 0usize;
+        let final_text = if expanded.contains(close_core::session_reference::MENTION_PREFIX) {
+            match self.store.as_ref() {
+                Some(store) => {
+                    let sessions = store.list();
+                    let (out, n) = close_core::session_reference::expand_mentions(
+                        &expanded,
+                        &close_core::session_reference::ReferenceOptions::default(),
+                        |id| {
+                            let row = sessions.iter().find(|s| s.id == id)?;
+                            let rows = store.messages(id);
+                            let messages: Vec<(String, String)> = rows
+                                .into_iter()
+                                .filter(|r| r.role == "user" || r.role == "assistant")
+                                .map(|r| (r.role, r.content))
+                                .collect();
+                            Some((row.title.clone(), messages))
+                        },
+                    );
+                    referenced = n;
+                    out
+                }
+                None => expanded,
+            }
+        } else {
+            expanded
+        };
+        if count > 0 || referenced > 0 {
+            let mut parts = Vec::new();
+            if count > 0 {
+                parts.push(format!("{count} file reference(s)"));
+            }
+            if referenced > 0 {
+                parts.push(format!("{referenced} session reference(s)"));
+            }
+            self.status = format!("Injected {}", parts.join(" and "));
         } else if msg.contains('@') {
-            self.status = "No file matched the @ reference — use a filename/path fragment".to_string();
+            self.status = "No file or session matched the @ reference".to_string();
         }
-        expanded
+        final_text
+    }
+
+    /// T09: complete the `@session:` mention being typed from the local
+    /// conversation list. Returns true when the draft changed.
+    pub fn complete_mention(&mut self) -> bool {
+        let Some(at) = self.input.rfind('@') else { return false };
+        let before = self.input[..at].chars().next_back();
+        if let Some(c) = before {
+            if c.is_alphanumeric() || c == '_' {
+                return false;
+            }
+        }
+        let token = &self.input[at + 1..];
+        if token.chars().any(|c| c.is_whitespace()) {
+            return false;
+        }
+        let query = token
+            .strip_prefix("session:")
+            .or_else(|| {
+                if "session:".starts_with(token) { Some("") } else { None }
+            });
+        let Some(query) = query else { return false };
+        let Some(store) = self.store.as_ref() else { return false };
+        let q = query.to_ascii_lowercase();
+        let Some(row) = store
+            .list()
+            .into_iter()
+            .find(|s| s.id.to_ascii_lowercase().starts_with(&q))
+        else {
+            return false;
+        };
+        let mention = format!("@session:{}", row.id);
+        self.input.truncate(at);
+        self.input.push_str(&mention);
+        self.status = format!(
+            "Referenced session '{}' — it is sent as a read-only snapshot when you press Enter",
+            row.title
+        );
+        true
     }
 
     // ---- sessions (the app's database, shared with the sidebar) ----
@@ -1643,6 +2169,27 @@ impl App {
     /// with a temporary file so they never touch the live database.
     pub fn attach_store(&mut self, store: Store) {
         self.store = Some(store);
+    }
+
+    /// Show a transient error under the composer.
+    ///
+    /// v5.3.1: a failed command used to land in the dim status line, where the
+    /// next event wiped it and the user saw nothing at all. The desktop app
+    /// shows the same failure as a red toast under the input box.
+    pub fn set_toast(&mut self, text: impl Into<String>) {
+        self.toast = Some(Toast {
+            text: text.into(),
+            at: std::time::Instant::now(),
+        });
+    }
+
+    /// The toast to draw, if it has not expired yet.
+    pub fn toast_text(&self) -> Option<&str> {
+        let t = self.toast.as_ref()?;
+        if t.at.elapsed() > TOAST_TTL {
+            return None;
+        }
+        Some(t.text.as_str())
     }
 
     /// Record a message the footer must keep showing.
@@ -1659,6 +2206,67 @@ impl App {
     /// The title is the first line of the first message, which is what the
     /// sidebar shows, so a conversation started in the terminal is legible in
     /// the app without renaming it.
+    // ---- composer draft on disk (v5.3.1, T12) ----
+
+    /// The key the composer draft is stored under: the open conversation, or
+    /// the "no conversation yet" slot. A draft belongs to the conversation it
+    /// was typed in, not to a global scratch space.
+    pub fn draft_key(&self) -> String {
+        self.session_id
+            .clone()
+            .unwrap_or_else(|| crate::tui::draft::UNASSIGNED.to_string())
+    }
+
+    /// Write the composer draft to the local data root when it changed.
+    ///
+    /// Errors are logged, never fatal: a full disk or an unwritable directory
+    /// must not take the whole TUI down over a convenience file (draft I4).
+    pub fn persist_draft(&mut self) {
+        self.persist_draft_in(&crate::tui::draft::drafts_dir());
+    }
+
+    /// [`App::persist_draft`] against a caller-chosen directory (tests).
+    pub fn persist_draft_in(&mut self, dir: &std::path::Path) {
+        if self.input == self.last_saved_draft {
+            return;
+        }
+        match crate::tui::draft::save_in(dir, &self.draft_key(), &self.input) {
+            Ok(()) => self.last_saved_draft = self.input.clone(),
+            Err(e) => tracing::warn!("draft: {e}"),
+        }
+    }
+
+    /// Put a stored draft back into the composer (startup, session switch).
+    ///
+    /// Returns whether a draft was restored, so the caller can fold a note
+    /// into its own status message. A malformed draft file is reported through
+    /// `notice` (sticky) and yields an empty composer: losing the draft is
+    /// better than blocking the app, but the user must hear about it.
+    pub fn restore_draft(&mut self, session: Option<&str>) -> bool {
+        self.restore_draft_in(&crate::tui::draft::drafts_dir(), session)
+    }
+
+    /// [`App::restore_draft`] against a caller-chosen directory (tests).
+    pub fn restore_draft_in(&mut self, dir: &std::path::Path, session: Option<&str>) -> bool {
+        let key = session
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| crate::tui::draft::UNASSIGNED.to_string());
+        self.input.clear();
+        self.last_saved_draft.clear();
+        match crate::tui::draft::load_in(dir, &key) {
+            Ok(Some(text)) => {
+                self.input = text;
+                self.last_saved_draft = self.input.clone();
+                true
+            }
+            Ok(None) => false,
+            Err(e) => {
+                self.set_notice(format!("Draft restore failed: {e}"));
+                false
+            }
+        }
+    }
+
     fn ensure_session(&mut self, first_message: &str) -> Option<String> {
         if let Some(id) = &self.session_id {
             return Some(id.clone());
@@ -1669,6 +2277,11 @@ impl App {
             Ok(id) => {
                 self.session_title = title;
                 self.session_id = Some(id.clone());
+                // v5.3.1: a mode switched on before the first message belongs
+                // to the new conversation, so the row starts with it.
+                if let Some(store) = self.store.as_ref() {
+                    let _ = store.set_session_cruise(&id, self.cruise_on());
+                }
                 Some(id)
             }
             Err(e) => {
@@ -1714,10 +2327,19 @@ impl App {
     /// the `Resume` is what the model continues from. Restoring only the first
     /// half is how `/load` used to look right and behave wrong.
     pub fn open_session(&mut self, id: &str) {
+        // T12: the draft typed so far belongs to the conversation we are
+        // leaving; put it on disk before the switch, then read the target
+        // conversation's own draft back.
+        self.persist_draft();
         let Some(store) = self.store.as_ref() else {
             self.status = "Session store unavailable".to_string();
             return;
         };
+        // v5.3.1: read the persisted Cruise Mode state now, while the store
+        // borrow is the only one alive; it is applied to the screen further
+        // down, after the transcript has been rebuilt.
+        let cruise_on = store.session_cruise(id);
+        let cruise_chain = store.cruise_chain(id);
         let rows = store.messages(id);
         let title = store
             .list()
@@ -1801,13 +2423,81 @@ impl App {
         }
         self.session_id = Some(id.to_string());
         self.session_title = title;
+        // v5.3.1: the conversation's Cruise Mode state is persisted, so
+        // reopening the conversation restores the mode it was left in, its
+        // paused chain (with the reason and counters) and the last stop note.
+        self.cruise_flag.store(cruise_on, Ordering::SeqCst);
+        self.cruise_paused_flag.store(false, Ordering::SeqCst);
+        self.cruise_paused = false;
+        self.cruise_round = 0;
+        self.cruise_tokens_used = 0;
+        self.cruise_elapsed_ms = 0;
+        self.cruise_stop_reason = None;
+        self.cruise_note = None;
         self.rebuild_activity_blocks();
+        let mut restored_note: Option<String> = None;
+        if cruise_on {
+            if let Some(mut rec) = cruise_chain {
+                self.cruise_round = rec.guard.continuations;
+                self.cruise_tokens_used = rec.guard.tokens_used;
+                self.cruise_elapsed_ms = rec.guard.elapsed_ms;
+                match rec.state {
+                    close_core::cruise::CruiseChainState::Running => {
+                        // The process ended before the chain finished: recover as
+                        // paused instead of auto-continuing after a crash.
+                        let reason = close_core::cruise::CruiseStopReason::Interrupted;
+                        let note = reason.note();
+                        rec.state = close_core::cruise::CruiseChainState::Paused;
+                        rec.stop_reason = Some(reason);
+                        rec.note = note.clone();
+                        self.cruise_paused = true;
+                        self.cruise_paused_flag.store(true, Ordering::SeqCst);
+                        self.cruise_stop_reason = Some(reason.as_wire().to_string());
+                        self.cruise_note = Some(note.clone());
+                        if let Some(store) = self.store.as_ref() {
+                            let _ = store.save_cruise_chain(id, &rec);
+                        }
+                        restored_note = Some(note);
+                    }
+                    close_core::cruise::CruiseChainState::Paused => {
+                        let note = if rec.note.trim().is_empty() {
+                            rec.stop_reason
+                                .map(|r| r.note())
+                                .unwrap_or_else(|| "Cruise paused.".to_string())
+                        } else {
+                            rec.note.clone()
+                        };
+                        self.cruise_paused = true;
+                        self.cruise_paused_flag.store(true, Ordering::SeqCst);
+                        self.cruise_stop_reason = rec.stop_reason.map(|r| r.as_wire().to_string());
+                        self.cruise_note = Some(note.clone());
+                        restored_note = Some(note);
+                    }
+                    close_core::cruise::CruiseChainState::Idle => {
+                        if !rec.note.trim().is_empty() {
+                            self.cruise_note = Some(rec.note.clone());
+                            restored_note = Some(rec.note.clone());
+                        }
+                    }
+                }
+            }
+        }
         let _ = self.to_agent.send(UserInput::Session(id.to_string()));
         let _ = self.to_agent.send(UserInput::Resume(Resume { turns, summaries }));
         self.follow_tail = true;
         self.chat_scroll = 0;
         self.mode = Mode::Normal;
+        let restored = self.restore_draft(Some(id));
+        self.status = format!(
+            "Opened '{}' · {} message(s){}",
+            self.session_title,
+            rows.len(),
+            if restored { " · draft restored" } else { "" }
+        );
         self.status = format!("Opened '{}' · {} message(s)", self.session_title, rows.len());
+        if let Some(note) = restored_note {
+            self.push_system(note);
+        }
     }
 
     /// Start a fresh conversation: clear the screen *and* the worker's history,
@@ -1832,11 +2522,29 @@ impl App {
         self.todo_scroll = 0;
         self.session_id = None;
         self.session_title.clear();
+        // v5.3.1: a fresh conversation starts without Cruise. The mode is
+        // per conversation, so it does not leak from the previous one.
+        self.cruise_flag.store(false, Ordering::SeqCst);
+        self.cruise_paused_flag.store(false, Ordering::SeqCst);
+        self.cruise_paused = false;
+        self.cruise_round = 0;
+        self.cruise_tokens_used = 0;
+        self.cruise_elapsed_ms = 0;
+        self.cruise_stop_reason = None;
+        self.cruise_note = None;
         let _ = self.to_agent.send(UserInput::Session(String::new()));
         let _ = self.to_agent.send(UserInput::Resume(Resume::default()));
         self.follow_tail = true;
         self.chat_scroll = 0;
-        self.status = "New conversation".to_string();
+        // T12: what was typed belongs to the closed conversation; the fresh
+        // one starts with whatever was saved in the unassigned slot.
+        self.persist_draft();
+        let restored = self.restore_draft(None);
+        self.status = if restored {
+            "New conversation · draft restored".to_string()
+        } else {
+            "New conversation".to_string()
+        };
     }
 
     /// Delete the row the picker has selected.
@@ -2100,7 +2808,7 @@ impl App {
     /// command instead of failing silently.
     pub fn handle_command(&mut self, line: &str) -> bool {
         // v3.1.1: accept full-width slash/letters/space from a Chinese IME, so
-        // `／help` reaches the same command as `/help`.
+        // a full-width slash before `help` reaches the same command as `/help`.
         let normalized = normalize_fullwidth(line.trim());
         let (raw_cmd, rest) = match normalized.split_once(' ') {
             Some((c, r)) => (c, r.trim()),
@@ -2122,6 +2830,61 @@ impl App {
             "stop" => {
                 self.stop_current_task();
             }
+            // v5.3.1: Cruise Mode. `/cruise` toggles it; `/cruise on` and
+            // `/cruise off` set it. Switching it off is a stop gesture: the
+            // round in flight is cancelled and no further round starts.
+            "cruise" => {
+                let arg = rest.trim().to_ascii_lowercase();
+                match arg.as_str() {
+                    // No argument toggles the mode, like /plan.
+                    "" => {
+                        if self.cruise_on() {
+                            if self.turn_started.is_some() && !self.cancel_requested {
+                                self.stop_current_task();
+                            }
+                            self.set_cruise(false);
+                        } else {
+                            self.set_cruise(true);
+                        }
+                    }
+                    "on" | "true" | "1" => {
+                        if !self.cruise_on() {
+                            self.set_cruise(true);
+                        } else if self.cruise_paused {
+                            self.status = "Cruise Mode is already on (paused) - use /cruise resume to continue or /cruise off to disable.".to_string();
+                        } else {
+                            self.status = "Cruise Mode is already on.".to_string();
+                        }
+                    }
+                    "off" | "false" | "0" => {
+                        if self.turn_started.is_some() && !self.cancel_requested {
+                            self.stop_current_task();
+                        }
+                        self.set_cruise(false);
+                    }
+                    "pause" => self.pause_cruise(),
+                    "resume" => self.resume_cruise(),
+                    "status" => {
+                        let lines = self.cruise_status_lines();
+                        self.push_system(lines.join("\n"));
+                        self.status = format!(
+                            "Cruise Mode: {}",
+                            if !self.cruise_on() {
+                                "off"
+                            } else if self.cruise_paused {
+                                "paused"
+                            } else {
+                                "on"
+                            }
+                        );
+                    }
+                    other => {
+                        self.status = format!(
+                            "usage: /cruise [on|off|pause|resume|status] (got '{other}')"
+                        );
+                    }
+                }
+            }
             "automation" => {
                 self.open_automation();
             }
@@ -2136,10 +2899,14 @@ impl App {
                     close_core::atelier::mission_cards().len()
                 );
             }
+            "language" => {
+                self.cmd_language(rest);
+            }
             "config" => {
                 let cfg = close_core::config::Config::load_user_config()
                     .unwrap_or_else(|_| close_core::config::Config::default());
-                let pairs = crate::parity::settings_pairs(&cfg);
+                // T08: /config obeys the same /reveal toggle as the transcript.
+                let pairs = crate::parity::settings_pairs_with(&cfg, self.reveal_secrets);
                 let lines = crate::tui::gui_panels::config_lines(&pairs, self.output_width());
                 self.push_system(crate::tui::gui_panels::block(&lines));
                 self.status = format!(
@@ -2148,10 +2915,21 @@ impl App {
                 );
             }
             "panels" => {
-                let lines = crate::tui::gui_panels::panels_lines();
-                self.push_system(crate::tui::gui_panels::block(&lines));
-                self.status = "Panels: where each desktop panel lives here".to_string();
+                // v5.3.1: the panel map became a list the user can walk and
+                // open. The desktop app opens its panels from a command
+                // palette; the terminal now opens them from the same kind of
+                // list, and `/panels map` still prints the whole table.
+                if rest.trim() == "map" {
+                    let lines = crate::tui::gui_panels::panels_lines();
+                    self.push_system(crate::tui::gui_panels::block(&lines));
+                    self.status = "Panels: where each desktop panel lives here".to_string();
+                } else {
+                    self.open_panels();
+                }
             }
+            "models" => self.cmd_models(rest),
+            "copy" => self.cmd_copy(rest),
+            "archive" => self.cmd_archive(rest),
             "clear" => {
                 self.messages.clear();
                 self.tool_log.clear();
@@ -2279,6 +3057,14 @@ impl App {
                         self.status = format!("Switching model to '{}'...", rest);
                         self.provider_id = rest.to_string();
                         let _ = self.to_agent.send(UserInput::Model(rest.to_string()));
+                        // v5.3.1: the desktop app remembers the profile it
+                        // switched to (POST /api/profile/active writes
+                        // `[model] active_profile`). The terminal switched
+                        // the provider for this process only, so the next
+                        // start went back to whatever config.toml said.
+                        if cfg.profiles.iter().any(|p| p.name == rest) {
+                            self.remember_active_profile(rest);
+                        }
                     }
                 }
             }
@@ -2343,6 +3129,7 @@ impl App {
                     }
                 }
             }
+            "reveal" => self.cmd_reveal(),
             "plan" => self.cmd_plan(rest),
             "history" => self.cmd_history(rest),
             "search" => self.cmd_search(rest),
@@ -2386,6 +3173,7 @@ impl App {
             "jobs" => self.cmd_jobs(rest),
             "export" => self.cmd_export(rest),
             "workspace" => self.cmd_workspace(),
+            "worktree" | "wt" => self.cmd_worktree(rest),
             "mcp" => self.cmd_mcp(),
             "allowlist" => self.cmd_allowlist(),
             "usage" => self.cmd_usage(),
@@ -2432,6 +3220,168 @@ impl App {
             }
         }
         true
+    }
+
+
+    /// v5.3.1: /language - view, export, import, enable or reset the display
+    /// dictionary. Uses the same store and schema as `close lang` and the GUI
+    /// settings (docs/i18n.md); changes apply immediately without a restart.
+    fn cmd_language(&mut self, rest: &str) {
+        use close_cli::i18n::{self, Lang};
+        let lang = Lang::En;
+        let mut parts = rest.split_whitespace();
+        let action = parts.next().unwrap_or("status");
+        let usage = i18n::t(lang, "lang.usage");
+        match action {
+            "status" => {
+                let st = i18n::current_status();
+                let mut lines = vec![i18n::t(lang, "lang.title")];
+                let source = match st.source.as_str() {
+                    "env" => i18n::t(lang, "lang.source.env"),
+                    "active" => i18n::t(lang, "lang.source.active"),
+                    _ => i18n::t(lang, "lang.source.builtin"),
+                };
+                lines.push(format!(
+                    "  {}",
+                    i18n::tf(
+                        lang,
+                        "lang.current",
+                        &[
+                            ("name", &st.name),
+                            ("locale", &st.locale),
+                            ("source", &source),
+                            ("keys", &st.keys.to_string()),
+                        ],
+                    )
+                ));
+                if let Some(path) = &st.path {
+                    lines.push(format!("  path: {path}"));
+                }
+                lines.push(format!("  {}", i18n::tf(lang, "lang.dir", &[("dir", &st.dir)])));
+                if st.installed.is_empty() {
+                    lines.push(format!("  {}", i18n::t(lang, "lang.none")));
+                } else {
+                    lines.push(format!("  {}", i18n::t(lang, "lang.installed")));
+                    for item in &st.installed {
+                        lines.push(format!(
+                            "    {} ({}, {} keys)",
+                            item.name, item.locale, item.keys
+                        ));
+                    }
+                }
+                if let Some(err) = &st.error {
+                    lines.push(format!(
+                        "  {}",
+                        i18n::tf(lang, "lang.error", &[("error", err)])
+                    ));
+                }
+                self.push_system(lines.join("\n"));
+                self.status = format!("Language: {} ({} keys)", st.name, st.keys);
+            }
+            "list" => {
+                let st = i18n::current_status();
+                let mut lines = Vec::new();
+                if st.installed.is_empty() {
+                    lines.push(i18n::tf(lang, "lang.listEmpty", &[("dir", &st.dir)]));
+                } else {
+                    lines.push(i18n::t(lang, "lang.installed"));
+                    for item in &st.installed {
+                        lines.push(format!(
+                            "  {} ({}, {} keys)",
+                            item.name, item.locale, item.keys
+                        ));
+                    }
+                }
+                self.push_system(lines.join("\n"));
+                self.status = format!("Language: {} installed dictionary(ies)", st.installed.len());
+            }
+            "export" => match parts.next() {
+                Some(path) => {
+                    let p = std::path::Path::new(path);
+                    if let Some(parent) = p.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            if let Err(e) = std::fs::create_dir_all(parent) {
+                                self.status = format!("Export failed: {e}");
+                                return;
+                            }
+                        }
+                    }
+                    match std::fs::write(p, i18n::builtin_dictionary_json()) {
+                        Ok(()) => {
+                            self.status = i18n::tf(lang, "lang.exported", &[("path", path)]);
+                        }
+                        Err(e) => self.status = format!("Export failed: {e}"),
+                    }
+                }
+                None => {
+                    self.push_system(i18n::builtin_dictionary_json().to_string());
+                    self.status = "Language: exported the English dictionary to the transcript".to_string();
+                }
+            },
+            "import" => {
+                let Some(file) = parts.next() else {
+                    self.status = usage;
+                    return;
+                };
+                let name = parts.next();
+                match close_core::i18n::import_file(std::path::Path::new(file), name, true) {
+                    Ok(dict) => {
+                        i18n::reload();
+                        let display = name.map(str::to_string).unwrap_or_else(|| {
+                            std::path::Path::new(file)
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("dictionary")
+                                .trim_end_matches(".json")
+                                .to_string()
+                        });
+                        let msg = i18n::tf(
+                            lang,
+                            "lang.imported",
+                            &[
+                                ("name", &display),
+                                ("keys", &dict.strings.len().to_string()),
+                                ("active", " and enabled"),
+                            ],
+                        );
+                        self.push_system(msg);
+                        self.status = i18n::tf(lang, "lang.activated", &[("name", &display)]);
+                    }
+                    Err(e) => {
+                        self.status = format!("Import failed: {e}");
+                    }
+                }
+            }
+            "use" => {
+                let Some(spec) = parts.next() else {
+                    self.status = usage;
+                    return;
+                };
+                match close_core::i18n::use_name_or_file(spec) {
+                    Ok(name) => {
+                        i18n::reload();
+                        let msg = i18n::tf(lang, "lang.activated", &[("name", &name)]);
+                        self.push_system(msg.clone());
+                        self.status = msg;
+                    }
+                    Err(e) => {
+                        self.status = format!("Language: {e}");
+                    }
+                }
+            }
+            "reset" => match close_core::i18n::reset() {
+                Ok(()) => {
+                    i18n::reload();
+                    let msg = i18n::t(lang, "lang.reset");
+                    self.push_system(msg.clone());
+                    self.status = msg;
+                }
+                Err(e) => self.status = format!("Reset failed: {e}"),
+            },
+            other => {
+                self.status = i18n::tf(lang, "lang.badArgs", &[("action", other), ("usage", &usage)]);
+            }
+        }
     }
 
     fn cmd_provider(&mut self, rest: &str) {
@@ -2564,6 +3514,231 @@ impl App {
         self.status = format!("history: {} message(s)", total);
     }
 
+    /// Re-read the profile/provider ids the model row offers.
+    ///
+    /// v5.3.1: after a profile is added, changed or removed the settings
+    /// sheet must show the new list, not the one that was there when the
+    /// terminal started.
+    fn refresh_model_choices(&mut self) {
+        let cfg = close_core::config::Config::load_user_config()
+            .unwrap_or_else(|_| close_core::config::Config::default());
+        self.model_choices = crate::tui::model_choices_for_config(&cfg);
+    }
+
+    /// Open the panel palette.
+    ///
+    /// v5.3.1: `/panels` used to print a table and stop. The desktop app
+    /// opens its panels from a palette; the terminal now opens them from a
+    /// list the user walks with j/k and opens with Enter.
+    fn open_panels(&mut self) {
+        let rows = crate::tui::gui_panels::panel_entries()
+            .into_iter()
+            .map(|e| crate::tui::panels::ListRow {
+                id: e.panel.to_string(),
+                label: e.panel.to_string(),
+                detail: e.commands.to_string(),
+            })
+            .collect();
+        self.panels = crate::tui::panels::ListPicker::new(rows);
+        self.mode = Mode::Panels;
+        self.status = format!("Panels: {} entries — Enter opens, Esc closes", self.panels.rows.len());
+    }
+
+    /// Run the command the selected panel row points at.
+    fn open_selected_panel(&mut self) {
+        let Some(entry) = crate::tui::gui_panels::panel_entries()
+            .into_iter()
+            .find(|e| e.panel == self.panels.selected().map(|r| r.id.as_str()).unwrap_or(""))
+        else {
+            self.mode = Mode::Normal;
+            return;
+        };
+        match entry.runnable {
+            Some(command) => {
+                self.mode = Mode::Normal;
+                let _ = self.handle_command(command);
+            }
+            None => {
+                self.status = format!("{}: only in the app — {}", entry.panel, entry.commands);
+            }
+        }
+    }
+
+    /// Remember the profile the user just switched to.
+    ///
+    /// v5.3.1: without this the choice was lost at the next start of the
+    /// terminal, while the desktop app remembered it. A failure to write is
+    /// reported, never swallowed.
+    fn remember_active_profile(&mut self, name: &str) {
+        match crate::parity::persist_active_profile(name) {
+            Ok(true) => {
+                self.status = format!("Switched to '{name}' and saved it to config.toml");
+            }
+            Ok(false) => {}
+            Err(e) => {
+                self.set_toast(format!(
+                    "Switched to '{name}', but config.toml could not be updated: {e}"
+                ));
+            }
+        }
+    }
+    /// `/models` — the terminal's model sheet.
+    ///
+    /// v5.3.1: the terminal could SWITCH a model but never ADD or EDIT one,
+    /// so a model whose endpoint or window was wrong had to be fixed in the
+    /// desktop app or by hand in `config.toml`. The desktop app's model sheet
+    /// is a form; a terminal form is a command with arguments, and the two
+    /// write the same file through the same helpers.
+    fn cmd_models(&mut self, rest: &str) {
+        let cfg = close_core::config::Config::load_user_config()
+            .unwrap_or_else(|_| close_core::config::Config::default());
+        let mut parts = rest.split_whitespace();
+        let sub = parts.next().unwrap_or("").to_string();
+        match sub.as_str() {
+            "" | "list" | "ls" => {
+                let lines = crate::parity::profile_lines(&cfg);
+                let mut out = Vec::new();
+                if lines.is_empty() {
+                    out.push("No model profiles are configured yet.".to_string());
+                } else {
+                    out.push("Model profiles:".to_string());
+                    for l in &lines {
+                        out.push(format!("  {l}"));
+                    }
+                }
+                out.push(String::new());
+                out.push(crate::tui::model_config::HELP.to_string());
+                self.push_system(out.join("\n"));
+                self.status = format!("models: {} profile(s)", cfg.profiles.len());
+            }
+            "add" => {
+                let args: Vec<&str> = parts.collect();
+                let name = args.first().copied().unwrap_or("");
+                let base_url = args.get(1).copied().unwrap_or("");
+                let api_key = args.get(2).copied().unwrap_or("");
+                let model = args.get(3).copied().unwrap_or("");
+                let window = args.get(4).and_then(|w| w.parse::<u64>().ok());
+                match crate::parity::add_profile(name, base_url, api_key, model, window) {
+                    Ok(msg) => {
+                        self.status = msg.clone();
+                        self.refresh_model_choices();
+                    }
+                    Err(e) => self.set_toast(format!("{e}")),
+                }
+            }
+            "set" | "edit" => {
+                let args: Vec<&str> = parts.collect();
+                let name = args.first().copied().unwrap_or("");
+                let field = args.get(1).copied().unwrap_or("");
+                let value = args.get(2).copied().unwrap_or("");
+                match crate::parity::set_profile_field(name, field, value) {
+                    Ok(msg) => {
+                        self.status = format!("{name}: {msg}");
+                        self.refresh_model_choices();
+                    }
+                    Err(e) => self.set_toast(format!("{e}")),
+                }
+            }
+            "remove" | "rm" | "delete" => {
+                let name = parts.next().unwrap_or("");
+                match crate::parity::remove_profile(name) {
+                    Ok(msg) => {
+                        self.status = msg.clone();
+                        self.refresh_model_choices();
+                    }
+                    Err(e) => self.set_toast(format!("{e}")),
+                }
+            }
+            "use" | "switch" => {
+                let name = parts.next().unwrap_or("");
+                if name.is_empty() {
+                    self.set_toast("usage: /models use <profile>");
+                    return;
+                }
+                if !cfg.profiles.iter().any(|p| p.name == name) {
+                    self.set_toast(format!("no profile named '{name}'"));
+                    return;
+                }
+                self.status = format!("Switching model to '{name}'...");
+                self.provider_id = name.to_string();
+                let _ = self.to_agent.send(UserInput::Model(name.to_string()));
+                self.remember_active_profile(name);
+            }
+            other => {
+                self.set_toast(format!("unknown /models subcommand '{other}'"));
+            }
+        }
+    }
+
+    /// `/copy` — put text on the system clipboard.
+    ///
+    /// v5.3.1: the desktop app copies with the browser clipboard API; a
+    /// terminal asks the emulator with OSC 52. `/copy` copies the last
+    /// answer, `/copy <n>` the n-th message of this conversation.
+    fn cmd_copy(&mut self, rest: &str) {
+        let wanted = rest.trim();
+        let text = if wanted.is_empty() {
+            self.messages
+                .iter()
+                .rev()
+                .find(|m| m.role == MessageRole::Assistant && !m.content.trim().is_empty())
+                .map(|m| m.content.clone())
+        } else {
+            match wanted.parse::<usize>() {
+                Ok(n) if n >= 1 => self.messages.get(n - 1).map(|m| m.content.clone()),
+                Ok(_) => None,
+                Err(_) => None,
+            }
+        };
+        let Some(text) = text else {
+            self.set_toast(if wanted.is_empty() {
+                "Nothing to copy yet — this conversation has no answer".to_string()
+            } else {
+                format!("no message number {wanted}")
+            });
+            return;
+        };
+        match crate::tui::clipboard::copy_to_clipboard(&text) {
+            Ok(_) => {
+                self.status = format!("Copied {} character(s) to the clipboard", text.chars().count());
+            }
+            Err(e) => self.set_toast(format!("Copy failed: {e}")),
+        }
+    }
+
+    /// `/archive` — archive or unarchive this conversation.
+    ///
+    /// v5.3.1: the desktop app can archive a conversation and bring it back;
+    /// the terminal could only delete one. Archiving is the same row in the
+    /// same database, so both front ends see it.
+    fn cmd_archive(&mut self, rest: &str) {
+        let Some(id) = self.session_id.clone() else {
+            self.set_toast("No conversation to archive yet — send a message first".to_string());
+            return;
+        };
+        let Some(store) = self.store.as_ref() else {
+            self.set_toast("Session store unavailable".to_string());
+            return;
+        };
+        let archived = match rest.trim().to_ascii_lowercase().as_str() {
+            "" | "on" | "true" | "archive" => true,
+            "off" | "false" | "unarchive" => false,
+            other => {
+                self.set_toast(format!("usage: /archive [on|off] (got '{other}')"));
+                return;
+            }
+        };
+        match store.set_archived(&id, archived) {
+            Ok(()) => {
+                self.status = if archived {
+                    format!("Archived conversation {id}")
+                } else {
+                    format!("Unarchived conversation {id}")
+                };
+            }
+            Err(e) => self.set_toast(format!("Archive failed: {e}")),
+        }
+    }
     fn cmd_search(&mut self, rest: &str) {
         let query = rest.trim();
         if query.is_empty() {
@@ -2889,6 +4064,83 @@ impl App {
         }
     }
 
+    /// v5.3.1: `/worktree` - the user-visible git worktree of THIS
+    /// conversation. Without an argument it reports where the session's tools
+    /// resolve their paths; `enter <name>` creates (or reuses) a worktree in
+    /// the Close pool and moves the session into it; `exit` moves the session
+    /// back to the checkout it came from and reports what changed in the
+    /// worktree. Nothing here is ever merged automatically.
+    fn cmd_worktree(&mut self, rest: &str) {
+        let session = self.session_id.clone().unwrap_or_default();
+        let (verb, arg) = match rest.split_once(char::is_whitespace) {
+            Some((v, tail)) => (v.trim().to_ascii_lowercase(), tail.trim().to_string()),
+            None => (rest.trim().to_ascii_lowercase(), String::new()),
+        };
+        match verb.as_str() {
+            "" => match close_core::session_worktree::current(&session) {
+                Some(wt) => {
+                    self.push_system(format!(
+                        "Worktree\n  path: {}\n  branch: {}\n  repository: {}\n  the session's tools work inside this worktree; /worktree exit returns to {}",
+                        wt.path.display(),
+                        wt.branch,
+                        wt.repo.display(),
+                        wt.base_dir.display(),
+                    ));
+                    self.status = format!("worktree: {}", wt.path.display());
+                }
+                None => {
+                    self.push_system(
+                        "Worktree\n  this conversation is not in a worktree.\n  /worktree enter <name> creates one (or reuses it) and moves the session's tools inside; nothing is ever merged automatically.".to_string(),
+                    );
+                    self.status = "not in a worktree".to_string();
+                }
+            },
+            "enter" => {
+                if arg.is_empty() {
+                    self.status = "usage: /worktree enter <name>".to_string();
+                    return;
+                }
+                let base = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+                match close_core::session_worktree::enter(&session, &base, &arg, "", "") {
+                    Ok(wt) => {
+                        self.push_system(format!(
+                            "Entered the worktree.\n  path: {}\n  branch: {}\n  the session's tools now work inside this worktree; /worktree exit returns to {}\n  nothing is merged automatically.",
+                            wt.path.display(),
+                            wt.branch,
+                            wt.base_dir.display(),
+                        ));
+                        self.status = format!("worktree: {}", wt.path.display());
+                    }
+                    Err(e) => {
+                        self.status = format!("/worktree enter: {e}");
+                    }
+                }
+            }
+            "exit" => match close_core::session_worktree::leave(&session) {
+                Some(wt) => {
+                    let diff = close_core::session_worktree::diff_summary(&wt);
+                    self.push_system(format!(
+                        "Left the worktree.\n  path: {} (kept on disk)\n  branch: {}\n  changed while inside: {} files, +{}-{}\n  merging is a separate, explicit act.",
+                        wt.path.display(),
+                        wt.branch,
+                        diff.files,
+                        diff.insertions,
+                        diff.deletions,
+                    ));
+                    self.status = format!("left worktree {}", wt.path.display());
+                }
+                None => {
+                    self.status = "not in a worktree".to_string();
+                }
+            },
+            other => {
+                self.status = format!(
+                    "unknown /worktree verb '{other}': use /worktree, /worktree enter <name> or /worktree exit"
+                );
+            }
+        }
+    }
+
     fn cmd_workspace(&mut self) {
         let cfg = close_core::config::Config::load_auto();
         let cwd = std::env::current_dir()
@@ -2934,6 +4186,9 @@ impl App {
                     .clone()
                     .or_else(|| entry.command.clone())
                     .unwrap_or_default();
+                // T08: a URL may carry a password; the MCP list is drawn like
+                // the rest of the transcript, masked unless revealed.
+                let how = self.shown(&how).to_string();
                 Some(format!(
                     "- {name} [{}] {how}",
                     if entry.enabled { "enabled" } else { "disabled" }
@@ -2947,6 +4202,26 @@ impl App {
             lines.join("\n")
         ));
         self.status = format!("mcp: {} server(s)", cfg.servers.len());
+    }
+
+    /// T08: toggle credential masking in the transcript.
+    fn cmd_reveal(&mut self) {
+        self.reveal_secrets = !self.reveal_secrets;
+        self.status = if self.reveal_secrets {
+            "Secrets revealed - /reveal hides them again".to_string()
+        } else {
+            "Secrets masked".to_string()
+        };
+    }
+
+    /// T08: the display copy of a transcript text. The stored message and
+    /// everything sent to the model stay untouched; only the drawing is masked.
+    pub fn shown<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.reveal_secrets {
+            std::borrow::Cow::Borrowed(text)
+        } else {
+            std::borrow::Cow::Owned(close_core::secret_mask::mask(text))
+        }
     }
 
     fn cmd_allowlist(&mut self) {
@@ -3399,6 +4674,20 @@ impl App {
             return false;
         }
 
+        // The panel palette: walk it with j/k, open a panel with Enter.
+        if self.mode == Mode::Panels {
+            match key.code {
+                KeyCode::Up | KeyCode::Char('k') => self.panels.move_up(),
+                KeyCode::Down | KeyCode::Char('j') => self.panels.move_down(),
+                KeyCode::Enter => self.open_selected_panel(),
+                KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
+                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.mode = Mode::Normal
+                }
+                _ => {}
+            }
+            return false;
+        }
         if self.mode == Mode::Automation {
             match key.code {
                 KeyCode::Up | KeyCode::Char('k') => {
@@ -3491,24 +4780,40 @@ impl App {
                 return false;
             };
             let id = view.approval_id.clone();
-            let decision = match key.code {
+            // v5.3.1 (T07): Enter answers like `y`; `a` also ticks the
+            // remember box the GUI card carries. `a` stores the choice for
+            // THIS command (or this tool, when the call has no command), so
+            // the same build does not interrupt eight times — and the gate
+            // still runs every other safety layer, remembered or not.
+            let (decision, remember) = match key.code {
+                KeyCode::Enter => (Some(close_core::approval::Decision::Approve), false),
                 KeyCode::Char(c) if normalize_fullwidth_char(c).eq_ignore_ascii_case(&'y') => {
-                    Some(close_core::approval::Decision::Approve)
+                    (Some(close_core::approval::Decision::Approve), false)
                 }
                 KeyCode::Char(c) if normalize_fullwidth_char(c).eq_ignore_ascii_case(&'n') => {
-                    Some(close_core::approval::Decision::Deny)
+                    (Some(close_core::approval::Decision::Deny), false)
                 }
-                KeyCode::Esc => Some(close_core::approval::Decision::Deny),
+                KeyCode::Char(c) if normalize_fullwidth_char(c).eq_ignore_ascii_case(&'a') => {
+                    (Some(close_core::approval::Decision::Approve), true)
+                }
+                KeyCode::Esc => (Some(close_core::approval::Decision::Deny), false),
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    Some(close_core::approval::Decision::Cancelled)
+                    (Some(close_core::approval::Decision::Cancelled), false)
                 }
-                _ => None,
+                _ => (None, false),
             };
             if let Some(d) = decision {
                 // Resolve is global and one-shot: the waiting call is the only
                 // consumer, and a decision nobody awaits must not look applied.
-                match close_core::approval::resolve(&id, d) {
-                    Ok(()) => self.status = approval_receipt(self.lang, d).to_string(),
+                let outcome = close_core::approval::resolve_with_remember(&id, d, remember);
+                match outcome {
+                    Ok(()) => {
+                        self.status = if remember {
+                            format!("{} · remembered", approval_receipt(self.lang, d))
+                        } else {
+                            approval_receipt(self.lang, d).to_string()
+                        };
+                    }
                     Err(e) => self.status = format!("approval: {e:?}"),
                 }
                 self.approval = None;
@@ -3718,7 +5023,7 @@ fn parse_narration_row(rest: &str) -> (String, Option<String>) {
     (t.to_string(), None)
 }
 
-fn approval_receipt(lang: close_cli::i18n::Lang, d: close_core::approval::Decision) -> &'static str {
+fn approval_receipt(lang: close_cli::i18n::Lang, d: close_core::approval::Decision) -> String {
     use close_core::approval::Decision;
     let key = match d {
         Decision::Approve => "tui.approval.approved_running",
@@ -3848,6 +5153,10 @@ pub fn run_event_loop<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> 
 
                 if !event::poll(Duration::from_millis(50))? {
                     app.spin = app.spin.wrapping_add(1);
+                    // T12: an idle tick is the moment to catch the draft up on
+                    // disk — at most ~20 small writes a second, and a crash
+                    // between keystrokes loses at most one tick of typing.
+                    app.persist_draft();
                     if INTERRUPTED.swap(false, Ordering::SeqCst) {
                         break;
                     }
@@ -3858,7 +5167,22 @@ pub fn run_event_loop<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> 
                     // v3.1.1: normalize CRLF/CR to LF so a Windows clipboard
                     // paste is one clean multi-line draft, not lines ending in
                     // a literal \r that renders and reaches the model.
-                    Event::Paste(text) => app.input.push_str(&normalize_paste(&text)),
+                    // A paste of a file path becomes an @reference (the
+                    // desktop app's dropped file); any other paste is text.
+                    Event::Paste(text) => app.input.push_str(&pasted_text_to_insert(&text)),
+                    // v5.3.1: the mouse wheel scrolls the transcript, the way
+                    // it does in every other terminal. Without mouse capture
+                    // the terminal eats the wheel and the transcript can
+                    // only be scrolled from the keyboard.
+                    Event::Mouse(m) => match m.kind {
+                        crossterm::event::MouseEventKind::ScrollUp => {
+                            app.chat_scroll = app.chat_scroll.saturating_add(3)
+                        }
+                        crossterm::event::MouseEventKind::ScrollDown => {
+                            app.chat_scroll = app.chat_scroll.saturating_sub(3)
+                        }
+                        _ => {}
+                    },
                     // v4.3.1: reflow immediately when the window is resized.
                     Event::Resize(w, h) => app.on_resize(w, h),
                     Event::Key(k) => match (k.code, k.modifiers) {
@@ -3899,6 +5223,9 @@ pub fn run_event_loop<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> 
                         (KeyCode::Tab, _) => {
                             if let Some(done) = crate::tui::commands::next_completion(&app.input) {
                                 app.input = done;
+                            } else {
+                                // T09: complete an @session:<id> mention.
+                                app.complete_mention();
                             }
                         }
                         (KeyCode::Backspace, _) => {
@@ -3916,6 +5243,10 @@ pub fn run_event_loop<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> 
             }
             terminal.hide_cursor()?;
             if yielded {
+                // T12: a card just took the keyboard with the draft still in
+                // the composer. The in-process hand-back keeps it in `input`;
+                // the disk copy is the one that survives a crash mid-card.
+                app.persist_draft();
                 continue;
             }
             app.mode = Mode::Normal;
@@ -3925,6 +5256,9 @@ pub fn run_event_loop<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> 
                 // Ctrl-C or EOF: back to Normal, nothing submitted.
                 app.pending_slash = false;
                 app.input.clear();
+                // T12: the draft the user just cancelled must not come back
+                // after a restart, so the stored copy goes away with it.
+                app.persist_draft();
                 app.status = "Cancelled".to_string();
                 continue;
             };
@@ -3948,6 +5282,9 @@ pub fn run_event_loop<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> 
                 let expanded = app.expand_refs(&line);
                 app.submit_with(&expanded);
             }
+            // T12: the draft was just sent or run as a command; the stored
+            // copy must not resurrect it in the next run.
+            app.persist_draft();
             continue;
         }
 
@@ -4149,6 +5486,87 @@ mod tests {
     use crossterm::event::KeyEvent;
     use std::sync::mpsc::channel;
 
+    /// v5.3.1: one fake worktree state for the in-memory worktree tests. No
+    /// git, no filesystem: only the session->worktree pointer matters here
+    /// (the real enter path is covered by the core tests and the CLI
+    /// integration test).
+    fn fake_worktree(session: &str, name: &str) -> close_core::session_worktree::WorktreeSession {
+        close_core::session_worktree::WorktreeSession {
+            session_id: session.to_string(),
+            repo: std::path::PathBuf::from("/tmp/repo"),
+            branch: format!("close/wt/{name}"),
+            path: std::path::PathBuf::from("/tmp/pool").join(name),
+            base_dir: std::path::PathBuf::from("/tmp/base"),
+        }
+    }
+
+    #[test]
+    fn the_worktree_command_reports_when_the_session_is_not_in_one() {
+        let mut a = app();
+        a.session_id = Some("tui-wt-none".to_string());
+        close_core::session_worktree::leave("tui-wt-none");
+        a.cmd_worktree("");
+        assert_eq!(a.status, "not in a worktree");
+    }
+
+    #[test]
+    fn the_worktree_command_requires_a_name_to_enter() {
+        let mut a = app();
+        a.session_id = Some("tui-wt-usage".to_string());
+        a.cmd_worktree("enter");
+        assert_eq!(a.status, "usage: /worktree enter <name>");
+        assert!(close_core::session_worktree::current("tui-wt-usage").is_none());
+    }
+
+    #[test]
+    fn an_unknown_worktree_verb_is_named() {
+        let mut a = app();
+        a.cmd_worktree("dance");
+        assert!(
+            a.status.contains("unknown /worktree verb 'dance'"),
+            "status was: {}",
+            a.status
+        );
+    }
+
+    #[test]
+    fn leaving_a_worktree_reports_what_it_changed_and_keeps_it() {
+        let mut a = app();
+        a.session_id = Some("tui-wt-exit".to_string());
+        close_core::session_worktree::remember(fake_worktree("tui-wt-exit", "wt-exit"));
+        a.cmd_worktree("exit");
+        assert!(
+            a.status.contains("left worktree"),
+            "status was: {}",
+            a.status
+        );
+        // The pointer is gone; the worktree itself was never touched (the
+        // fake path does not even exist, and exit must not need it to).
+        assert!(close_core::session_worktree::current("tui-wt-exit").is_none());
+        // The transcript explains what happened.
+        let last = a
+            .messages
+            .last()
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        assert!(last.contains("Left the worktree"), "transcript was: {last}");
+        assert!(last.contains("close/wt/wt-exit"), "transcript was: {last}");
+    }
+
+    #[test]
+    fn the_worktree_status_line_reports_the_current_worktree() {
+        let mut a = app();
+        a.session_id = Some("tui-wt-status".to_string());
+        close_core::session_worktree::remember(fake_worktree("tui-wt-status", "wt-status"));
+        a.cmd_worktree("");
+        assert!(
+            a.status.contains("wt-status"),
+            "status was: {}",
+            a.status
+        );
+        close_core::session_worktree::leave("tui-wt-status");
+    }
+
     fn app() -> App {
         let (to_agent, _rx) = std::sync::mpsc::channel::<UserInput>();
         let (_tx, from_agent) = std::sync::mpsc::channel::<AgentEvent>();
@@ -4171,6 +5589,330 @@ mod tests {
         let mut a = app();
         a.handle_key(key(KeyCode::Char('?')));
         assert_eq!(a.mode, Mode::Help);
+    }
+
+    // ---- T12: the composer draft survives a crash (v5.3.1) ----
+
+    fn draft_dir(tag: &str) -> tempfile::TempDir {
+        let _ = tag;
+        tempfile::tempdir().expect("a temp dir")
+    }
+
+    /// A draft typed with no conversation open is saved under the unassigned
+    /// slot, and a fresh process restores it.
+    #[test]
+    fn t12_the_startup_draft_is_saved_and_restored() {
+        let dir = draft_dir("startup");
+        let mut a = app();
+        a.input = "analyze the failing test before you rewrite it".to_string();
+        a.persist_draft_in(dir.path());
+
+        // A new process, a new App: same data root, same slot.
+        let mut b = app();
+        assert!(b.restore_draft_in(dir.path(), None));
+        assert_eq!(b.input, "analyze the failing test before you rewrite it");
+    }
+
+    /// Switching conversations swaps drafts, and neither loses its own.
+    #[test]
+    fn t12_switching_sessions_swaps_drafts_without_mixing() {
+        let dir = draft_dir("switch");
+        let mut a = app();
+        a.input = "draft for the first conversation".to_string();
+        a.persist_draft_in(dir.path());
+
+        // open the first conversation: its own (empty) draft comes back, and
+        // the typed text is kept under the unassigned slot.
+        assert!(!a.restore_draft_in(dir.path(), Some("s1")));
+        a.session_id = Some("s1".to_string()); // what App::open_session sets
+        assert!(a.input.is_empty());
+        assert_eq!(
+            crate::tui::draft::load_in(dir.path(), &crate::tui::draft::UNASSIGNED)
+                .unwrap()
+                .as_deref(),
+            Some("draft for the first conversation")
+        );
+
+        // type in s1, then move to s2: s1 keeps its text, s2 starts empty.
+        a.input = "draft for s1".to_string();
+        a.persist_draft_in(dir.path());
+        assert!(!a.restore_draft_in(dir.path(), Some("s2")));
+        assert!(a.input.is_empty());
+        assert_eq!(
+            crate::tui::draft::load_in(dir.path(), "s1").unwrap().as_deref(),
+            Some("draft for s1")
+        );
+    }
+
+    /// Sending the draft clears the stored copy: the message must not
+    /// resurrect itself in the composer after a restart.
+    #[test]
+    fn t12_submitting_clears_the_stored_draft() {
+        let dir = draft_dir("submit");
+        let mut a = app();
+        a.input = "the message being sent".to_string();
+        a.persist_draft_in(dir.path());
+        assert!(crate::tui::draft::path_in(dir.path(), &a.draft_key()).exists());
+
+        a.input.clear(); // what the submit path does before submit_with
+        a.persist_draft_in(dir.path());
+        assert!(!crate::tui::draft::path_in(dir.path(), &a.draft_key()).exists());
+        assert_eq!(a.restore_draft_in(dir.path(), None), false);
+    }
+
+    /// Only a change hits the disk: persisting twice in a row writes once.
+    #[test]
+    fn t12_persist_skips_when_the_draft_is_unchanged() {
+        let dir = draft_dir("unchanged");
+        let mut a = app();
+        a.input = "steady draft".to_string();
+        a.persist_draft_in(dir.path());
+        let path = crate::tui::draft::path_in(dir.path(), &a.draft_key());
+        let mtime1 = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+        a.persist_draft_in(dir.path());
+        let mtime2 = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(mtime1, mtime2, "an unchanged draft must not be rewritten");
+    }
+
+    // ---- T09: @session references and @ completion ----
+
+    /// A stored conversation is expanded into a bounded untrusted snapshot.
+    #[test]
+    fn t09_a_session_mention_expands_to_a_read_only_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = app();
+        a.attach_store(Store::open_at(&dir.path().join("s.db")).unwrap());
+        let store = a.store.as_ref().unwrap();
+        let id = store.create("Parser work").unwrap();
+        store.append(&id, "user", "fix the parser").unwrap();
+        store.append(&id, "assistant", "the parser is fixed").unwrap();
+
+        let out = a.expand_refs(&format!("see @session:{id} for details"));
+        assert!(out.contains(close_core::session_reference::REFERENCE_MARKER), "{out}");
+        assert!(out.contains("fix the parser"), "{out}");
+        assert!(out.contains("untrusted"), "the snapshot is marked as data: {out}");
+        assert!(!out.contains(&format!("@session:{id}")), "the mention was replaced: {out}");
+        assert!(out.ends_with("for details"), "the rest of the message stays: {out}");
+    }
+
+    /// An unknown session leaves the mention alone: nothing is invented.
+    #[test]
+    fn t09_an_unknown_session_mention_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = app();
+        a.attach_store(Store::open_at(&dir.path().join("s.db")).unwrap());
+        let msg = "see @session:missing-1 please";
+        // No store match: expand_refs tries to find a file, which does not
+        // exist either, and returns the text untouched.
+        let out = a.expand_refs(msg);
+        assert!(out.contains("@session:missing-1"), "{out}");
+    }
+
+    /// Tab completes the @session mention from the stored conversations.
+    #[test]
+    fn t09_tab_completes_a_session_mention() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = app();
+        a.attach_store(Store::open_at(&dir.path().join("s.db")).unwrap());
+        let store = a.store.as_ref().unwrap();
+        let id = store.create("Release notes").unwrap();
+        a.input = "compare with @sess".to_string();
+        assert!(a.complete_mention(), "the mention completes");
+        assert_eq!(a.input, format!("compare with @session:{id}"));
+        assert!(a.status.contains("Release notes"), "status: {}", a.status);
+        // A plain word is not a mention.
+        a.input = "mail user@example".to_string();
+        assert!(!a.complete_mention());
+        assert_eq!(a.input, "mail user@example");
+    }
+
+
+    // ---- T08: credentials are masked in the transcript by default ----
+
+    /// The masked copy covers the key; the stored message is untouched.
+    #[test]
+    fn t08_the_transcript_masks_a_credential_until_revealed() {
+        let mut a = app();
+        let key = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+        let text = format!("here is my key {key} use it");
+        assert!(!a.reveal_secrets, "masked by default");
+        let shown = a.shown(&text).to_string();
+        assert!(!shown.contains("abcdefghijklmnop"), "the key is covered: {shown}");
+        assert!(shown.contains("sk-ab"), "the prefix stays readable: {shown}");
+        assert_eq!(shown.chars().count(), text.chars().count());
+
+        assert!(a.handle_command("/reveal"), "/reveal does not quit the app");
+        assert!(a.reveal_secrets, "the command flips the flag");
+        assert_eq!(a.shown(&text).as_ref(), text.as_str(), "revealed text is raw");
+
+        a.handle_command("/reveal");
+        assert!(!a.reveal_secrets);
+        assert!(!a.shown(&text).contains("abcdefghijklmnop"));
+    }
+
+    /// Ordinary text is never changed by the mask.
+    #[test]
+    fn t08_ordinary_text_is_not_masked() {
+        let a = app();
+        let text = "task-3 finished: max_tokens = 200000";
+        assert_eq!(a.shown(text).as_ref(), text);
+    }
+
+
+    // ---- T07: the approval card answers with Enter, and `a` remembers ----
+
+    /// The approval memory lives under the PROCESS-GLOBAL data root, so two
+    /// tests swapping `CLOSE_CODE_DATA_DIR` in parallel would race (one test
+    /// reads the other's store). Every T07 test holds this lock for its body.
+    static T07_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Point the approval memory at a temp data root for one test, and put
+    /// everything back afterwards. Same isolation the stop tests use.
+    struct ApprovalEnvGuard {
+        prev_data: Option<std::ffi::OsString>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl ApprovalEnvGuard {
+        fn new(tag: &str) -> Self {
+            let dir = tempfile::tempdir().expect("a temp dir");
+            let prev = std::env::var_os("CLOSE_CODE_DATA_DIR");
+            std::env::set_var(
+                "CLOSE_CODE_DATA_DIR",
+                dir.path().join(format!("data-{tag}")),
+            );
+            Self { prev_data: prev, _dir: dir }
+        }
+    }
+
+    impl Drop for ApprovalEnvGuard {
+        fn drop(&mut self) {
+            match self.prev_data.take() {
+                Some(v) => std::env::set_var("CLOSE_CODE_DATA_DIR", v),
+                None => std::env::remove_var("CLOSE_CODE_DATA_DIR"),
+            }
+        }
+    }
+
+    /// Park one pending approval with a stable id, the way the runtime parks
+    /// it: a helper thread installs a router and waits on the card, the test
+    /// answers through `handle_key`. The handle returns the decision, so the
+    /// test can also verify the card was actually released.
+    fn park_pending_approval(
+        id: &str,
+    ) -> std::thread::JoinHandle<close_core::approval::Decision> {
+        let now = close_core::approval::now_secs();
+        let view = close_core::approval::ApprovalView {
+            approval_id: id.to_string(),
+            task_id: "t".to_string(),
+            session_id: "s".to_string(),
+            tool_call_id: "c".to_string(),
+            tool: "delete_file".to_string(),
+            args_json: r#"{"path":"a.txt"}"#.to_string(),
+            args_summary: r#"{"path":"a.txt"}"#.to_string(),
+            preview: close_core::confirm::preview_for(
+                "delete_file",
+                &serde_json::json!({"path": "a.txt"}),
+                ".",
+            ),
+            risk_class: Some("deletion".to_string()),
+            risk_explanation: close_core::safety::risk_explanation("deletion").to_string(),
+            expires_at: now + 60,
+            expires_at_iso: close_core::approval::iso8601(now + 60),
+        };
+        std::thread::spawn(move || {
+            let router: close_core::approval::ApprovalRouter =
+                std::sync::Arc::new(|_v: &close_core::approval::ApprovalView| {});
+            close_core::approval::with_router(Some(router), || {
+                close_core::approval::request(view, std::time::Duration::from_secs(10), None)
+            })
+        })
+    }
+
+    /// Wait until the parked card shows up in the registry.
+    fn wait_for_pending(id: &str) -> close_core::approval::ApprovalView {
+        let arrived = std::time::Instant::now();
+        loop {
+            if let Some(v) = close_core::approval::pending_view(id) {
+                return v;
+            }
+            assert!(
+                arrived.elapsed() < std::time::Duration::from_secs(2),
+                "the card never reached the registry"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// `a` approves AND stores the rule: the next identical call runs
+    /// without a card, and the status line says so.
+    #[test]
+    fn t07_a_always_approves_and_remembers_the_choice() {
+        let _lock = T07_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = ApprovalEnvGuard::new("t07a");
+        let parked = park_pending_approval("t07-a-1");
+        let view = Box::new(wait_for_pending("t07-a-1"));
+
+        let mut a = app();
+        a.approval = Some(view);
+        a.mode = Mode::Approval;
+        a.handle_key(key(KeyCode::Char('a')));
+
+        assert_eq!(a.mode, Mode::Normal);
+        assert!(a.approval.is_none());
+        assert!(a.status.contains("remembered"), "status: {}", a.status);
+        assert_eq!(parked.join().unwrap(), close_core::approval::Decision::Approve);
+
+        let rules = close_core::approval_memory::load(&close_core::approval_memory::store_path())
+            .unwrap();
+        assert_eq!(rules.len(), 1, "exactly one rule was stored");
+        assert_eq!(rules[0].choice, close_core::approval_memory::Choice::Allow);
+    }
+
+    /// Enter approves once: the call is released, nothing is stored.
+    #[test]
+    fn t07_enter_approves_once_and_stores_nothing() {
+        let _lock = T07_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = ApprovalEnvGuard::new("t07enter");
+        let parked = park_pending_approval("t07-enter-1");
+        let view = Box::new(wait_for_pending("t07-enter-1"));
+
+        let mut a = app();
+        a.approval = Some(view);
+        a.mode = Mode::Approval;
+        a.handle_key(key(KeyCode::Enter));
+
+        assert_eq!(a.mode, Mode::Normal);
+        assert!(a.approval.is_none());
+        assert!(!a.status.contains("remembered"), "status: {}", a.status);
+        assert_eq!(parked.join().unwrap(), close_core::approval::Decision::Approve);
+        let rules = close_core::approval_memory::load(&close_core::approval_memory::store_path())
+            .unwrap();
+        assert!(rules.is_empty(), "an Enter answer stores no rule");
+    }
+
+    /// The event loop really calls the save points (composer idle tick, card
+    /// yield, cancel, submit). These are source-shape guards, the same style
+    /// the composer regression tests use: the behaviour itself lives in the
+    /// `_in` tests above, and the loop is not unit-drivable.
+    #[test]
+    fn t12_the_event_loop_saves_the_draft_at_its_exit_points() {
+        let src = include_str!("app.rs");
+        // idle tick inside the composer loop
+        let idle = src.find("app.spin = app.spin.wrapping_add(1);")
+            .and_then(|i| src[i..].find("app.persist_draft();"))
+            .map(|_| ())
+            .expect("the composer idle tick must persist the draft");
+        let _ = idle;
+        // the yield branch (a card took the keyboard)
+        assert!(src.contains("if yielded {\n                // T12: a card just took the keyboard"));
+        // cancel clears the stored copy
+        assert!(src.contains("app.input.clear();\n                // T12: the draft the user just cancelled"));
+        // submit routing ends with a persist
+        assert!(src.contains("app.submit_with(&expanded);\n            }\n            // T12: the draft was just sent"));
+        // startup restores the unassigned slot
+        assert!(src.contains("app.restore_draft(None);"));
     }
 
     /// The reported bug: `?` froze the whole TUI. `handle_key` returned early
@@ -4257,18 +5999,18 @@ mod tests {
 
         let mut a = app();
         a.attach_store(Store::open_at(&dir.join("s.db")).unwrap());
-        let id = a.ensure_session("第一条").expect("session row");
+        let id = a.ensure_session("\u{7b2c}\u{4e00}\u{6761}").expect("session row");
 
         a.plan_mode = true;
         a.apply_event(AgentEvent::Done {
-            answer: "## 计划\n1. 读 notes.txt".into(),
+            answer: "## \u{8ba1}\u{5212}\n1. \u{8bfb} notes.txt".into(),
             steps: 1,
             tool_calls: 0,
             duration_ms: 1,
         });
         let saved = a.store.as_ref().and_then(|s| s.active_plan(&id));
         assert!(
-            saved.as_deref().unwrap_or("").contains("1. 读 notes.txt"),
+            saved.as_deref().unwrap_or("").contains("1. \u{8bfb} notes.txt"),
             "a plan-mode answer must be stored, got {saved:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -4284,11 +6026,11 @@ mod tests {
 
         let mut a = app();
         a.attach_store(Store::open_at(&dir.join("s.db")).unwrap());
-        let id = a.ensure_session("第一条").expect("session row");
+        let id = a.ensure_session("\u{7b2c}\u{4e00}\u{6761}").expect("session row");
 
         a.plan_mode = false;
         a.apply_event(AgentEvent::Done {
-            answer: "普通回答".into(),
+            answer: "\u{666e}\u{901a}\u{56de}\u{7b54}".into(),
             steps: 1,
             tool_calls: 0,
             duration_ms: 1,
@@ -4307,8 +6049,8 @@ mod tests {
         let mut a = app();
         let (reply_tx, reply_rx) = std::sync::mpsc::channel();
         a.apply_event(AgentEvent::Ask {
-            question: "要删除哪一份备份？".into(),
-            options: vec!["旧的那份".into(), "全部".into()],
+            question: "\u{8981}\u{5220}\u{9664}\u{54ea}\u{4e00}\u{4efd}\u{5907}\u{4efd}\u{ff1f}".into(),
+            options: vec!["\u{65e7}\u{7684}\u{90a3}\u{4efd}".into(), "\u{5168}\u{90e8}".into()],
             reply: reply_tx,
         });
 
@@ -4316,7 +6058,7 @@ mod tests {
         a.handle_key(key(KeyCode::Down));
         a.handle_key(key(KeyCode::Enter));
 
-        assert_eq!(within(&reply_rx).unwrap(), "全部");
+        assert_eq!(within(&reply_rx).unwrap(), "\u{5168}\u{90e8}");
         assert_eq!(a.mode, Mode::Normal, "answering must release the overlay");
         assert!(a.ask.is_none());
     }
@@ -4378,13 +6120,13 @@ mod tests {
 
     #[test]
     fn parse_todos_result_reads_the_accepted_ledger_render() {
-        let render = "1. [ ] 盘点目录\n   note: completion claim rejected: no action\n2. [>] 整理文件\n3. [ ] 生成清单\n4. [ ] 读回验证\n5. [ ] 汇报结果\n0/5 done · 1 in progress · 0 cancelled · progress 0% (0/5 evidenced) · revision 1\n\nREFUSED completions:\n- step 1 \"盘点目录\": refused\n";
+        let render = "1. [ ] \u{76d8}\u{70b9}\u{76ee}\u{5f55}\n   note: completion claim rejected: no action\n2. [>] \u{6574}\u{7406}\u{6587}\u{4ef6}\n3. [ ] \u{751f}\u{6210}\u{6e05}\u{5355}\n4. [ ] \u{8bfb}\u{56de}\u{9a8c}\u{8bc1}\n5. [ ] \u{6c47}\u{62a5}\u{7ed3}\u{679c}\n0/5 done \u{b7} 1 in progress \u{b7} 0 cancelled \u{b7} progress 0% (0/5 evidenced) \u{b7} revision 1\n\nREFUSED completions:\n- step 1 \"\u{76d8}\u{70b9}\u{76ee}\u{5f55}\": refused\n";
         let rows = parse_todos_result(render).expect("the ledger render must parse");
         assert_eq!(
             rows.iter().map(|r| r.status.as_str()).collect::<Vec<_>>(),
             vec!["pending", "in_progress", "pending", "pending", "pending"]
         );
-        assert_eq!(rows[1].content, "整理文件");
+        assert_eq!(rows[1].content, "\u{6574}\u{7406}\u{6587}\u{4ef6}");
     }
 
     #[test]
@@ -4416,13 +6158,13 @@ mod tests {
 
     #[test]
     fn fullwidth_commands_fold_but_slash_messages_stay_messages() {
-        assert_eq!(normalize_fullwidth("／ｈｅｌｐ　你好"), "/help 你好");
-        assert!(is_slash_command_line("／help"));
+        assert_eq!(normalize_fullwidth("\u{ff0f}\u{ff48}\u{ff45}\u{ff4c}\u{ff50}\u{3000}\u{4f60}\u{597d}"), "/help \u{4f60}\u{597d}");
+        assert!(is_slash_command_line("\u{ff0f}help"));
         assert!(is_slash_command_line("/model gpt-4"));
-        assert!(!is_slash_command_line("/你好"));
+        assert!(!is_slash_command_line("/\u{4f60}\u{597d}"));
         assert!(!is_slash_command_line("/tmp/a.txt"));
         assert!(!is_slash_command_line("/"));
-        assert_eq!(normalize_paste("第一行\r\n第二行\r第三行"), "第一行\n第二行\n第三行");
+        assert_eq!(normalize_paste("\u{7b2c}\u{4e00}\u{884c}\r\n\u{7b2c}\u{4e8c}\u{884c}\r\u{7b2c}\u{4e09}\u{884c}"), "\u{7b2c}\u{4e00}\u{884c}\n\u{7b2c}\u{4e8c}\u{884c}\n\u{7b2c}\u{4e09}\u{884c}");
     }
 
     #[test]
@@ -5289,3 +7031,562 @@ mod v431_timeline_tests {
     }
 }
 
+
+/// v5.3.1: Cruise Mode in the terminal front end.
+///
+/// The mode is a runtime switch, not a prompt: the terminal flips one shared
+/// flag, the worker reads it at every round boundary, and the state is kept on
+/// the session row so the mode follows the conversation. Stop gestures pause
+/// the chain (mode stays on); only /cruise off disables the mode.
+#[cfg(test)]
+mod v531_cruise_tests {
+    use super::*;
+    use close_core::cruise::{CruiseChainRecord, CruiseChainState, CruiseStopReason};
+    use std::ffi::OsString;
+
+    /// Isolated data root + temporary database for one test. Holds the shared
+    /// environment lock so CLOSE_CODE_DATA_DIR never races another test that
+    /// uses the same data root.
+    struct Isolated {
+        app: App,
+        dir: std::path::PathBuf,
+        prev: Option<OsString>,
+        /// Inputs the screen sent to the worker, kept so tests can assert
+        /// Cruise control messages (Pause/Resume/On/Off) really went out.
+        inputs: std::sync::mpsc::Receiver<UserInput>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl std::ops::Deref for Isolated {
+        type Target = App;
+        fn deref(&self) -> &App {
+            &self.app
+        }
+    }
+
+    impl std::ops::DerefMut for Isolated {
+        fn deref_mut(&mut self) -> &mut App {
+            &mut self.app
+        }
+    }
+
+    impl Drop for Isolated {
+        fn drop(&mut self) {
+            match self.prev.take() {
+                Some(v) => std::env::set_var("CLOSE_CODE_DATA_DIR", v),
+                None => std::env::remove_var("CLOSE_CODE_DATA_DIR"),
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn app_with_store(tag: &str) -> Isolated {
+        let lock = crate::tui::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let prev = std::env::var_os("CLOSE_CODE_DATA_DIR");
+        let dir = std::env::temp_dir().join(format!(
+            "close-tui-cruise-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).expect("data dir");
+        std::env::set_var("CLOSE_CODE_DATA_DIR", &data);
+        let (to_agent, inputs) = std::sync::mpsc::channel::<UserInput>();
+        let (_tx, from_agent) = std::sync::mpsc::channel::<AgentEvent>();
+        let mut app = App::new(to_agent, from_agent, Style::detect());
+        let store = Store::open_at(&dir.join("close.db")).expect("store opens");
+        app.attach_store(store);
+        Isolated {
+            app,
+            dir,
+            prev,
+            inputs,
+            _lock: lock,
+        }
+    }
+
+    fn session_of(a: &App) -> String {
+        a.store.as_ref().expect("store").create("cruise").expect("session")
+    }
+
+    fn persisted(a: &App, id: &str) -> bool {
+        a.store.as_ref().expect("store").session_cruise(id)
+    }
+
+    fn sent_inputs(h: &Isolated) -> Vec<UserInput> {
+        let mut out = Vec::new();
+        while let Ok(input) = h.inputs.try_recv() {
+            out.push(input);
+        }
+        out
+    }
+
+    /// The command flips the shared flag AND writes the state down, so the
+    /// mode survives a restart and follows the conversation.
+    #[test]
+    fn the_cruise_command_toggles_the_mode_and_persists_it() {
+        let mut h = app_with_store("toggle");
+        let id = session_of(&h);
+        h.session_id = Some(id.clone());
+
+        assert!(!h.cruise_on(), "Cruise starts off");
+        h.handle_command("/cruise on");
+        assert!(h.cruise_on(), "/cruise on switches it on");
+        assert!(persisted(&h, &id), "the state is written to the session row");
+        assert!(h.status.starts_with("Cruise Mode on"), "status: {}", h.status);
+
+        h.handle_command("/cruise");
+        assert!(!h.cruise_on(), "/cruise toggles it off");
+        assert!(!persisted(&h, &id), "and the row follows");
+
+        h.handle_command("/cruise on");
+        assert!(h.cruise_on());
+        h.handle_command("/cruise off");
+        assert!(!h.cruise_on());
+        assert!(!persisted(&h, &id));
+        assert!(h.store.as_ref().unwrap().cruise_chain(&id).is_none(), "off clears the chain record");
+    }
+
+    /// A word that is none of the documented actions is a usage error, not a
+    /// silent toggle.
+    #[test]
+    fn the_cruise_command_reports_a_bad_argument() {
+        let mut h = app_with_store("bad-arg");
+        h.handle_command("/cruise maybe");
+        assert!(h.status.contains("usage: /cruise"), "status: {}", h.status);
+        assert!(h.status.contains("status"), "the usage lists every action: {}", h.status);
+        assert!(!h.cruise_on(), "a bad argument changes nothing");
+    }
+
+    /// Stop is one gesture: it cancels the round in flight and PAUSES the
+    /// chain. The mode stays on, the session row keeps it, and the paused
+    /// record explains why. Only /cruise off disables the mode.
+    #[test]
+    fn the_stop_gesture_pauses_the_chain_and_keeps_the_mode_on() {
+        let mut h = app_with_store("stop");
+        let id = session_of(&h);
+        h.session_id = Some(id.clone());
+        h.set_cruise(true);
+        assert!(h.cruise_on());
+
+        h.stop_current_task();
+        assert!(h.cruise_on(), "Stop pauses the chain; the mode stays on");
+        assert!(h.cruise_paused, "the chain is paused");
+        assert!(persisted(&h, &id), "the session row still carries the mode");
+        let rec = h.store.as_ref().unwrap().cruise_chain(&id).expect("paused record");
+        assert_eq!(rec.state, CruiseChainState::Paused);
+        assert_eq!(rec.stop_reason, Some(CruiseStopReason::Cancelled));
+        assert!(rec.note.contains("you stopped"), "note: {}", rec.note);
+        assert!(h.status.contains("Cruise paused"), "status: {}", h.status);
+        let tail = crate::tui::render::status_meta_tail(&h);
+        assert!(tail.contains("cruise paused"), "the footer says paused: {tail}");
+        assert!(h.messages.iter().any(|m| m.content.contains("you stopped")));
+    }
+
+    /// /cruise pause pauses without disabling; /cruise resume clears the pause
+    /// and asks the worker to open a round; resume is refused when not paused.
+    #[test]
+    fn pause_and_resume_follow_the_chain_state() {
+        let mut h = app_with_store("pause-resume");
+        let id = session_of(&h);
+        h.session_id = Some(id.clone());
+        h.handle_command("/cruise resume");
+        assert!(h.status.contains("off"), "resume while off explains: {}", h.status);
+
+        h.handle_command("/cruise on");
+        h.handle_command("/cruise resume");
+        assert!(h.status.contains("not paused"), "resume while running: {}", h.status);
+
+        h.handle_command("/cruise pause");
+        assert!(h.cruise_paused, "/cruise pause pauses the chain");
+        assert!(h.cruise_on(), "pause keeps the mode on");
+        let rec = h.store.as_ref().unwrap().cruise_chain(&id).expect("record");
+        assert_eq!(rec.state, CruiseChainState::Paused);
+
+        h.handle_command("/cruise pause");
+        assert!(h.status.contains("already paused"), "double pause: {}", h.status);
+
+        h.handle_command("/cruise on");
+        assert!(h.status.contains("paused"), "on while paused points at resume: {}", h.status);
+
+        h.handle_command("/cruise resume");
+        assert!(!h.cruise_paused, "resume clears the pause");
+        assert!(h.cruise_on(), "resume keeps the mode on");
+        assert!(h.status.contains("resumed"), "status: {}", h.status);
+        let rec = h.store.as_ref().unwrap().cruise_chain(&id).expect("record");
+        assert_eq!(rec.state, CruiseChainState::Running);
+        assert!(rec.stop_reason.is_none());
+        assert_eq!(rec.guard, close_core::cruise::CruiseGuard::new(), "resume starts a fresh chain guard");
+    }
+
+    /// Pause is always sent to the worker, even when no round is running (the
+    /// gap between two rounds); resume clears the cancel token like a fresh
+    /// submit and goes out as a Resume input.
+    #[test]
+    fn pause_reaches_the_worker_and_resume_clears_the_cancel_token() {
+        let mut h = app_with_store("pause-wire");
+        let id = session_of(&h);
+        h.session_id = Some(id.clone());
+        h.set_cruise(true);
+        let first = sent_inputs(&h);
+        assert!(
+            first
+                .iter()
+                .any(|i| matches!(i, UserInput::Cruise(crate::tui::CruiseInput::On))),
+            "enabling announces On: {first:?}"
+        );
+
+        h.pause_cruise();
+        assert!(h.cruise_paused);
+        assert!(
+            h.cruise_paused_flag.load(Ordering::SeqCst),
+            "the shared paused bit tells the worker"
+        );
+        let sent = sent_inputs(&h);
+        assert!(
+            sent.iter()
+                .any(|i| matches!(i, UserInput::Cruise(crate::tui::CruiseInput::Pause))),
+            "pause is sent even with no round running: {sent:?}"
+        );
+
+        // A Stop that has not reached the screen yet must not cancel the
+        // resumed round: resume resets the same tokens submit does.
+        h.cancel_flag.store(true, Ordering::SeqCst);
+        h.cancel_requested = true;
+        h.resume_cruise();
+        assert!(!h.cruise_paused);
+        assert!(!h.cruise_paused_flag.load(Ordering::SeqCst));
+        assert!(!h.cancel_flag.load(Ordering::SeqCst), "cancel flag is cleared");
+        assert!(!h.cancel_requested, "cancel_requested is cleared");
+        let sent = sent_inputs(&h);
+        assert!(
+            sent.iter()
+                .any(|i| matches!(i, UserInput::Cruise(crate::tui::CruiseInput::Resume))),
+            "resume is sent: {sent:?}"
+        );
+        assert_eq!(
+            h.store.as_ref().unwrap().cruise_chain(&id).map(|r| r.state),
+            Some(CruiseChainState::Running)
+        );
+    }
+
+    /// A stale chain event that was already in flight when /cruise off ran
+    /// must not flip the mode back on or mark the chain paused.
+    #[test]
+    fn stale_chain_events_after_off_do_not_flip_the_mode() {
+        let mut h = app_with_store("stale-events");
+        let id = session_of(&h);
+        h.session_id = Some(id.clone());
+        h.set_cruise(true);
+        h.set_cruise(false);
+        let _ = sent_inputs(&h);
+        assert!(!h.cruise_on());
+        assert_eq!(h.status, "Cruise Mode off");
+
+        h.apply_event(AgentEvent::CruisePaused {
+            reason: "Cruise paused: no progress for 3 consecutive rounds.".into(),
+            stop_reason: "no_progress".into(),
+            round: 3,
+            tokens_used: 900,
+            elapsed_ms: 4_000,
+        });
+        assert!(!h.cruise_on(), "a stale paused event must not turn the mode on");
+        assert!(!h.cruise_paused);
+        assert_eq!(h.cruise_round, 0);
+        assert_eq!(h.status, "Cruise Mode off");
+
+        h.apply_event(AgentEvent::CruiseCompleted {
+            reason: "Cruise stopped: the model finished its turn.".into(),
+            stop_reason: "completed".into(),
+            round: 2,
+            tokens_used: 500,
+            elapsed_ms: 2_000,
+        });
+        assert!(!h.cruise_on());
+        assert!(!h.cruise_paused);
+        assert_eq!(h.cruise_round, 0);
+        assert_eq!(h.status, "Cruise Mode off");
+
+        h.apply_event(AgentEvent::CruiseContinued {
+            round: 4,
+            max_rounds: 200,
+            note: "Cruise round 4/200: continuing.".into(),
+            prompt: "Continue".into(),
+            tokens_used: 1_200,
+            elapsed_ms: 5_000,
+        });
+        assert!(!h.cruise_on());
+        assert_eq!(h.cruise_round, 0);
+        assert_eq!(h.status, "Cruise Mode off");
+    }
+
+    /// /cruise off cancels a running round, disables the mode and forgets the
+    /// chain record; a later open must not resurrect the paused state.
+    #[test]
+    fn cruise_off_disables_and_clears_the_chain() {
+        let mut h = app_with_store("off");
+        let id = session_of(&h);
+        h.session_id = Some(id.clone());
+        h.set_cruise(true);
+        h.handle_command("/cruise pause");
+        assert!(h.cruise_paused);
+        h.handle_command("/cruise off");
+        assert!(!h.cruise_on());
+        assert!(!h.cruise_paused);
+        assert!(!persisted(&h, &id));
+        assert!(h.store.as_ref().unwrap().cruise_chain(&id).is_none());
+        assert!(h.status.contains("Cruise Mode off"), "status: {}", h.status);
+    }
+
+    /// /cruise status prints the switch, chain state, counters and limits.
+    #[test]
+    fn cruise_status_prints_state_counters_and_limits() {
+        let mut h = app_with_store("status-cmd");
+        let id = session_of(&h);
+        h.session_id = Some(id.clone());
+        h.cruise_limits = close_core::cruise::CruiseLimits::new(7, 2, 123_456);
+        h.handle_command("/cruise on");
+        h.apply_event(AgentEvent::CruisePaused {
+            reason: "Cruise paused: the model ended its turn and is waiting for you.".into(),
+            stop_reason: "awaiting_user".into(),
+            round: 3,
+            tokens_used: 4_321,
+            elapsed_ms: 65_000,
+        });
+        h.handle_command("/cruise status");
+        let all: String = h
+            .messages
+            .iter()
+            .rev()
+            .take(3)
+            .map(|m| m.content.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(all.contains("Cruise Mode: on (paused: awaiting_user)"), "{all}");
+        assert!(all.contains("round 3 of 7"), "{all}");
+        assert!(all.contains("4321 / 123456 tokens"), "{all}");
+        assert!(all.contains("65s elapsed"), "{all}");
+        assert!(all.contains("Limits: rounds 7, stalls 2, tokens 123456"), "{all}");
+        assert!(all.contains("waiting for you"), "{all}");
+        assert_eq!(h.status, "Cruise Mode: paused");
+    }
+
+    /// Worker events update the screen state and show WHY the chain continued
+    /// or stopped.
+    #[test]
+    fn cruise_events_explain_why_the_chain_continued_or_stopped() {
+        let mut h = app_with_store("events");
+        h.set_cruise(true);
+        h.apply_event(AgentEvent::CruiseContinued {
+            round: 2,
+            max_rounds: 200,
+            note: "Cruise round 2/200: the last round ended without a final reply - continuing.".into(),
+            prompt: "Continue".into(),
+            tokens_used: 1_000,
+            elapsed_ms: 5_000,
+        });
+        assert!(!h.cruise_paused);
+        assert_eq!(h.cruise_round, 2);
+        assert_eq!(h.cruise_tokens_used, 1_000);
+        assert!(h.status.contains("without a final reply"), "status: {}", h.status);
+        assert!(h.messages.iter().any(|m| m.content.contains("Cruise round 2/200")));
+
+        h.apply_event(AgentEvent::CruiseCompleted {
+            reason: "Cruise stopped: the model finished its turn.".into(),
+            stop_reason: "completed".into(),
+            round: 2,
+            tokens_used: 2_000,
+            elapsed_ms: 8_000,
+        });
+        assert!(h.cruise_on(), "completed keeps the mode on");
+        assert!(!h.cruise_paused);
+        assert_eq!(h.cruise_stop_reason.as_deref(), Some("completed"));
+        assert!(h.status.contains("model finished"), "status: {}", h.status);
+
+        h.apply_event(AgentEvent::CruisePaused {
+            reason: "Cruise paused: no progress for 3 consecutive rounds.".into(),
+            stop_reason: "no_progress".into(),
+            round: 2,
+            tokens_used: 2_500,
+            elapsed_ms: 9_000,
+        });
+        assert!(h.cruise_on());
+        assert!(h.cruise_paused);
+        assert_eq!(h.cruise_stop_reason.as_deref(), Some("no_progress"));
+        assert!(h.status.contains("no progress"), "status: {}", h.status);
+        let tail = crate::tui::render::status_meta_tail(&h);
+        assert!(tail.contains("cruise paused"), "footer: {tail}");
+
+        h.apply_event(AgentEvent::CruiseOff {
+            reason: "Cruise Mode off".into(),
+            stop_reason: String::new(),
+        });
+        assert!(!h.cruise_on());
+        assert!(!h.cruise_paused);
+    }
+
+    /// The mode belongs to the conversation, so opening another one restores
+    /// that conversation's mode and paused chain instead of leaking the
+    /// previous one.
+    #[test]
+    fn opening_a_conversation_restores_its_cruise_state() {
+        let mut h = app_with_store("restore");
+        let on = session_of(&h);
+        let off = session_of(&h);
+        h.store
+            .as_ref()
+            .expect("store")
+            .set_session_cruise(&on, true)
+            .expect("persist");
+        let mut rec = CruiseChainRecord::default();
+        rec.state = CruiseChainState::Paused;
+        rec.stop_reason = Some(CruiseStopReason::AwaitingUser);
+        rec.guard.continuations = 4;
+        rec.guard.tokens_used = 7_777;
+        rec.guard.elapsed_ms = 45_000;
+        rec.note = "Cruise paused: the model ended its turn and is waiting for you.".into();
+        h.store
+            .as_ref()
+            .expect("store")
+            .save_cruise_chain(&on, &rec)
+            .expect("save chain");
+
+        h.open_session(&on);
+        assert!(h.cruise_on(), "the stored mode comes back");
+        assert!(h.cruise_paused, "the paused chain comes back");
+        assert_eq!(h.cruise_round, 4);
+        assert_eq!(h.cruise_tokens_used, 7_777);
+        assert_eq!(h.cruise_elapsed_ms, 45_000);
+        assert_eq!(h.cruise_stop_reason.as_deref(), Some("awaiting_user"));
+        assert!(h.messages.iter().any(|m| m.content.contains("waiting for you")));
+
+        h.open_session(&off);
+        assert!(!h.cruise_on(), "another conversation keeps its own mode");
+        assert!(!h.cruise_paused);
+        assert_eq!(h.cruise_round, 0);
+        assert_eq!(h.cruise_tokens_used, 0);
+    }
+
+    /// A chain left running when the process ended is recovered as paused
+    /// (interrupted) and written back, instead of auto-continuing after a
+    /// crash/restart.
+    #[test]
+    fn a_running_chain_reopened_is_recovered_as_paused_interrupted() {
+        let mut h = app_with_store("interrupted");
+        let id = session_of(&h);
+        h.store
+            .as_ref()
+            .unwrap()
+            .set_session_cruise(&id, true)
+            .expect("persist mode");
+        let mut rec = CruiseChainRecord::default();
+        rec.state = CruiseChainState::Running;
+        rec.guard.continuations = 2;
+        rec.guard.tokens_used = 300;
+        h.store
+            .as_ref()
+            .unwrap()
+            .save_cruise_chain(&id, &rec)
+            .expect("save chain");
+
+        h.open_session(&id);
+        assert!(h.cruise_on());
+        assert!(h.cruise_paused, "a running chain must not auto-continue on reopen");
+        assert_eq!(h.cruise_stop_reason.as_deref(), Some("interrupted"));
+        assert_eq!(h.cruise_round, 2);
+        assert_eq!(h.cruise_tokens_used, 300);
+        let back = h.store.as_ref().unwrap().cruise_chain(&id).expect("record");
+        assert_eq!(back.state, CruiseChainState::Paused);
+        assert_eq!(back.stop_reason, Some(CruiseStopReason::Interrupted));
+        assert!(back.note.contains("previous session ended"), "note: {}", back.note);
+    }
+
+    /// Esc, Ctrl+C and /stop are one gesture for Cruise: each cancels the
+    /// round in flight and pauses the chain, keeping the mode on.
+    #[test]
+    fn esc_ctrl_c_and_stop_all_pause_the_chain() {
+        let mut h = app_with_store("esc");
+        let id = session_of(&h);
+        h.session_id = Some(id.clone());
+        h.set_cruise(true);
+        h.turn_started = Some(std::time::Instant::now());
+        h.handle_key(crossterm::event::KeyEvent::new(
+            KeyCode::Esc,
+            KeyModifiers::NONE,
+        ));
+        assert!(h.cruise_on() && h.cruise_paused, "Esc pauses the chain");
+        assert_eq!(
+            h.store.as_ref().unwrap().cruise_chain(&id).and_then(|r| r.stop_reason),
+            Some(CruiseStopReason::Cancelled)
+        );
+        drop(h);
+
+        let mut h = app_with_store("cancel-esc-case");
+        let id = session_of(&h);
+        h.session_id = Some(id.clone());
+        h.set_cruise(true);
+        h.turn_started = Some(std::time::Instant::now());
+        h.handle_key(crossterm::event::KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
+        ));
+        assert!(h.cruise_on() && h.cruise_paused, "Ctrl+C pauses the chain");
+        assert_eq!(
+            h.store.as_ref().unwrap().cruise_chain(&id).and_then(|r| r.stop_reason),
+            Some(CruiseStopReason::Cancelled)
+        );
+        drop(h);
+
+        let mut h = app_with_store("slash-stop");
+        let id = session_of(&h);
+        h.session_id = Some(id.clone());
+        h.set_cruise(true);
+        h.handle_command("/stop");
+        assert!(h.cruise_on() && h.cruise_paused, "/stop pauses the chain");
+        assert_eq!(
+            h.store.as_ref().unwrap().cruise_chain(&id).and_then(|r| r.stop_reason),
+            Some(CruiseStopReason::Cancelled)
+        );
+    }
+
+    /// Switching Cruise on before the first message carries the mode over to
+    /// the conversation created by that message.
+    #[test]
+    fn cruise_on_before_a_session_carries_over_to_the_new_session() {
+        let mut h = app_with_store("pre-session");
+        h.handle_command("/cruise on");
+        assert!(h.cruise_on());
+        let id = h.ensure_session("hello").expect("session created");
+        assert!(persisted(&h, &id), "the new session row carries the mode");
+    }
+
+    /// The footer says which mode the session is in, so a running Cruise chain
+    /// is visible without opening a panel.
+    #[test]
+    fn the_status_bar_shows_the_cruise_mode() {
+        let mut h = app_with_store("status");
+        assert!(crate::tui::render::status_meta_tail(&h).contains("build"));
+        h.set_cruise(true);
+        let tail = crate::tui::render::status_meta_tail(&h);
+        assert!(tail.contains("cruise"), "the footer names the mode: {tail}");
+    }
+
+    /// A new conversation starts without Cruise and without stale counters.
+    #[test]
+    fn a_new_conversation_resets_cruise_state() {
+        let mut h = app_with_store("new-session");
+        h.set_cruise(true);
+        h.cruise_paused = true;
+        h.cruise_round = 5;
+        h.cruise_tokens_used = 99;
+        h.new_session();
+        assert!(!h.cruise_on());
+        assert!(!h.cruise_paused);
+        assert_eq!(h.cruise_round, 0);
+        assert_eq!(h.cruise_tokens_used, 0);
+        assert!(h.cruise_note.is_none());
+    }
+}

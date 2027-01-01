@@ -60,10 +60,11 @@ fn advisor_advice_is_rendered_from_its_own_event() {
     assert!(app.contains("function renderAdvisorChip(evt)"), "no chip renderer");
     let html = web("index.html");
     assert!(html.contains("id=\"turn-metrics\""), "footer anchor");
-    // i18n: both languages must carry the four labels.
+    // i18n: the built-in English dictionary carries the labels.
+    let en = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/lang/en.json")).expect("lang/en.json");
     for key in ["metrics.ttft", "metrics.rate", "metrics.tokens", "metrics.cache", "advisor.chip"] {
-        let n = app.matches(&format!("\"{key}\"")).count();
-        assert!(n >= 2, "{key} must exist in both language maps (found {n})");
+        let needle = format!("\"{key}\"");
+        assert!(en.contains(&needle), "{key} must exist in the English dictionary");
     }
 }
 

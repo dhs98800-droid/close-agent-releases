@@ -4,8 +4,13 @@ function createUserBubble(text, attachments) {
   msg.className = "msg user";
   const bubble = document.createElement("div");
   bubble.className = "bubble user";
-  bubble.textContent = text;
+  // v5.3.1 (T08/T09): the display copy hides credentials and renders a quote
+  // block; bubble._rawText keeps the exact text that was sent, and the copy
+  // button copies that original.
+  if (window.CloseLocalUx && CloseLocalUx.fillUserText) CloseLocalUx.fillUserText(bubble, text);
+  else bubble.textContent = text;
   msg.appendChild(bubble);
+  if (typeof appendUserCopyButton === "function") appendUserCopyButton(msg, bubble);
   appendAttachmentChips(msg, attachments);
   messageListEl.appendChild(msg);
   // v1.2.0: the readout appears with the task, not at the end of it.
@@ -1522,7 +1527,7 @@ function estimateTaskTime(input) {
   var len = input.length;
   var base = Math.max(30, Math.min(1800, len * 2)); // 30s to 30min based on input length
   // Complexity keywords
-  var complex = ["\u91cd\u6784", "\u67b6\u6784", "\u67b6\u6784\u8bbe\u8ba1", "\u5168\u6808", "\u5168\u6808\u5f00\u53d1", "\u4ece\u96f6", "\u4ece\u5934", "\u5b8c\u6574", "\u5b8c\u6574\u9879\u76ee", "\u6d4b\u8bd5", "\u6d4b\u8bd5\u7528\u4f8b", "\u5355\u5143\u6d4b\u8bd5", "\u96c6\u6210\u6d4b\u8bd5", "e2e", "\u7aef\u5230\u7aef", "\u90e8\u7f72", "CI/CD", "Docker", "Kubernetes", "K8s", "\u5fae\u670d\u52a1", "\u5206\u5e03\u5f0f", "\u9ad8\u5e76\u53d1", "\u6027\u80fd\u4f18\u5316", "\u5b89\u5168\u5ba1\u8ba1", "\u4ee3\u7801\u5ba1\u67e5", "\u91cd\u6784", "\u8fc1\u79fb", "\u8fc1\u79fb\u6570\u636e", "\u6570\u636e\u8fc1\u79fb"];
+  var complex = ["refactor", "architecture", "full stack", "from scratch", "complete project", "test", "test case", "unit test", "integration test", "e2e", "end to end", "deploy", "CI/CD", "Docker", "Kubernetes", "K8s", "microservice", "distributed", "high concurrency", "performance optimization", "security audit", "code review", "migration", "data migration"];
   for (var i = 0; i < complex.length; i++) {
     if (input.indexOf(complex[i]) !== -1) {
       base *= 2;
@@ -1589,7 +1594,9 @@ function formatCountdown(seconds) {
 function addSystemLine(text) {
   const line = document.createElement("div");
   line.className = "msg system";
-  line.textContent = text;
+  // v5.3.1 (T08): a system line can quote an error that echoes a credential.
+  if (window.CloseLocalUx && CloseLocalUx.fillMaskedText) CloseLocalUx.fillMaskedText(line, text);
+  else line.textContent = text;
   messageListEl.appendChild(line);
   scrollToBottom();
   return line;
@@ -1666,301 +1673,6 @@ function fmtBytes(n) {
   if (n >= 1024) return Math.round(n / 1024) + " KB";
   return n + " B";
 }
-
-function approvalTitleFor(tool, n) {
-  return CloseToolCard.approvalTitle(tool, n, t);
-}
-
-function approvalSpecFrom(a, toolName) {
-  a = a || {};
-  const tool = a.tool || toolName || "tool";
-  const count = Number(a.preview && a.preview.affected_count) || 0;
-  const bytes = Number(a.preview && a.preview.bytes) || 0;
-  const targets = (a.preview && a.preview.targets) || [];
-  const shown = targets.slice(0, 5).join("  ");
-  const more = targets.length > 5 ? "  +" + (targets.length - 5) : "";
-  // An empty directory reports dir_size = 0 entries / 0 bytes, but the path in
-  // `targets` is still one affected entry. Never render "Delete ? items?" or
-  // hide the preview block for that case.
-  const affected = count || (targets.length ? 1 : 0);
-  const kind = affected === 1 ? t("approval.one") : t("approval.many", { n: affected });
-  return {
-    id: a.approval_id || "",
-    title: approvalTitleFor(tool, affected),
-    subtitle: t("approval.subtitle", { tool: tool }),
-    badge: t("approval.badge"),
-    riskLabel: a.risk_class ? t("approval.risk", { cls: a.risk_class }) : "",
-    previewText: affected || bytes || targets.length
-      ? kind + (bytes ? " · " + fmtBytes(bytes) : "") + (shown ? " · " + shown + more : "")
-      : "",
-    remainingText: approvalRemaining(a.expires_at),
-    expiresAt: a.expires_at || 0,
-    approveText: t("approval.approve"),
-    denyText: t("approval.deny"),
-    submittingText: t("approval.submitting"),
-    note: t("approval.note"),
-    disabled: !a.approval_id || Number(a.expires_at || 0) * 1000 < Date.now(),
-  };
-}
-
-function approvalRemaining(expiresAt) {
-  const left = Number(expiresAt || 0) * 1000 - Date.now();
-  if (!expiresAt || left <= 0) return t("approval.expired");
-  const mins = Math.ceil(left / 60000);
-  return t("approval.remaining", { m: mins });
-}
-
-function sendApproval(decision, approvalId, box, onDone) {
-  const card = box && box.parentElement;
-  const finish = function (ok, label) { if (typeof onDone === "function") onDone(ok, label); };
-  if (!approvalId) {
-    if (card) CloseToolCard.approvalFailed(card, t("approval.invalid"));
-    finish(false, t("approval.invalid"));
-    return;
-  }
-  fetch(apiUrl("/api/approve"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ approval_id: approvalId, decision: decision }),
-  })
-    .then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) {
-        return { ok: r.ok, status: r.status, body: j };
-      });
-    })
-    .then(function (res) {
-      if (res.ok && res.body && res.body.ok) {
-        if (card) {
-          CloseToolCard.approvalResult(
-            card,
-            decision === "approve" ? t("approval.approvedRunning") : t("approval.deniedNow"),
-            decision
-          );
-        }
-        finish(true);
-        return;
-      }
-      // I2: never show "approved" on a 409 or an error.
-      if (card) CloseToolCard.approvalFailed(card, t("approval.invalid"));
-      finish(false, t("approval.invalid"));
-    })
-    .catch(function () {
-      if (card) CloseToolCard.approvalFailed(card, t("approval.network"));
-      finish(false, t("approval.network"));
-    });
-}
-
-function attachApprovalToCard(card, approval) {
-  if (!card || !approval || !approval.id) return;
-  const box = CloseToolCard.buildApproval(document, approval, {
-    onDecision: function (b, id, d) {
-      sendApproval(d, id, b, function (ok) {
-        if (ok) { decidedApprovalIds.add(String(id)); hideApprovalFloat(id); }
-      });
-    },
-  });
-  const old = card.querySelector(".approval-card");
-  const detail = card.querySelector(".tool-detail");
-  if (old) old.parentNode.replaceChild(box, old);
-  else card.insertBefore(box, detail);
-  card.dataset.toolState = "awaiting_approval";
-  card.dataset.status = "awaiting_approval";
-  const sub = card.querySelector(".tool-sub");
-  if (sub) {
-    sub.classList.remove("running");
-    sub.classList.add("waiting");
-    sub.textContent = t("approval.awaiting");
-  }
-  // History replay can restore a still-pending approval: surface it above the
-  // composer too, so the decision never depends on scrolling to the card.
-  showApprovalFloat(card.getAttribute("data-call") || "", approval);
-}
-
-function handleApprovalRequested(evt) {
-  let card = toolCardEl(evt.tool_call_id);
-  if (!card) {
-    let args = {};
-    try { args = evt.args_json ? JSON.parse(evt.args_json) : {}; } catch (e) { args = {}; }
-    card = renderToolCard({ tool_call_id: evt.tool_call_id, name: evt.tool || "tool", args: args });
-  }
-  if (!card) return;
-  attachApprovalToCard(card, approvalSpecFrom(evt));
-  scrollToBottomSmooth();
-}
-
-// ---------------------------------------------------------------------------
-// v1.0.129: the floating approval prompt.
-//
-// Why: the decision used to live only inside the tool card in the transcript.
-// On a long turn that card is above the viewport, so the user had to scroll to
-// reach "Allow". This prompt is pinned directly ABOVE the composer, so the
-// decision is always one click away without scrolling.
-//
-// Invariants:
-//   * ONE instance. A new request REPLACES the content; it never appends, so
-//     prompts cannot stack or pile up (the old prompt used to stay clickable).
-//   * A decision dismisses it on success. On 409/network the surface stays and
-//     says the approval is no longer valid — it must never pretend the click
-//     landed.
-// The in-card approval remains the historical record; both surfaces call the
-// same sendApproval(), and the server decides exactly once.
-// ---------------------------------------------------------------------------
-let approvalFloatState = null;
-// Approvals this page already decided. A history refresh can still show the
-// persisted row as awaiting_approval while the tool runs; without this guard
-// the prompt would pop back after a successful click.
-const decidedApprovalIds = new Set();
-
-function approvalFloatEls() {
-  return {
-    box: document.getElementById("approval-float"),
-    title: document.getElementById("approval-float-title"),
-    sub: document.getElementById("approval-float-sub"),
-    preview: document.getElementById("approval-float-preview"),
-    remaining: document.getElementById("approval-float-remaining"),
-    note: document.getElementById("approval-float-note"),
-    approve: document.getElementById("approval-float-approve"),
-    deny: document.getElementById("approval-float-deny"),
-    state: document.getElementById("approval-float-state"),
-  };
-}
-
-/// v3.0 R13-C-2: the bar lives in FLOW inside #composer, so there is no
-/// position to compute and nothing that can drift when the layout changes.
-///
-/// This used to be a `position: fixed` calculation from the composer's rect,
-/// plus a reservation of the bar's height at the end of the transcript. Both
-/// were needed because fixed positioning painted the bar over the newest
-/// message — measured: the bar sat at top=375 in a 900px window while the
-/// composer was at 792, on top of the approval card's own 允许这次 button, so a
-/// click there did nothing. In flow the composer grows instead: the card can
-/// never be under the bar, and no measurement has to be repeated on resize.
-function positionApprovalFloat() {}
-
-function setApprovalFloatBusy(busy) {
-  const els = approvalFloatEls();
-  if (!els.box) return;
-  els.box.dataset.busy = busy ? "1" : "0";
-  if (els.approve) els.approve.disabled = !!busy;
-  if (els.deny) els.deny.disabled = !!busy;
-}
-
-function hideApprovalFloat(approvalId) {
-  const els = approvalFloatEls();
-  if (!els.box) return;
-  const current = els.box.getAttribute("data-approval") || "";
-  if (approvalId && current && current !== String(approvalId)) return;
-  if (approvalFloatState && approvalFloatState.timer) clearInterval(approvalFloatState.timer);
-  if (approvalFloatState && approvalFloatState.raf) cancelAnimationFrame(approvalFloatState.raf);
-  approvalFloatState = null;
-  els.box.classList.add("hidden");
-  els.box.classList.remove("deciding", "invalid");
-  els.box.setAttribute("data-approval", "");
-  els.box.dataset.busy = "0";
-  // v4.0.1: the stylesheet lifts a toast clear of the approval area while a
-  // prompt is open; drop the marker the moment the prompt goes away.
-  if (document.body) document.body.classList.remove("has-approval");
-  if (els.state) {
-    els.state.textContent = "";
-    els.state.classList.add("hidden");
-  }
-}
-
-function hideApprovalFloatForCall(callId) {
-  if (!approvalFloatState) return;
-  if (callId && String(callId) !== String(approvalFloatState.callId || "")) return;
-  hideApprovalFloat(approvalFloatState.id);
-}
-
-function tickApprovalFloat() {
-  const st = approvalFloatState;
-  const els = approvalFloatEls();
-  if (!st || !els.box || els.box.classList.contains("hidden")) return;
-  const expires = Number(st.spec.expiresAt || 0);
-  if (!expires) return;
-  const left = expires * 1000 - Date.now();
-  if (els.remaining) {
-    els.remaining.textContent = left > 0
-      ? t("approval.remaining", { m: Math.ceil(left / 60000) })
-      : t("approval.expired");
-  }
-  if (left <= 0) hideApprovalFloat(st.id);
-}
-
-function showApprovalFloat(callId, spec) {
-  if (!spec || !spec.id || spec.disabled) return;
-  if (decidedApprovalIds.has(String(spec.id))) return;
-  if (decidedApprovalIds.size > 200) decidedApprovalIds.clear();
-  const els = approvalFloatEls();
-  if (!els.box) return;
-  if (approvalFloatState && approvalFloatState.timer) clearInterval(approvalFloatState.timer);
-  approvalFloatState = { callId: callId || "", id: String(spec.id), spec: spec, timer: null, raf: null, lastH: -1 };
-  els.box.setAttribute("data-approval", String(spec.id));
-  els.box.dataset.busy = "0";
-  els.box.classList.remove("hidden", "deciding", "invalid");
-  if (document.body) document.body.classList.add("has-approval");
-  if (els.title) els.title.textContent = spec.title || "";
-  if (els.sub) els.sub.textContent = spec.subtitle || "";
-  if (els.preview) {
-    els.preview.textContent = spec.previewText || "";
-    els.preview.classList.toggle("hidden", !spec.previewText);
-  }
-  if (els.note) els.note.textContent = spec.note || "";
-  if (els.state) { els.state.textContent = ""; els.state.classList.add("hidden"); }
-  if (els.approve) {
-    els.approve.textContent = spec.approveText || t("approval.approve");
-    els.approve.disabled = false;
-  }
-  if (els.deny) {
-    els.deny.textContent = spec.denyText || t("approval.deny");
-    els.deny.disabled = false;
-  }
-  if (els.remaining) els.remaining.textContent = spec.remainingText || "";
-  positionApprovalFloat();
-  if (spec.expiresAt) approvalFloatState.timer = setInterval(tickApprovalFloat, 1000);
-}
-
-function decideApprovalFloat(decision) {
-  const st = approvalFloatState;
-  const els = approvalFloatEls();
-  if (!st || !els.box || els.box.dataset.busy === "1") return;
-  if (els.box.classList.contains("hidden")) return;
-  setApprovalFloatBusy(true);
-  els.box.classList.add("deciding");
-  if (els.state) {
-    els.state.textContent = t("approval.submitting");
-    els.state.classList.remove("hidden");
-  }
-  const card = toolCardEl(st.callId);
-  sendApproval(decision, st.id, { parentElement: card }, function (ok, label) {
-    if (ok) {
-      // A decision removes the prompt. Never leave it behind to be clicked
-      // twice, and never stack a second one on top.
-      decidedApprovalIds.add(String(st.id));
-      hideApprovalFloat(st.id);
-      return;
-    }
-    setApprovalFloatBusy(false);
-    els.box.classList.remove("deciding");
-    els.box.classList.add("invalid");
-    if (els.approve) els.approve.disabled = true;
-    if (els.deny) els.deny.disabled = true;
-    if (els.state) {
-      els.state.textContent = label || t("approval.invalid");
-      els.state.classList.remove("hidden");
-    }
-  });
-}
-
-(function wireApprovalFloat() {
-  const els = approvalFloatEls();
-  if (!els.box) return;
-  if (els.approve) els.approve.addEventListener("click", function () { decideApprovalFloat("approve"); });
-  if (els.deny) els.deny.addEventListener("click", function () { decideApprovalFloat("deny"); });
-  // v3.0 R13-C-2: no resize or observer work is needed any more. The bar is laid
-  // out inside #composer, so the browser keeps it above the input by itself —
-  // there is no computed position left to go stale.
-})();
 
 // ===== v1.1.0 (P0-2b): apply_patch renders as a reviewable diff card =====
 // The freeform apply_patch tool carries its patch as plain text in its
@@ -2139,7 +1851,7 @@ function diffParsePatch(text) {
     if (files[j].lines.length > 0) kept.push(files[j]);
   }
   var ok = kept.length > 0;
-  return { ok: ok, files: kept, adds: adds, dels: dels, error: ok ? "" : (typeof t === "function" ? t("diff.unparseable") : "无法解析补丁") };
+  return { ok: ok, files: kept, adds: adds, dels: dels, error: ok ? "" : (typeof t === "function" ? t("diff.unparseable") : "Could not parse the patch") };
 }
 
 // Decorate an already-built tool card when the call is apply_patch (or carries
@@ -2175,14 +1887,14 @@ function renderPatchDiff(card, spec) {
   if (preview && preview.parentNode) preview.parentNode.removeChild(preview);
   var sum = el("div", "tool-diff-sum");
   if (!parsed.ok) {
-    sum.appendChild(el("span", "tool-diff-bad", tr("diff.bad", null, "无法解析")));
+    sum.appendChild(el("span", "tool-diff-bad", tr("diff.bad", null, "Unparseable")));
   } else {
-    sum.appendChild(el("span", "tool-diff-files", tr("diff.files", { n: parsed.files.length }, parsed.files.length + " 个文件")));
+    sum.appendChild(el("span", "tool-diff-files", tr("diff.files", { n: parsed.files.length }, parsed.files.length + " files")));
     sum.appendChild(el("span", "diff-add-n", "+" + parsed.adds));
     sum.appendChild(el("span", "diff-del-n", "−" + parsed.dels));
   }
   // R24-A: the summary does NOT go under the row. The row itself says
-  // "已编辑 qa-r24-patched.txt +17 -0"; a second line under it would make the
+  // "Edited qa-r24-patched.txt +17 -0"; a second line under it would make the
   // call two lines tall, and the details belong behind the chevron.
   var detail = card.querySelector(".tool-detail");
   if (detail) detail.appendChild(sum);
@@ -2228,8 +1940,8 @@ function renderPatchDiff(card, spec) {
       for (var k = 0; k < limit; k++) body.appendChild(rowNode(file.lines[k]));
       if (file.lines.length > DIFF_PREVIEW_LINES) {
         var more = el("button", "tool-diff-more",
-          all ? tr("diff.collapse", null, "收起")
-            : tr("diff.showAll", { n: file.lines.length }, "展开全部 " + file.lines.length + " 行"));
+          all ? tr("diff.collapse", null, "Collapse")
+            : tr("diff.showAll", { n: file.lines.length }, "Show all " + file.lines.length + " lines"));
         more.type = "button";
         more.addEventListener("click", function () { all = !all; paint(); });
         body.appendChild(more);
@@ -2244,7 +1956,7 @@ function renderPatchDiff(card, spec) {
   }
 
   if (!parsed.ok) {
-    diff.appendChild(el("div", "tool-diff-error", tr("diff.unparseable", null, "无法解析补丁")));
+    diff.appendChild(el("div", "tool-diff-error", tr("diff.unparseable", null, "Could not parse the patch")));
   } else {
     for (var f = 0; f < parsed.files.length; f++) diff.appendChild(fileNode(parsed.files[f]));
   }
@@ -4034,7 +3746,7 @@ function subAgentGroupLabels() {
     done: "done",
     cancelled: "stopped",
     // v3.0.3 R27: records that name no conversation are NOT part of this card
-    // (they live in the popover 未知会话 row), so there is no unknown section.
+    // (they live in the popover unknown session row), so there is no unknown section.
     open: t("report.open") || "Open",
     empty: "No sub-agents",
   };
@@ -4126,7 +3838,7 @@ function collapseThinkingLine() {
   el.title = secs > 0 ? t("thought.expand") + " · " + secs + "s" : t("thought.expand");
   // v3.0 R7-0: the thought is now a settled block of this turn, so the group
   // header below it counts it (a header that ignored thinking said
-  // "执行 3 条命令" for a turn that thought twice).
+  // "ran 3 commands" for a turn that thought twice).
   if (typeof refreshGroupHeadsInTurn === "function") refreshGroupHeadsInTurn(el);
   el.classList.add("collapsing");
   const fromH = el.offsetHeight || 0;

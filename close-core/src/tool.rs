@@ -313,11 +313,21 @@ impl ToolRegistry {
     /// `specs_all` still lists it for audits.
     pub fn specs(&self) -> Vec<ToolSpec> {
         let mut v = self.specs_all();
+        // v5.3.1: the MCP pool is disclosed by BUDGET, not by a fixed rule. A
+        // pool that fits the threshold is inlined into the model surface; a
+        // pool that does not is withheld and stays reachable through
+        // tool_search / mcp_invoke. The plan is recomputed here, so a server
+        // that connects or disconnects changes the surface without a restart.
+        let mcp_plan = crate::tools::mcp_disclosure::plan_now(&v);
         let builtins = self.builtins.read();
         v.retain(|s| {
-            !builtins.contains(&s.name)
-                || (crate::tools::is_model_exposed(&s.name)
-                    && !crate::tool_surface::hidden_now(&s.name))
+            if !builtins.contains(&s.name) {
+                return true;
+            }
+            if crate::tools::mcp_disclosure::is_mcp_name(&s.name) {
+                return mcp_plan.is_inline(&s.name);
+            }
+            crate::tools::is_model_exposed(&s.name) && !crate::tool_surface::hidden_now(&s.name)
         });
         v
     }
@@ -587,8 +597,8 @@ fn json_status_reports_failure(text: &str) -> bool {
 ///
 /// * `run_shell` / `python_exec` / `cargo_exec` report a non-zero process exit
 ///   as an ordinary Ok string (`exit_code=N\n…`). That is a failed call, not a
-///   successful one — the row must say 失败 (and carry the exit code), not
-///   "已执行" with output counts;
+///   successful one -- the row must say failed (and carry the exit code), not
+///   "ran" with output counts;
 /// * a cancelled exec prints `cancelled\nstdout:…` — also not a success;
 /// * `smart_test` reporting "Test run FAILED…" did fail the test run.
 ///

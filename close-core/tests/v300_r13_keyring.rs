@@ -90,7 +90,7 @@ fn a_deleted_keyring_entry_is_a_loud_error_not_a_silent_no_key() {
     let msg = &loaded.key_errors[0];
     assert!(msg.contains("keyring:model"), "the entry must be named: {msg}");
     assert!(
-        msg.contains("条目被删除了"),
+        msg.contains("the entry was deleted"),
         "it must say the entry is gone, in words a person reads: {msg}"
     );
     // v3.0 R20: the sentence no longer carries the fix. Six broken keys
@@ -98,11 +98,11 @@ fn a_deleted_keyring_entry_is_a_loud_error_not_a_silent_no_key() {
     // what filled the settings page with red prose; the fix is a BUTTON
     // on the row now, and the machine-readable part is in key_slots.
     assert!(
-        !msg.contains("设置 → 安全"),
+        !msg.contains("Settings -> Security"),
         "the per-slot sentence must not repeat the fix advice: {msg}"
     );
     assert!(
-        msg.contains("配置文件里没有明文 key"),
+        msg.contains("no plaintext key in the config file"),
         "and that no plaintext key is left to fall back on: {msg}"
     );
     // The STRUCTURED view is what the pane renders: one row per slot,
@@ -196,9 +196,80 @@ fn a_keychain_that_refuses_the_write_leaves_the_plaintext_and_says_so() {
         c.seal_key_refs()
     };
     assert!(
-        warnings.iter().any(|w| w.contains("钥匙串不可用") && w.contains("仍在配置文件里")),
+        warnings.iter().any(|w| {
+            w.contains("OS keychain unavailable")
+                && w.contains("stays in config.toml")
+                && w.contains("mode 0600")
+        }),
         "level one of the copy: the keychain refused but the key is still in the file: {warnings:?}"
     );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// v5.3.1: a machine with no keychain at all (headless Linux without Secret
+/// Service) degrades silently: probe ONCE, keep the plaintext key, return no
+/// warning, and never call the backend's set(). This is the sandbox failure
+/// where every save logged six DBus ERROR lines and a GUI-only Chinese hint.
+#[test]
+fn an_absent_keychain_degrades_silently_after_one_probe() {
+    let _g = serial();
+    struct Absent {
+        probes: std::sync::atomic::AtomicUsize,
+        writes: std::sync::atomic::AtomicUsize,
+    }
+    impl secrets::SecretStore for Absent {
+        fn get(&self, _: &str) -> Result<String, String> {
+            Err("no secret service".into())
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), String> {
+            self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err("no secret service".into())
+        }
+        fn delete(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn kind(&self) -> &'static str {
+            "absent"
+        }
+        fn available(&self) -> bool {
+            self.probes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            false
+        }
+    }
+    let store = Arc::new(Absent {
+        probes: std::sync::atomic::AtomicUsize::new(0),
+        writes: std::sync::atomic::AtomicUsize::new(0),
+    });
+    secrets::set_store(store.clone());
+    let dir = tmpdir("absent");
+    let path = dir.join("config.toml");
+    let mut cfg = Config::default();
+    let mut model = cfg.model.clone().unwrap_or_default();
+    model.api_key = FAKE_KEY.to_string();
+    cfg.model = Some(model);
+    let warnings = cfg.save_reporting(&path).expect("save succeeds");
+    assert!(warnings.is_empty(), "no warning when the machine has no keychain: {warnings:?}");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(FAKE_KEY), "plaintext key stays in config.toml:\n{text}");
+    assert!(!text.contains("api_key_ref"), "no dangling reference may be written");
+    assert_eq!(
+        store.writes.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "an unavailable backend must not be asked to write on every save"
+    );
+    // A second save reuses the cached probe result (one probe per process).
+    let _ = cfg.save_reporting(&path).expect("second save succeeds");
+    assert_eq!(
+        store.probes.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "capability is probed once and cached"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "plaintext key file must stay 0600");
+    }
     std::fs::remove_dir_all(&dir).ok();
 }
 

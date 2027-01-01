@@ -1,108 +1,108 @@
-# 工作区协议（v1.0.109-C）
+# Workspace protocol (v1.0.109-C)
 
-> 这份文档是**契约**，不是说明文。改 `close-core/src/workspace.rs` 里的
-> `WorkspaceItem` / `PROTOCOL_VERSION` 之前必须读它。
+> This document is a **contract**, not an explanation. Before changing
+> `WorkspaceItem` / `PROTOCOL_VERSION` in `close-core/src/workspace.rs`, you must read it.
 >
-> 背景：1.0.107–1.0.108 的工作区是「工具广播一个事件，指望页面接住」。
-> 页面一旦漏帧、被遮挡、正在 reload，工具就整份预算烧光。1.0.109 把这条路
-> 改成 **服务端队列 + 带序号的 item 日志 + 面板拉取认领**，界面降级为渲染器。
+> Background: the workspace of 1.0.107-1.0.108 was "a tool broadcasts an event and hopes the page catches it".
+> Once the page drops a frame, is occluded, or is reloading, the tool burns its entire budget. 1.0.109 changes this path
+> into **a server-side queue + a sequenced item log + panel pull-to-claim**, with the interface demoted to a renderer.
 
-## 1. 三句话
+## 1. Three sentences
 
-1. **工具不投递，只排队。** `workspace_open/act/read` 把请求 park 进服务端队列，
-   然后等答案；投递由面板主动拉取完成。
-2. **日志负责「发生了什么」，队列负责「现在能干什么」。** 前者可重放、可渲染，
-   后者带所有权、可执行。两者**绝不能混用**：重放日志永远不能触发动作。
-3. **界面是渲染器。** 面板只做两件事：按 `item.type` 渲染日志、按 `pending`
-   认领并执行。
+1. **Tools do not deliver, they only enqueue.** `workspace_open/act/read` park the request in the server-side queue,
+   then wait for the answer; delivery is completed by the panel actively pulling.
+2. **The log is responsible for "what happened", the queue for "what can be done now".** The former is replayable and renderable,
+   the latter carries ownership and is executable. The two **must never be mixed**: replaying the log must never trigger an action.
+3. **The interface is a renderer.** The panel does only two things: render the log by `item.type`, and claim by `pending`
+   and execute.
 
-## 2. 两个流
+## 2. Two streams
 
 `GET /api/workspace/stream?since=<cursor>&claim=<panelId>&wait_ms=<n>`
 
-| 字段 | 含义 | 用途 |
+| Field | Meaning | Use |
 |---|---|---|
-| `protocol` | 协议版本（当前 **2**） | 页面先握手，版本不符就拒绝驱动 |
-| `cursor` | 服务端已分配的最大序号 | 客户端记它当 `since` |
-| `items[]` | 序号 > `since` 的日志条目 | **渲染** |
-| `truncated` | `since` 落在日志窗口之外 | 客户端必须重置渲染状态 |
-| `pending[]` | 本面板此刻可认领的请求（含 `claim` 字段） | **执行** |
-| `desired_seq` / `desired` | `open` 的幂等兜底槽位 | 与日志同一条 poll 送出 |
-| `claimed_by` | 服务端记录的认领者 | 诊断 |
+| `protocol` | Protocol version (currently **2**) | The page handshakes first; on a version mismatch it refuses to drive |
+| `cursor` | The largest sequence number the server has assigned | The client remembers it as `since` |
+| `items[]` | Log entries with sequence > `since` | **Render** |
+| `truncated` | `since` falls outside the log window | The client must reset its render state |
+| `pending[]` | Requests this panel can claim right now (including the `claim` field) | **Execute** |
+| `desired_seq` / `desired` | The idempotent fallback slot for `open` | Delivered in the same poll as the log |
+| `claimed_by` | The claimer recorded by the server | Diagnostics |
 
-`wait_ms` 是长轮询：没有东西可给时服务端**挂住**这个调用（上限 10 s，60 ms 粒度），
-期间持续刷新心跳。客户端稳态因此不需要任何 `setInterval` ——
-被遮挡的 WebKit 节流的是定时器，不是已发出请求的回调。
+`wait_ms` is long polling: when there is nothing to give, the server **holds** the call (max 10 s, 60 ms granularity),
+refreshing the heartbeat throughout. In steady state the client therefore needs no `setInterval` at all --
+an occluded WebKit throttles timers, not the callbacks of requests already issued.
 
-## 3. item 形状
+## 3. item shape
 
 ```json
-{"type":"request",  "seq":1, "request_id":"…", "kind":"read|act|open",
- "payload":{…}, "timeout_ms":12000, "arrived_ms":0}
-{"type":"answered", "seq":2, "request_id":"…", "ok":true, "result":{…}}
-{"type":"expired",  "seq":3, "request_id":"…", "reason":"why it failed"}
-{"type":"deferred", "seq":4, "request_id":"…"}
+{"type":"request",  "seq":1, "request_id":"...", "kind":"read|act|open",
+ "payload":{...}, "timeout_ms":12000, "arrived_ms":0}
+{"type":"answered", "seq":2, "request_id":"...", "ok":true, "result":{...}}
+{"type":"expired",  "seq":3, "request_id":"...", "reason":"why it failed"}
+{"type":"deferred", "seq":4, "request_id":"..."}
 ```
 
-- `request` 在 park 时写入，**早于**任何投递。
-- `answered` 的 `result` 就是页面回传的 JSON 原文，也是工具返回值 —— 日志和模型
-  看到的东西不可能不一致。
-- `expired` 的 `reason` 与工具拿到的那句话**是同一份字符串**。
-- `deferred` 只用于 `open` 的 desired 兜底（它幂等，允许第二条通道）。
+- `request` is written when parked, **before** any delivery.
+- The `result` of `answered` is exactly the JSON text returned by the page, and is also the tool's return value -- so the log and what the model
+  sees cannot disagree.
+- The `reason` of `expired` and the sentence the tool receives **are the same string**.
+- `deferred` is used only for the desired fallback of `open` (it is idempotent, so a second channel is allowed).
 
-序号严格递增且永不复用；这是 `since=<cursor>` 安全的前提。
+Sequence numbers strictly increase and are never reused; this is the precondition that makes `since=<cursor>` safe.
 
-## 4. 认领规则（独占执行）
+## 4. Claim rules (exclusive execution)
 
-一个请求同一时刻只能属于一个面板。
+A request can belong to only one panel at a time.
 
-| 状态 | 问 `claim` 的人 | 结果 |
+| State | Who asks `claim` | Result |
 |---|---|---|
-| 无主 | 任何面板 | `new` —— 归它 |
-| 被自己占、< 1.5 s | 自己 | `skip` |
-| 被自己占、≥ 1.5 s | 自己 | `redeliver` —— 它可能 reload 过，忘了 |
-| 被自己占、无时间戳 | 自己 | `redeliver` |
-| 被别人占、< 6 s | 其他面板 | `skip` |
-| 被别人占、≥ 6 s | 其他面板 | `steal` —— 那个页面已经死了 |
+| Unclaimed | any panel | `new` -- it belongs to it |
+| Claimed by itself, < 1.5 s | itself | `skip` |
+| Claimed by itself, >= 1.5 s | itself | `redeliver` -- it may have reloaded and forgotten |
+| Claimed by itself, no timestamp | itself | `redeliver` |
+| Claimed by another, < 6 s | other panels | `skip` |
+| Claimed by another, >= 6 s | other panels | `steal` -- that page is already dead |
 
-常量：`REDELIVER_MS = 1500`、`CLAIM_TTL_MS = 6000`
-（`close-gui/src/workspace.rs`；纯函数 `claim_decision()` 有单测）。
+Constants: `REDELIVER_MS = 1500`, `CLAIM_TTL_MS = 6000`
+(`close-gui/src/workspace.rs`; the pure function `claim_decision()` has unit tests).
 
-`POST /api/workspace/result` 收 `{request_id, owner, result}`。`owner` 与服务端记录的
-认领者不一致时**仍然接受**（先回答者胜），但会写一条 warn ——
-两个窗口抢同一个请求是可观测事件，不是静默竞争。
+`POST /api/workspace/result` accepts `{request_id, owner, result}`. When `owner` differs from the claimer recorded
+by the server it is **still accepted** (first answer wins), but a warn is written --
+two windows fighting over the same request is an observable event, not silent contention.
 
-## 5. 失败语义（不许撒谎）
+## 5. Failure semantics (no lying allowed)
 
-| 情况 | 工具看到 | 时长 |
+| Case | What the tool sees | Duration |
 |---|---|---|
-| 面板在线 | 页面 JSON | 立即 |
-| 面板在线但不接 | `did not answer within N ms` + 「已重发两次」 | ≤ 工具预算 |
-| 心跳过期（遮挡/JS 死） | 同上，但写明「上次心跳 N ms 前」并让人点到最前 / 重开应用窗口 | **≤ 2.5 s** |
-| 进程里从未有面板 | 「No panel has ever connected」 | ≤ 2.5 s |
-| `open` 无人接 | `{ok:true, via:"state-sync"}` + 日志 `deferred` | ≤ 3.75 s |
+| Panel online | the page's JSON | immediate |
+| Panel online but does not answer | `did not answer within N ms` + "already resent twice" | <= the tool budget |
+| Heartbeat expired (occlusion / JS dead) | same as above, but states "last heartbeat N ms ago" and tells the user to bring it to the front / reopen the app window | **<= 2.5 s** |
+| No panel has ever been in the process | "No panel has ever connected" | <= 2.5 s |
+| `open` with nobody answering | `{ok:true, via:"state-sync"}` + log `deferred` | <= 3.75 s |
 
-## 6. 客户端契约（写新客户端时照抄）
+## 6. Client contract (copy this when writing a new client)
 
-1. `GET /hello` 拿 `protocol`；不是 2 就别驱动面板。
-2. 记住 `cursor`（本实现存在 `localStorage` 的 `close.workspace.v1` 里）。
-3. 循环 `GET /stream?since=cursor&claim=<自己的稳定 id>&wait_ms=1200`，
-   成功就**立刻再发**，失败指数退避（600 ms → 4 s）。
-4. `items` 按 `seq` 升序**只做渲染**；`truncated` 为真就重置渲染状态并从 0 重新取。
-5. `pending` 里没见过的 `id` 才执行（本实现用 128 条 `JOB.seen` 去重）。
-6. 执行完 `POST /result`，带自己的 `owner`。
-7. **永远不要**从 `items` 里执行动作 —— 那是重放历史，会重复点击。
+1. `GET /hello` to get `protocol`; if it is not 2, do not drive the panel.
+2. Remember `cursor` (this implementation stores it in `localStorage` under `close.workspace.v1`).
+3. Loop `GET /stream?since=cursor&claim=<your own stable id>&wait_ms=1200`;
+   on success **send again immediately**, on failure back off exponentially (600 ms -> 4 s).
+4. `items` in ascending `seq` order **only render**; if `truncated` is true, reset the render state and refetch from 0.
+5. Execute only `pending` entries whose `id` has not been seen before (this implementation dedups with 128 entries in `JOB.seen`).
+6. After executing, `POST /result` with your own `owner`.
+7. **Never** execute actions from `items` -- that is replaying history and will click twice.
 
-## 7. 改动规则
+## 7. Change rules
 
-- 改 item 形状 / 增删字段 → `PROTOCOL_VERSION` +1，并在本文档 §3 同步。
-- 加能力（如 `annotate`）→ 加进 `CAPABILITIES`，页面用 `hello.capabilities` 判存在。
-- 旧页面遇到新服务端：只要 `protocol` 不等就必须退化成只读，不许猜。
-- `api_desired` 保留为兼容入口（无游标、只列待办）；新代码用 `api_stream`。
+- Change the item shape / add or remove fields -> `PROTOCOL_VERSION` + 1, and synchronize section 3 of this document.
+- Add a capability (such as `annotate`) -> add it to `CAPABILITIES`, and the page checks existence via `hello.capabilities`.
+- Old page meeting a new server: whenever `protocol` differs it must degrade to read-only; no guessing.
+- `api_desired` is kept as a compatibility entry (no cursor, lists only pending items); new code uses `api_stream`.
 
-## 8. 已知边界
+## 8. Known boundaries
 
-- 日志是**进程内**的，重启即空；跨重启的回放要靠 SQLite 会话历史，不在本协议范围。
-- 日志上限 256 条，超出后 `truncated` 为真，客户端重置而不是补齐。
-- 像素级截图仍拿不到（跨源 iframe），嵌入的页面代理只能读 DOM —— 这是浏览器的同源模型，
-  与协议无关。
+- The log is **in-process** and empty after a restart; replay across restarts relies on SQLite session history and is outside this protocol.
+- The log is capped at 256 entries; beyond that `truncated` is true and the client resets instead of catching up.
+- Pixel-level screenshots are still unavailable (cross-origin iframe); the embedded page proxy can only read the DOM -- that is the browser's same-origin model,
+  unrelated to the protocol.

@@ -100,15 +100,17 @@ async fn gui_compact_endpoint_folds_history_and_persists_checkpoint() {
 fn palette_and_i18n_expose_manual_compact_action() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let shell = std::fs::read_to_string(root.join("web/app-shell.js")).unwrap();
-    // v4.0.0: the UI string catalog moved from app-core.js to i18n-core.js
-    // (eng-depth's nine-locale split); the dictionaries still live in exactly
-    // one file and carry both the en and zh labels.
-    let core = std::fs::read_to_string(root.join("web/i18n-core.js")).unwrap();
+    // The built-in UI catalogue is the English dictionary under web/lang/en.json.
+    let core = std::fs::read_to_string(root.join("web/lang/en.json")).unwrap();
     assert!(shell.contains("apiUrl(\"/api/compact\")"), "palette action must call /api/compact");
     assert!(shell.contains("palette.action.compact"));
-    assert_eq!(core.matches("\"palette.action.compact\"").count(), 2, "en + zh label");
-    assert_eq!(core.matches("\"compact.done\"").count(), 2);
-    assert!(core.contains("立即压缩上下文"));
+    assert_eq!(
+        core.matches("\"palette.action.compact\"").count(),
+        1,
+        "one label in the English catalogue"
+    );
+    assert_eq!(core.matches("\"compact.done\"").count(), 1);
+    assert!(core.contains("Compact context now"));
 }
 
 // ---------------------------------------------------------------------------

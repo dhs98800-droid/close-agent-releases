@@ -1,41 +1,41 @@
 --- 1 row ---
-1 个模型的密钥无法从钥匙串读取 [一键重试] [收起]
-原因：钥匙串没有回应（未解锁，或这个版本还没拿到授权）
-DeepSeek 主力 · 未授权 [重试钥匙串 重新填写]
+1 model key(s) could not be read from the keychain [Retry all] [Collapse]
+Reason: the keychain did not respond (locked, or this build has not been granted access)
+Provider Alpha · Unauthorized [Retry keychain Refill]
 --- 6 rows ---
-6 个模型的密钥无法从钥匙串读取 [一键重试] [收起]
-原因：钥匙串没有回应（未解锁，或这个版本还没拿到授权）
-原因：钥匙串里的条目已经被删除了
-DeepSeek 主力 · 未授权 [重试钥匙串 重新填写]
-GLM 4.6 · 未授权 [重试钥匙串 重新填写]
-Kimi K2 · 条目已删除 [重试钥匙串 重新填写]
-Qwen3 Max · 未授权 [重试钥匙串 重新填写]
-OpenAI o4 · 条目已删除 [重试钥匙串 重新填写]
-本地 Ollama · 未授权 [重试钥匙串 重新填写]
+6 model key(s) could not be read from the keychain [Retry all] [Collapse]
+Reason: the keychain did not respond (locked, or this build has not been granted access)
+Reason: the entry has been deleted from the keychain
+Provider Alpha · Unauthorized [Retry keychain Refill]
+Provider Beta · Unauthorized [Retry keychain Refill]
+Provider Gamma · Entry deleted [Retry keychain Refill]
+Provider Delta · Unauthorized [Retry keychain Refill]
+Provider Epsilon · Entry deleted [Retry keychain Refill]
+Local runtime · Unauthorized [Retry keychain Refill]
 --- 20 rows ---
-20 个模型的密钥无法从钥匙串读取 [一键重试] [收起]
-原因：钥匙串没有回应（未解锁，或这个版本还没拿到授权）
-原因：钥匙串里的条目已经被删除了
-原因：钥匙串暂时不可用
-DeepSeek 主力 · 未授权 [重试钥匙串 重新填写]
-GLM 4.6 · 条目已删除 [重试钥匙串 重新填写]
-Kimi K2 · 不可用 [重试钥匙串 重新填写]
-Qwen3 Max · 未授权 [重试钥匙串 重新填写]
-OpenAI o4 · 条目已删除 [重试钥匙串 重新填写]
-本地 Ollama · 不可用 [重试钥匙串 重新填写]
-模型 7 · 未授权 [重试钥匙串 重新填写]
-模型 8 · 条目已删除 [重试钥匙串 重新填写]
-模型 9 · 不可用 [重试钥匙串 重新填写]
-模型 10 · 未授权 [重试钥匙串 重新填写]
-模型 11 · 条目已删除 [重试钥匙串 重新填写]
-模型 12 · 不可用 [重试钥匙串 重新填写]
-模型 13 · 未授权 [重试钥匙串 重新填写]
-模型 14 · 条目已删除 [重试钥匙串 重新填写]
-模型 15 · 不可用 [重试钥匙串 重新填写]
-模型 16 · 未授权 [重试钥匙串 重新填写]
-模型 17 · 条目已删除 [重试钥匙串 重新填写]
-模型 18 · 不可用 [重试钥匙串 重新填写]
-模型 19 · 未授权 [重试钥匙串 重新填写]
-模型 20 · 条目已删除 [重试钥匙串 重新填写]
+20 model key(s) could not be read from the keychain [Retry all] [Collapse]
+Reason: the keychain did not respond (locked, or this build has not been granted access)
+Reason: the entry has been deleted from the keychain
+Reason: the keychain is temporarily unavailable
+Provider Alpha · Unauthorized [Retry keychain Refill]
+Provider Beta · Entry deleted [Retry keychain Refill]
+Provider Gamma · Unavailable [Retry keychain Refill]
+Provider Delta · Unauthorized [Retry keychain Refill]
+Provider Epsilon · Entry deleted [Retry keychain Refill]
+Local runtime · Unavailable [Retry keychain Refill]
+Model 7 · Unauthorized [Retry keychain Refill]
+Model 8 · Entry deleted [Retry keychain Refill]
+Model 9 · Unavailable [Retry keychain Refill]
+Model 10 · Unauthorized [Retry keychain Refill]
+Model 11 · Entry deleted [Retry keychain Refill]
+Model 12 · Unavailable [Retry keychain Refill]
+Model 13 · Unauthorized [Retry keychain Refill]
+Model 14 · Entry deleted [Retry keychain Refill]
+Model 15 · Unavailable [Retry keychain Refill]
+Model 16 · Unauthorized [Retry keychain Refill]
+Model 17 · Entry deleted [Retry keychain Refill]
+Model 18 · Unavailable [Retry keychain Refill]
+Model 19 · Unauthorized [Retry keychain Refill]
+Model 20 · Entry deleted [Retry keychain Refill]
 --- 6 rows, collapsed ---
-6 个模型的密钥无法从钥匙串读取 [一键重试] [查看]
+6 model key(s) could not be read from the keychain [Retry all] [Show]

@@ -159,7 +159,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(
             d.join("SKILL.md"),
-            "---\nname: friendly\ndescription: Say hello.\nwhen_to_use: greeting\ntriggers: hello, 你好\n---\n\n# Body\nSay hi.\n",
+            "---\nname: friendly\ndescription: Say hello.\nwhen_to_use: greeting\ntriggers: hello, \u{4f60}\u{597d}\n---\n\n# Body\nSay hi.\n",
         )
         .unwrap();
         let _guard = ToolCwdGuard::install(ws.clone());

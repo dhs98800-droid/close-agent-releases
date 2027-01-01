@@ -1,8 +1,8 @@
 //! Built-in tools.
 //!
-//! 84 built-in tools registered by `register_builtins` (see BUILTIN_TOOL_NAMES).
+//! 91 built-in tools registered by `register_builtins` (see BUILTIN_TOOL_NAMES).
 //!
-//! Only [`MODEL_EXPOSED_TOOLS`] (one entry point per capability, 61 of the 84)
+//! Only [`MODEL_EXPOSED_TOOLS`] (one entry point per capability, 68 of the 91)
 //! is shown to the model; the rest stay registered and stay CALLABLE. A historic
 //! name is re-routed through [`TOOL_ALIASES`] only when the exposed tool can
 //! honour the whole call; every other hidden name runs its own implementation
@@ -70,7 +70,11 @@ pub mod workspace;
 pub mod consult_advisor;
 pub mod use_skill;
 pub mod view_task;
+pub mod mcp_disclosure;
+pub mod mcp_invoke;
 pub mod mcp_registry;
+pub mod subagent_control;
+pub mod worktree_tools;
 // v3.0 P2: the model can measure its own context window and open a fresh one.
 pub mod context_window;
 // v3.0 P5: the model can make a picture, not only look at one.
@@ -92,7 +96,7 @@ pub use grep_files::FindReferencesTool;
 use crate::tool::{ToolRegistry, ToolSpec};
 
 /// The fixed set of built-in tool names.
-pub const BUILTIN_TOOL_NAMES: [&str; 84] = [
+pub const BUILTIN_TOOL_NAMES: [&str; 91] = [
     "python_exec",
     "calc",
     "json_query",
@@ -189,6 +193,15 @@ pub const BUILTIN_TOOL_NAMES: [&str; 84] = [
     // v4.0.2: capability-gated local media reading (injected on the wire only
     // when the model declares video/audio input support).
     "read_media",
+    // v5.3.1: the MCP escape hatch, the user-visible git worktree and the
+    // four sub-agent control tools.
+    "mcp_invoke",
+    "enter_worktree",
+    "exit_worktree",
+    "list_agents",
+    "send_message",
+    "wait_agent",
+    "interrupt_agent",
 ];
 
 /// The tools the MODEL is shown — one entry point per capability.
@@ -217,6 +230,9 @@ pub const BUILTIN_TOOL_NAMES: [&str; 84] = [
 /// | document | `document_read`, `document_create`, `document_convert`, `document_render`, `document_recalculate` | — |
 /// | session | `session_search`, `session_event_search`, `session_trace`, `session_event_trace`, `session_event_read`, `list_session`, `list_workspace` | — |
 /// | jobs | `job_list`, `job_output`, `job_kill` | — |
+/// | mcp | `mcp_invoke` | - |
+/// | worktree | `enter_worktree`, `exit_worktree` | - |
+/// | sub-agents | `list_agents`, `send_message`, `wait_agent`, `interrupt_agent` | - |
 ///
 /// 61 exposed + 23 hidden = 84 registered. The table is checked against
 /// `MODEL_EXPOSED_TOOLS` / `BUILTIN_TOOL_NAMES` by
@@ -321,12 +337,22 @@ pub const MODEL_EXPOSED_TOOLS: &[&str] = &[
     "job_list",
     "job_output",
     "job_kill",
+    // v5.3.1: the MCP escape hatch (the MCP pool is disclosed by budget, and
+    // a withheld tool is still reached through mcp_invoke), the user-visible
+    // git worktree, and the sub-agent control tools.
+    "mcp_invoke",
+    "enter_worktree",
+    "exit_worktree",
+    "list_agents",
+    "send_message",
+    "wait_agent",
+    "interrupt_agent",
 ];
 
 /// v4.0.0 (P1-4): the additional tools the shared host surface
 /// (`close_gui::tool_surface::register_shared_tools`) registers on top of the
 /// 61 built-in exposed tools. v4.3.0 adds `close_stop` (Close unified pause),
-/// so the model sees [`MODEL_VISIBLE_TOOLS_COUNT`] = 79 tools in the GUI and
+/// so the model sees [`MODEL_VISIBLE_TOOLS_COUNT`] = 86 tools in the GUI and
 /// the CLI (GUI-only visualization tools are gated off in the CLI surface);
 /// this constant keeps the count one place so docs/gates cannot drift.
 pub const HOST_SURFACE_TOOLS: [&str; 18] = [
@@ -350,8 +376,8 @@ pub const HOST_SURFACE_TOOLS: [&str; 18] = [
     "delegate_external_agent",
 ];
 
-/// Total fixed model-visible tool surface: built-in exposed (61) + shared host
-/// tools (18) = 79.
+/// Total fixed model-visible tool surface: built-in exposed (68) + shared host
+/// tools (18) = 86.
 pub const MODEL_VISIBLE_TOOLS_COUNT: usize =
     MODEL_EXPOSED_TOOLS.len() + HOST_SURFACE_TOOLS.len();
 
@@ -929,6 +955,16 @@ pub fn register_builtins(registry: &ToolRegistry) {
     registry.register(job_tools::JobListTool);
     registry.register(job_tools::JobOutputTool);
     registry.register(job_tools::JobKillTool);
+    // v5.3.1: the MCP escape hatch (the pool is disclosed by budget, and
+    // mcp_invoke is how a withheld tool is still reached), the user-visible
+    // git worktree, and the four sub-agent control tools.
+    registry.register(mcp_invoke::McpInvokeTool);
+    registry.register(worktree_tools::EnterWorktreeTool);
+    registry.register(worktree_tools::ExitWorktreeTool);
+    registry.register(subagent_control::ListAgentsTool);
+    registry.register(subagent_control::SendMessageTool);
+    registry.register(subagent_control::WaitAgentTool);
+    registry.register(subagent_control::InterruptAgentTool);
     // v3.2 guarded pipeline defaults: environment tool allow/deny/ask lists
     // and the permission_rules command table are installed into the registry.
     registry.set_guards(crate::tool_pipeline::ToolGuards::from_env());
@@ -1216,8 +1252,8 @@ mod tests {
         // registered. Exact count (stricter than the old 18..=25 range) so a
         // future addition must update this pin and the capability table together.
         assert_eq!(
-            before, 61,
-            "exposed surface is {before} tools, expected 61"
+            before, 68,
+            "exposed surface is {before} tools, expected 68"
         );
         assert!(
             before < BUILTIN_TOOL_NAMES.len(),
@@ -1402,8 +1438,8 @@ mod tests {
     fn the_directory_docs_state_the_real_tool_count() {
         let expected = BUILTIN_TOOL_NAMES.len().to_string();
         for (file, marker, body) in [
-            ("README.md", "個註冊工具", include_str!("README.md")),
-            ("HANDOFF.md", "個內建工具", include_str!("HANDOFF.md")),
+            ("README.md", "registered tools", include_str!("README.md")),
+            ("HANDOFF.md", "built-in tools", include_str!("HANDOFF.md")),
         ] {
             let first_line = body.lines().next().unwrap_or("");
             assert!(

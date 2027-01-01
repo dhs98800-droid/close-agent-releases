@@ -463,7 +463,7 @@
   // snapshot test can pin all of it.
   //
   // Rule 4 of the spec: a number that did not come from the call is NOT
-  // invented. When the count is unknown the line says 未知 rather than a
+  // invented. When the count is unknown the line says unknown rather than a
   // plausible-looking figure.
   // --- v3.0 R6-A: the ONE line a tool call gets -------------------------
   //
@@ -476,12 +476,12 @@
   //
   // The line is still a PURE function (no DOM), so a snapshot test pins it.
 
-  /// The language tool rows are written in: the app own choice, zh otherwise.
+  /// The language tool rows are written in: the app own choice, English otherwise.
   function langNow() {
     try {
       if (typeof currentLang === "string" && currentLang) return currentLang;
     } catch (e) { /* app-core has not run yet */ }
-    return "zh";
+    return "en";
   }
 
   /// The shared row table, as shipped in tool_text.js.
@@ -490,9 +490,9 @@
     if (!T) return null;
     var lang = langNow();
     if (T[lang]) return T[lang];
-    // Recognised non-zh locale without a column falls back to English, never
-    // to Chinese; the default when currentLang is unset stays zh for Boa.
-    return lang === "zh" ? T.zh : (T.en || T.zh || null);
+    // The table ships exactly one built-in language, so anything else falls
+    // back to English; the default when currentLang is unset is English too.
+    return T.en || null;
   }
 
   /// One template from the table, or "" when the table is absent.
@@ -512,11 +512,11 @@
     return s;
   }
 
-  /// The fixed order of a run summary: 思考 -> 查看文件 -> 执行命令 -> 编辑 -> 搜索 -> 其他.
+  /// The fixed order of a run summary: think -> view files -> run commands -> edit -> search -> other.
   ///
   /// R24-D: the reference order puts the FILES a run looked at before the
-  /// commands it ran, and calls that class 查看 (view), not 读取 (read) — the
-  /// row below already says 已读取文件 for the call itself.
+  /// commands it ran, and calls that class view, not read — the
+  /// row below already says read file for the call itself.
   var SUMMARY_ORDER = ["think", "read", "run", "write", "search", "other"];
 
   /// One phrase per class that actually happened, in that fixed order.
@@ -534,7 +534,7 @@
     return out;
   }
 
-  /// The sentence a run gets: 思考 2 次，执行 3 条命令. Comma-joined, no
+  /// The sentence a run gets: 2 thoughts, 3 commands. Comma-joined, no
   /// duration — the duration belongs to the turn receipt, not to this line.
   function summaryLine(counts) {
     var parts = summaryParts(counts);
@@ -584,7 +584,7 @@
 
   /// The first line of a failure, clipped: a tooltip is one line too.
   /// v3.1.1: an exec tool that exited non-zero reports `exit_code=N` on its
-  /// first line; use the shared localized 退出码 N template so the GUI, the
+  /// first line; use the shared localized exit code N template so the GUI, the
   /// replayed card and the CLI print the same failure reason — never a raw
   /// "exit_code=1" and never an output amount.
   function failureReason(result) {
@@ -639,7 +639,7 @@
   /// v3.0.3 B-02: whether a finished row reads as FAILED.
   ///
   /// The ONLY input is the tool's terminal status. Missing parameters change
-  /// the sentence (参数不可用) and nothing else — the call itself succeeded, so
+  /// the sentence (parameters unavailable) and nothing else — the call itself succeeded, so
   /// a red "failed" row next to a written file was a lie the user could see.
   function rowFailed(status) {
     return isErrorStatus(status);
@@ -664,8 +664,8 @@
   /// v3.0.9: a FAILED row names the call's object and nothing else.
   ///
   /// A failed call did not complete, so its row must not carry a completion
-  /// verb (已读取 / 已编辑 / 已执行 …) and must not print a number derived from
-  /// the error text (a one-line error is not "全文件 1 行"). Only the object
+  /// verb (read / edited / ran …) and must not print a number derived from
+  /// the error text (a one-line error is not "whole file, 1 line"). Only the object
   /// the call was about survives; the failure marker appends the reason.
   function failureObject(key, v) {
     v = v || {};
@@ -749,12 +749,12 @@
     function noParams(key) {
       if (!known) return;
       // v3.0.11: a failed preview remnant must still read as the 3.0.9 failed
-      // row (object if recoverable + reason), not as "参数不可用".
+      // row (object if recoverable + reason), not as "parameters unavailable".
       if (fromPreview && failed) return;
       spec.key = key;
       spec.noParams = true;
     }
-    // v3.0.11: a SUCCESSFUL call never says "参数不可用". When neither the
+    // v3.0.11: a SUCCESSFUL call never says "parameters unavailable". When neither the
     // arguments nor the result name the object, the row names the call and
     // its completed status from the shared table.
     function doneRow() {
@@ -799,7 +799,7 @@
       } else {
       // v3.0 R14-F (D-05): the read_file schema names the range start_line /
       // end_line; the row was reading offset / limit, which that schema never
-      // carries, so every ranged read rendered as a plain "已读取 x".
+      // carries, so every ranged read rendered as a plain "read x".
       var from = a.start_line != null ? Number(a.start_line)
         : (a.offset != null ? Number(a.offset) : null);
       var to = a.end_line != null ? Number(a.end_line) : null;
@@ -827,7 +827,7 @@
       var content = a.content == null ? "" : String(a.content);
       var n = content === "" ? 0 : content.split("\n").length;
       // v3.0 R14-F (D-09): a name that is missing must not become an empty gap in
-      // the sentence ("已编辑  ↓ +0 ↑ ?"). R24-B: when the call carries no
+      // the sentence ("Edited  ↓ +0 ↑ ?"). R24-B: when the call carries no
       // usable path either, the row says the parameters are unavailable -
       // "{}" is not a file name.
       var wname = baseName(a.path || a.file_path || "");
@@ -855,7 +855,7 @@
       //
       // v3.0.3 B-01: when the runtime measured the change (journal before-image
       // vs the file on disk), THOSE numbers win: a write_file overwrite now
-      // says -3 instead of "?", and a created file says 新文件 instead of
+      // says -3 instead of "?", and a created file says new file instead of
       // inventing a diff. No measurement = the old, honest "?".
       var measured = editMeasured(extra);
       if (measured && measured.newFile) {
@@ -1220,6 +1220,11 @@
       var jobId = clipTail(a.job_id || "", 24);
       if (!jobId && succeeded) doneRow();
       else { spec.key = tool === "job_output" ? "line.job_output" : "line.job_kill"; put("id", jobId); }
+    } else if (tool === "mcp_invoke" || tool === "enter_worktree" || tool === "exit_worktree" || tool === "list_agents" || tool === "send_message" || tool === "wait_agent" || tool === "interrupt_agent") {
+      // v5.3.1: the MCP escape hatch, the git worktree and the sub-agent
+      // control verbs share the one table; each has its own sentence.
+      spec.cls = "tool";
+      spec.key = "line." + tool;
     } else if (tool === "tool_help") {
       spec.cls = "tool";
       var helpName = a.name || a.tool || "";
@@ -1281,14 +1286,14 @@
       // v3.0.5 (B-15): no summary means the row SAYS SO. It used to fall
       // through to `put("args", JSON.stringify(...))`, which printed raw JSON
       // - or to an empty string, which printed a row with nothing after
-      // "工具". "参数不可用" is the honest answer, in both languages.
+      // "Tool". "parameters unavailable" is the honest answer, in both languages.
       var summary = summarizeArgs(a);
       if (!summary) {
         if (succeeded) {
           doneRow();
         } else if (fromPreview && failed) {
           // Failed preview remnant: fall through to the 3.0.9 failure row
-          // (tool name + reason), never "参数不可用".
+          // (tool name + reason), never "parameters unavailable".
         } else {
           spec.key = "line.unknown.noparams";
           spec.noParams = true;
@@ -1319,7 +1324,7 @@
       if (reason) spec.reason = reason;
     }
     // v3.0.8 B-16: a row whose parameters cannot be read still has to say
-    // WHICH call it was. The template's head is the class word (工具 / Tool),
+    // WHICH call it was. The template's head is the class word (tool / Tool),
     // and `.tool-name` - the only other place the name lives - is hidden by
     // the stylesheet, so this row was the one row the user had to identify
     // from the payload. The head becomes the event's own `name` field; the
@@ -1339,7 +1344,7 @@
   }
 
   /// The tail of a "parameters unavailable" row, taken from the shared table:
-  /// " · 参数不可用" / " · parameters unavailable". Only the HEAD of that
+  /// " · parameters unavailable" / " · params unavailable". Only the HEAD of that
   /// template is replaced (it is the generic class word); the tail is the
   /// one sentence both front ends print, so the wording cannot drift.
   function noparamsTail(key) {
@@ -1390,7 +1395,7 @@
   }
 
   /// The one line, as text. A failed call says so on the SAME line:
-  /// "<what happened> · 失败：<reason>". The reason is the error's first line,
+  /// "<what happened> · Failed: <reason>". The reason is the error's first line,
   /// clipped; a call that failed without an error text gets the bare marker.
   ///
   /// The marker is never cut off: the head is clipped to leave room for it.
@@ -1402,7 +1407,7 @@
     s = oneLine(s);
     // v3.0.8 B-16: the ONLY input is the terminal status, the same rule
     // updateRow has used since B-02. A call whose parameters could not be read
-    // says so in its own sentence (参数不可用); the call did not fail, so the
+    // says so in its own sentence (parameters unavailable); the call did not fail, so the
     // row must not carry the failure marker. The old condition here also read
     // spec.noParams, which turned a successful call red.
     if (rowFailed(status)) {
@@ -1413,14 +1418,14 @@
     return clipTail(s, 80);
   }
 
-  /// The tail a failed row carries: "· 失败：<reason>", or the bare marker
+  /// The tail a failed row carries: "· Failed: <reason>", or the bare marker
   /// when the row already says why (a call whose parameters are unavailable).
   function failMarker(spec) {
     var reason = spec && spec.reason ? String(spec.reason) : "";
     var txt = reason ? fill("line.failed", { line: "", reason: reason })
       : fill("line.failed.bare", { line: "" });
     txt = oneLine(txt).trim();
-    return txt || (typeof t === "function" ? t("outcome.failed") : "失败");
+    return txt || (typeof t === "function" ? t("outcome.failed") : "Failed");
   }
 
   /// The line, for the snapshot test and for anything that wants text only.
@@ -1491,7 +1496,7 @@
   }
 
   /// A section of the expanded pane: a small 11px head and the body under it.
-  /// Two of these — 输入 and 输出 — are fixed; a failed call adds a third.
+  /// Two of these — Input and Output — are fixed; a failed call adds a third.
   function detailSection(doc, kind, title) {
     const sec = doc.createElement("section");
     sec.className = "tool-detail-sec";
@@ -1516,10 +1521,10 @@
     return fallback;
   }
 
-  /// v3.0 R7-A: the third section — 建议 — exists only when the call FAILED.
+  /// v3.0 R7-A: the third section — Advice — exists only when the call FAILED.
   /// One sentence of what to try, then the one button that is actually useful
   /// here: copy the raw error so it can be pasted where it is diagnosable.
-  /// The raw text is already visible in 输出, so it is not duplicated as a
+  /// The raw text is already visible in Output, so it is not duplicated as a
   /// <details> the way the old single-block pane had to.
   function adviceSection(doc, errorText, hooks) {
     const hint = errorNext(errorText);
@@ -1605,7 +1610,7 @@
     return fallback;
   }
 
-  // v2.1: localised fragments. A unit word (条/个/处) sits in a different place
+  // v2.1: localised fragments. A unit word (item/file/place) sits in a different place
   // in each language, so the WHOLE phrase is a template and only the number is
   // substituted. An unknown key returns "" — the caller then keeps the old
   // untranslated fallback instead of printing a key name on screen.
@@ -1665,7 +1670,7 @@
   }
 
   // The group header counts what the run DID, not the tool names it used.
-  // "think" is a real class so a reasoning card lands in 思考 N 次; no ordinary
+  // "think" is a real class so a reasoning card lands in the thoughts bucket; no ordinary
   // tool is one, so the header never invents that item.
   function summaryCat(name) {
     var n = String(name || "").toLowerCase();
@@ -1808,7 +1813,7 @@
     return named ? "× " + named + dur : "×" + dur;
   }
 
-  /// A duration the way a row's receipt reads it: 320ms / 1.2s / 1 分 5 秒.
+  /// A duration the way a row's receipt reads it: 320ms / 1.2s / 1m 5s.
   function formatDuration(ms) {
     const n = Number(ms) || 0;
     if (!n) return "";
@@ -1819,7 +1824,7 @@
     return fill("dur.min", { m: m, s: Math.round(s) % 60 }) || (Math.round(s) + "s");
   }
 
-  /// 共执行 7 分 55 秒 — the whole turn. This is the ONE place a run duration
+  /// 7m 55s of runtime — the whole turn. This is the ONE place a run duration
   /// appears; the group header stopped carrying it in R6.
   function turnReceiptText(ms) {
     const n = Number(ms) || 0;
@@ -1842,7 +1847,7 @@
   }
 
   /// The expanded pane's first line: the facts that left the row.
-  /// A command says 退出码 N · 1.2s; everything else says how long it took.
+  /// A command says exit code N · 1.2s; everything else says how long it took.
   function detailMetaText(name, spec, ms, status) {
     const known = spec.error || spec.result || null;
     const code = (isShellTool(name) || (spec.exit_code != null || spec.exitCode != null))
@@ -2088,7 +2093,7 @@
     head.appendChild(toggle);
     const detail = doc.createElement("div");
     detail.className = "tool-detail";
-    // The facts that left the row land here, first thing: 退出码 0 · 1.2s.
+    // The facts that left the row land here, first thing: exit code 0 · 1.2s.
     const metaText = detailMetaText(name, spec, ms, status);
     if (metaText) {
       const meta = doc.createElement("div");
@@ -2107,7 +2112,7 @@
     // verbatim (a card must never lose the error text).
     if (spec.error) out.textContent = t("tool.errorPrefix", { msg: spec.error });
     else if (spec.result) out.textContent = spec.result;
-    // v3.0 R7-A (spec §A2): the pane is TWO fixed sections — 输入 and 输出 — and
+    // v3.0 R7-A (spec §A2): the pane is TWO fixed sections — Input and Output — and
     // they never share a block again. The input/output nodes keep their class
     // names because the live pipeline appends into them by selector.
     const secInput = detailSection(doc, "input", uiLabel("tool.detail.input", "Input"));
@@ -2218,6 +2223,30 @@
     }
     box.appendChild(meta);
 
+    // v5.3.1 (T07): the one-sentence risk explanation. It says what the call
+    // can cost; it never answers for the user.
+    if (a.riskExplanation) {
+      const explanation = doc.createElement("div");
+      explanation.className = "approval-risk-explanation";
+      explanation.textContent = a.riskExplanation;
+      box.appendChild(explanation);
+    }
+
+    // v5.3.1 (T07): the remember box. Ticking it stores the choice as a
+    // local rule for THIS command (or this tool) and the gate answers the
+    // next identical call without a card; every other safety layer still
+    // runs. Unticked keeps the old one-call-only behaviour.
+    const rememberRow = doc.createElement("label");
+    rememberRow.className = "approval-remember";
+    const rememberBox = doc.createElement("input");
+    rememberBox.type = "checkbox";
+    rememberBox.className = "approval-remember-box";
+    const rememberLabel = doc.createElement("span");
+    rememberLabel.textContent = a.rememberText || "Remember this choice";
+    rememberRow.appendChild(rememberBox);
+    rememberRow.appendChild(rememberLabel);
+    box.appendChild(rememberRow);
+
     const actions = doc.createElement("div");
     actions.className = "approval-actions";
     const approve = doc.createElement("button");
@@ -2237,7 +2266,7 @@
     const note = doc.createElement("div");
     note.className = "approval-note";
     note.textContent = a.note || "";
-    function decide(decision) {
+    function decide(decision, remember) {
       if (box.dataset.busy === "1") return;
       box.dataset.busy = "1";
       approve.disabled = true;
@@ -2252,11 +2281,19 @@
       state.textContent = a.submittingText || "Sending…";
       box.appendChild(state);
       if (typeof hooks.onDecision === "function") {
-        hooks.onDecision(box, String(a.id || ""), decision);
+        hooks.onDecision(box, String(a.id || ""), decision, remember);
       }
     }
-    approve.addEventListener("click", function () { decide("approve"); });
-    deny.addEventListener("click", function () { decide("deny"); });
+    approve.addEventListener("click", function () {
+      decide("approve", rememberBox.checked);
+    });
+    deny.addEventListener("click", function () {
+      decide("deny", rememberBox.checked);
+    });
+    // v5.3.1 (T07): keyboard parity with the terminal card. The host wires
+    // Enter/Esc globally (IME-guarded) and calls these clickers, so a
+    // keyboard answer takes the same busy/state path as a mouse answer.
+    box.__closeDecide = decide;
     actions.appendChild(approve);
     actions.appendChild(deny);
     box.appendChild(actions);

@@ -1632,7 +1632,7 @@ mod tests {
     fn sample_index() -> Value {
         serde_json::json!({
             "format": 1,
-            "title": {"en": "Close Market", "zh": "Close 市场"},
+            "title": {"en": "Close Market", "zh": "Close \u{5e02}\u{573a}"},
             "description": "official",
             "metadata": {
                 "categories": {"dev": {"title": "Development"}},
@@ -1668,7 +1668,7 @@ mod tests {
         let idx = parse_market_index(&sample_index()).unwrap();
         assert_eq!(idx.plugins.len(), 2);
         assert_eq!(idx.plugins[0].versions[0].version, "2.0.0", "sorted descending");
-        assert_eq!(idx.title.pick("zh"), "Close 市场");
+        assert_eq!(idx.title.pick("zh"), "Close \u{5e02}\u{573a}");
         assert_eq!(idx.title.pick("fr"), "Close Market");
 
         let mut bad = sample_index();

@@ -7,8 +7,9 @@
 //!    through `Config::load_auto`, which is exactly what the worker reads when it
 //!    builds an AgentConfig per turn;
 //! 3. 0 is a real value (no limit), not "unset";
-//! 4. a negative, a word and a value above 24 h are a readable 400, and the
-//!    stored value is left alone (no silent clamp).
+//! 4. a negative and a word are a readable 400, and the stored value is left
+//!    alone (no silent clamp). v5.3.1: the old 24-hour cap is gone, so a value
+//!    above 24 h is accepted and stored as written.
 
 use std::sync::Arc;
 
@@ -127,9 +128,8 @@ async fn the_turn_ceiling_round_trips_and_applies_to_the_next_turn() {
 
     // 4. readable refusals, and NOTHING is clamped or stored.
     for (body, needle) in [
-        (r#"{"max_turn_secs":-5}"#, "负数"),
-        (r#"{"max_turn_secs":"abc"}"#, "整数"),
-        (r#"{"max_turn_secs":86401}"#, "24 小时"),
+        (r#"{"max_turn_secs":-5}"#, "negative"),
+        (r#"{"max_turn_secs":"abc"}"#, "whole number"),
     ] {
         let (st, payload) = post_json(&app, "/api/settings", body, &token).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "{body} must be refused, got {payload}");
@@ -146,10 +146,27 @@ async fn the_turn_ceiling_round_trips_and_applies_to_the_next_turn() {
         assert_eq!(next_turn_secs(), 3600, "a refused value must not reach a turn");
     }
 
-    // The boundary itself is accepted: exactly 24 hours.
-    let (st, body) = post_json(&app, "/api/settings", r#"{"max_turn_secs":86400}"#, &token).await;
-    assert_eq!(st, StatusCode::OK, "24 h exactly must be accepted: {body}");
-    assert_eq!(get_json(&app, "/api/settings", &token).await["max_turn_secs"], 86400);
+    // The old 24-hour cap is gone: values above it are accepted and stored
+    // as written, and the next turn sees them.
+    for secs in [86_400u64, 86_401, 604_800, 31_536_000] {
+        let (st, body) = post_json(
+            &app,
+            "/api/settings",
+            &format!(r#"{{"max_turn_secs":{secs}}}"#),
+            &token,
+        )
+        .await;
+        assert_eq!(
+            st,
+            StatusCode::OK,
+            "{secs} s must be accepted (no 24 h cap): {body}"
+        );
+        assert_eq!(
+            get_json(&app, "/api/settings", &token).await["max_turn_secs"],
+            secs
+        );
+        assert_eq!(next_turn_secs(), secs, "the next turn must see {secs} s");
+    }
 }
 
 /// v3.0.3 F1, the pane half.
@@ -176,15 +193,17 @@ fn the_pane_has_a_minutes_field_and_a_standing_no_limit_warning() {
         "the hint must be visible, not muted"
     );
 
-    // v4.0.0: the UI string catalog lives in i18n-core.js after the nine-locale split.
-    let core = std::fs::read_to_string(root.join("i18n-core.js")).expect("i18n-core.js");
+    // The built-in UI catalogue is the English dictionary under lang/en.json.
+    let core = std::fs::read_to_string(root.join("lang/en.json")).expect("lang/en.json");
     assert!(
-        core.contains("不限制：任务可能长时间运行，日志每 10 分钟一条心跳"),
+        core.contains(
+            "No limit: a turn can run for a long time, and the log carries one heartbeat every 10 minutes."
+        ),
         "the exact sentence the requirement names"
     );
     assert!(
         core.contains("\"set.turnCap.hint\": \"No limit"),
-        "the en half must exist too (I8: both languages)"
+        "the turn-cap hint must be in the catalogue"
     );
 
     let shell = std::fs::read_to_string(root.join("app-shell.js")).expect("app-shell.js");

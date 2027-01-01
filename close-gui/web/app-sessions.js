@@ -662,6 +662,10 @@ function newSession() {
       // Cancel every response belonging to the previous view before clearing it.
       ++historyLoadToken;
       currentSessionId = data.task_id || data.id || null;
+      // v5.3.1: the Cruise control follows the conversation the view moved to.
+      if (window.CruiseMode && typeof window.CruiseMode.setSession === "function") {
+        try { window.CruiseMode.setSession(currentSessionId); } catch (e) {}
+      }
       setKindFilter("chat", { silent: true });
       // A brand-new conversation has no list: the panel must disappear, not
       // keep the previous conversation's list.
@@ -715,6 +719,11 @@ function selectSession(sessionId, opts) {
   }).then(function (r) { return r.json(); }).then(function () {
     if (myToken !== sessionSwitchToken) return; // a newer click won
     currentSessionId = sessionId;
+    // v5.3.1: a switch reads the new conversation's Cruise state at once
+    // instead of waiting for the next session tick.
+    if (window.CruiseMode && typeof window.CruiseMode.setSession === "function") {
+      try { window.CruiseMode.setSession(sessionId); } catch (e) {}
+    }
     // R23-A: the sub-agent list belongs to the conversation. Adopt this one's
     // list (or clear it) the moment the switch lands, then ask the server
     // again — the previous conversation's rows must not wait for the next 2s
@@ -798,7 +807,7 @@ function renderHistoryEntries(entries, prepend) {
       if (node && node.setAttribute) node.setAttribute("data-mid", String(entry.id));
     }
     // v3.0 R6-A: the persisted row carries its real timestamp, so a replayed
-    // turn can show the same 共执行 receipt a live one does — without inventing
+    // turn can show the same runtime receipt a live one does — without inventing
     // a duration the database never stored.
     const stamp = entry.ts || entry.created_at || entry.at || "";
     if (stamp && frag.lastChild && frag.lastChild.dataset) {
@@ -928,7 +937,7 @@ function attachHistoryTurnReceipts(frag) {
 // worker's own session.
 function renderCloseFold(text) {
   const lines = String(text).split("\n");
-  const head = lines[0].replace("[Close task finished]", "").replace("[Close 任务完成]", "").trim() || t("close.tasks");
+  const head = lines[0].replace("[Close task finished]", "").trim() || t("close.tasks");
   let status = "done";
   let session = "";
   let body = "";
@@ -993,14 +1002,14 @@ function renderOneHistoryEntry(entry, host) {
       if (typeof renderPersistedOutcome === "function" && renderPersistedOutcome(evt, host)) return;
     } catch (e) { /* fall through to the plain text */ }
   }
-  if (entry.role === "user" && (raw.startsWith("[Close system notice]") || raw.startsWith("[Close 系统通知]"))) {
+  if (entry.role === "user" && raw.startsWith("[Close system notice]")) {
     const note = document.createElement("div");
     note.className = "close-system-note";
-    note.textContent = raw.replace("[Close system notice]", "").replace("[Close 系统通知]", "").trim();
+    note.textContent = raw.replace("[Close system notice]", "").trim();
     host.appendChild(note);
     return;
   }
-  if (entry.role === "assistant" && (raw.startsWith("[Close task finished]") || raw.startsWith("[Close 任务完成]"))) {
+  if (entry.role === "assistant" && raw.startsWith("[Close task finished]")) {
     host.appendChild(renderCloseFold(raw));
     return;
   }
@@ -1107,7 +1116,7 @@ function appendDegradedEntry(host, entry) {
 // the user typed it, so it becomes ONE grey system line instead.
 function isSystemReminderText(text) {
   const s = String(text || "").replace(/^\s+/, "");
-  return s.indexOf("<system-reminder>") === 0 || s.indexOf("[Close system notice]") === 0 || s.indexOf("[Close 系统通知]") === 0;
+  return s.indexOf("<system-reminder>") === 0 || s.indexOf("[Close system notice]") === 0;
 }
 
 function systemNoteLine(text) {
@@ -1134,8 +1143,11 @@ function createUserBubbleIn(text) {
   msg.className = "msg user";
   const bubble = document.createElement("div");
   bubble.className = "bubble user";
-  bubble.textContent = text;
+  // v5.3.1 (T08/T09): history and live bubbles render the same way.
+  if (window.CloseLocalUx && CloseLocalUx.fillUserText) CloseLocalUx.fillUserText(bubble, text);
+  else bubble.textContent = text;
   msg.appendChild(bubble);
+  if (typeof appendUserCopyButton === "function") appendUserCopyButton(msg, bubble);
   return msg;
 }
 function createAssistantBubbleIn() {
@@ -1546,7 +1558,7 @@ let subAgentViewId = null;
 
 // v3.0.3 R27: records written before the `session` field existed name NO
 // conversation. They are never part of a conversation's list (R26 poured them
-// into every list); the popover offers them behind one 未知会话 row instead.
+// into every list); the popover offers them behind one unknown session row instead.
 let subAgentUnknownCount = 0;
 let subAgentUnknownItems = [];
 let subAgentUnknownOpen = false;
@@ -2140,6 +2152,22 @@ function clearUnknownSubAgents() {
     });
 }
 
+// v5.3.1: POST to a local sub-agent control endpoint. Kept at module scope
+// so the dropdown render itself never contains a fetch (the unknown-session
+// records load only when the user opens their row).
+function subAgentControlPost(path, body) {
+  return fetch(apiUrl(path), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  })
+    .then(function (r) {
+      return r.json().catch(function () {
+        return {};
+      });
+    });
+}
+
 function renderSubAgentDropdown() {
   if (!subagentList) return;
   var html = "";
@@ -2161,6 +2189,15 @@ function renderSubAgentDropdown() {
       html += '</div>';
       html += '<div class="sa-item-task" title="' + escapeHtml(item.task || "") + '">' + taskEsc + '</div>';
       if (liveEsc) html += '<div class="sa-item-live">' + liveEsc + '</div>';
+      // v5.3.1: a RUNNING child can be steered and stopped from this list -
+      // the same two verbs the model has as list_agents / send_message /
+      // interrupt_agent, over the same local registry (POST /api/agents/*).
+      if (running) {
+        html += '<div class="sa-item-actions">';
+        html += '<button type="button" class="btn-ghost sm sa-message" data-id="' + escapeHtml(item.task_id) + '">Message</button>';
+        html += '<button type="button" class="btn-ghost sm sa-interrupt" data-id="' + escapeHtml(item.task_id) + '">Stop</button>';
+        html += '</div>';
+      }
       html += '</div>';
     });
     if (all.length > SUBAGENT_POPOVER_CAP) {
@@ -2198,6 +2235,30 @@ function renderSubAgentDropdown() {
         }
         closeSubagentDropdown();
       }
+    });
+  });
+  // v5.3.1: message + stop buttons for the running children. Both POST to the
+  // local registry endpoints; a sent message is picked up at the child's next
+  // step, a stop is cooperative (the child winds down on its own).
+  subagentList.querySelectorAll(".sa-message").forEach(function (btn) {
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var id = btn.getAttribute("data-id");
+      var text = window.prompt("Message for this sub-agent. It is picked up at its next step.");
+      if (!text || !text.trim()) return;
+      subAgentControlPost("/api/agents/send", { agent: id, message: text.trim() }).then(function (d) {
+        showToast(d && d.ok ? "Message delivered" : "Could not deliver the message", 3000);
+      });
+    });
+  });
+  subagentList.querySelectorAll(".sa-interrupt").forEach(function (btn) {
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var id = btn.getAttribute("data-id");
+      if (!window.confirm("Ask this sub-agent to stop? The stop is cooperative: it winds down on its own.")) return;
+      subAgentControlPost("/api/agents/interrupt", { agent: id }).then(function (d) {
+        showToast(d && d.ok ? "Stop requested" : "Could not stop the sub-agent", 3000);
+      });
     });
   });
   var unknownToggle = document.getElementById("sa-unknown-toggle");
@@ -3140,8 +3201,8 @@ function mergeShortParagraphs(html) {
 //  - every space-separated script (Latin, Cyrillic, Greek, Arabic, Hebrew,
 //    Devanagari, Tamil, Georgian, ...) keeps its word spaces, so English,
 //    French, German, Russian, Hindi, ... all render correctly;
-//  - over-padded single-letter runs from ANY script ("d o n e", "П р и в е т")
-//    are rejoined — detected as 4+ consecutive 1-char tokens;
+//  - over-padded single-letter runs from ANY script ("d o n e", a spaced word
+//    in any alphabet) are rejoined — detected as 4+ consecutive 1-char tokens;
 //  - path/version artifacts are repaired ("C :\ Users", "4 . 1 . 13").
 const NOSPACE_SCRIPT =
   "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}" +
@@ -3188,7 +3249,7 @@ function isShortCnParagraph(node) {
 
 // v1.0.112: a richer reading surface for model output.
 //
-// Adds, idempotently (流式更新会反复调用):
+// Adds, idempotently (streaming updates call it repeatedly):
 //   * a language chip + Copy button above every code block,
 //   * GitHub-style callouts — `> [!NOTE]` / [!TIP] / [!WARNING] … —
 //   * task-list styling for GFM checkboxes.
@@ -3516,7 +3577,7 @@ function thinkToggle(el) {
 
 // v1.0.109: damped-spring height close.
 //
-// k/c/m chosen for ζ ≈ 0.58: one visible overshoot and settle inside ~280 ms.
+// k/c/m chosen for zeta ~= 0.58: one visible overshoot and settle inside ~280 ms.
 // Anything softer reads as lag; anything stiffer loses the "bounce" the owner
 // asked for. Reduced-motion users get the plain jump.
 function springCollapseHeight(el, fromH, toH, done) {

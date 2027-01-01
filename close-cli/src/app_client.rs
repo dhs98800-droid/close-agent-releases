@@ -1542,11 +1542,11 @@ mod tests {
 
     #[tokio::test]
     async fn unicode_text_is_preserved() {
-        let transport = memory(vec![ack(), delta(1, "把事件翻译成协议消息 🚀")]).await;
+        let transport = memory(vec![ack(), delta(1, "\u{628a}\u{4e8b}\u{4ef6}\u{7ffb}\u{8bd1}\u{6210}\u{534f}\u{8bae}\u{6d88}\u{606f} \u{1f680}")]).await;
         let mut client = AppClient::connect(transport).await.expect("handshake");
         let mut events = client.subscribe();
         let seen = drain(&mut events).await;
-        assert_eq!(joined_text(&seen), "把事件翻译成协议消息 🚀");
+        assert_eq!(joined_text(&seen), "\u{628a}\u{4e8b}\u{4ef6}\u{7ffb}\u{8bd1}\u{6210}\u{534f}\u{8bae}\u{6d88}\u{606f} \u{1f680}");
     }
 
     #[tokio::test]
@@ -1602,8 +1602,8 @@ mod tests {
     async fn commands_encode_to_the_documented_wire_tags() {
         let mut transport = LineClientTransport::new(&b""[..], Vec::new());
         let commands = [
-            start_turn("t-1", "整理仓库", AgentMode::Do),
-            cancel_turn("t-1", Some("用户停止".to_string())),
+            start_turn("t-1", "\u{6574}\u{7406}\u{4ed3}\u{5e93}", AgentMode::Do),
+            cancel_turn("t-1", Some("\u{7528}\u{6237}\u{505c}\u{6b62}".to_string())),
             approve_tool("c-1", false),
             set_mode(AgentMode::Plan),
             shutdown(),
@@ -1624,10 +1624,10 @@ mod tests {
         assert_eq!(frames.len(), 5);
         assert_eq!(frames[0]["type"], "start_turn");
         assert_eq!(frames[0]["turn_id"], "t-1");
-        assert_eq!(frames[0]["prompt"], "整理仓库");
+        assert_eq!(frames[0]["prompt"], "\u{6574}\u{7406}\u{4ed3}\u{5e93}");
         assert_eq!(frames[0]["mode"], "do");
         assert_eq!(frames[1]["type"], "cancel_turn");
-        assert_eq!(frames[1]["reason"], "用户停止");
+        assert_eq!(frames[1]["reason"], "\u{7528}\u{6237}\u{505c}\u{6b62}");
         assert_eq!(frames[2]["type"], "approve_tool");
         assert_eq!(frames[2]["decision"], "deny");
         assert_eq!(frames[3]["type"], "set_mode");
@@ -1641,8 +1641,8 @@ mod tests {
         let mut client = AppClient::connect(transport).await.expect("handshake");
 
         let commands = vec![
-            start_turn("t-1", "整理仓库 🚀", AgentMode::Do),
-            cancel_turn("t-1", Some("用户停止".to_string())),
+            start_turn("t-1", "\u{6574}\u{7406}\u{4ed3}\u{5e93} \u{1f680}", AgentMode::Do),
+            cancel_turn("t-1", Some("\u{7528}\u{6237}\u{505c}\u{6b62}".to_string())),
             approve_tool("c-1", true),
             set_mode(AgentMode::Plan),
             shutdown(),

@@ -15,11 +15,11 @@ fn an_unprobed_endpoint_is_shown_as_unprobed() {
     let v = CapabilityView::from_caps(None);
     assert_eq!(v.state, "unprobed");
     assert!(!v.probed);
-    assert!(v.summary.contains("未探测"), "{}", v.summary);
+    assert!(v.summary.contains("unprobed"), "{}", v.summary);
     let json = serde_json::to_value(&v).unwrap();
     assert_eq!(json["state"], "unprobed");
     assert!(
-        json["summary"].as_str().unwrap().contains("未探测"),
+        json["summary"].as_str().unwrap().contains("unprobed"),
         "the pane renders this string verbatim: {}",
         json["summary"]
     );
@@ -45,6 +45,6 @@ fn a_measured_endpoint_is_shown_with_the_numbers_it_measured() {
     assert_eq!(v.streaming, "yes");
     assert_eq!(v.window, Some(128_000));
     assert_eq!(v.window_source, "endpoint");
-    assert!(v.summary.contains("已探测"), "{}", v.summary);
-    assert!(!v.summary.contains("未探测"), "{}", v.summary);
+    assert!(v.summary.contains("Capability probe: probed"), "{}", v.summary);
+    assert!(!v.summary.contains("unprobed"), "{}", v.summary);
 }

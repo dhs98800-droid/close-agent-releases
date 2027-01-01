@@ -178,7 +178,7 @@ fn tool_result_pruner_cuts_middle_by_unicode_code_points() {
     assert!(pruned.contains(PRUNE_MARKER));
 
     // Unicode code points, not bytes or UTF-16: a 3-byte CJK char is one point.
-    let cjk: String = "汉".repeat(10_000);
+    let cjk: String = "\u{6c49}".repeat(10_000);
     let pruned_cjk = prune_text(&cjk, &cfg).unwrap().unwrap();
     assert_eq!(
         code_point_length(&pruned_cjk),

@@ -633,18 +633,24 @@ mod tests {
     fn percent_decode_survives_multibyte_utf8() {
         // A '%' followed by a multi-byte character used to slice `&str`
         // mid-character and panic.
-        assert_eq!(percent_decode("/tmp/%中文/x.rs"), "/tmp/%中文/x.rs");
-        assert_eq!(percent_decode("/tmp/😀%😀/x.rs"), "/tmp/😀%😀/x.rs");
+        assert_eq!(
+            percent_decode("/tmp/%\u{4e2d}\u{6587}/x.rs"),
+            "/tmp/%\u{4e2d}\u{6587}/x.rs"
+        );
+        assert_eq!(
+            percent_decode("/tmp/\u{1f600}%\u{1f600}/x.rs"),
+            "/tmp/\u{1f600}%\u{1f600}/x.rs"
+        );
         // The real entry point keeps working too (it also strips `file://`).
-        let p = uri_to_path("file:///tmp/%中文/😀.rs").replace('\\', "/");
-        assert_eq!(p, "/tmp/%中文/😀.rs");
+        let p = uri_to_path("file:///tmp/%\u{4e2d}\u{6587}/\u{1f600}.rs").replace('\\', "/");
+        assert_eq!(p, "/tmp/%\u{4e2d}\u{6587}/\u{1f600}.rs");
     }
 
     #[test]
     fn percent_decode_decodes_encoded_multibyte_utf8() {
-        assert_eq!(percent_decode("%E4%B8%AD%20a"), "中 a");
-        let p = uri_to_path("file:///tmp/%E4%B8%AD/😀.rs").replace('\\', "/");
-        assert_eq!(p, "/tmp/中/😀.rs");
+        assert_eq!(percent_decode("%E4%B8%AD%20a"), "\u{4e2d} a");
+        let p = uri_to_path("file:///tmp/%E4%B8%AD/\u{1f600}.rs").replace('\\', "/");
+        assert_eq!(p, "/tmp/\u{4e2d}/\u{1f600}.rs");
     }
 
     #[test]

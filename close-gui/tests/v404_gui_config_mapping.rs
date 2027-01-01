@@ -9,9 +9,13 @@ fn gui_agent_construction_points_use_apply_config() {
         ("jobs.rs", include_str!("../src/jobs.rs")),
         ("automation.rs", include_str!("../src/automation.rs")),
     ] {
+        // v5.3.1: the runtime maps a per-provider copy of the config (the
+        // same Config -> AgentConfig mapper, scoped to the active profile), so
+        // it may call either the shared `apply_config(&cfg)` or its
+        // provider-aware sibling.
         assert!(
-            src.contains("apply_config(&cfg)"),
-            "close-gui/src/{name} must map Config through AgentConfig::apply_config"
+            src.contains("apply_config(&cfg)") || src.contains("apply_config_for_provider("),
+            "close-gui/src/{name} must map Config through the shared AgentConfig mapper"
         );
     }
 }

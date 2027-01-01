@@ -168,12 +168,12 @@ fn call(id: &str, name: &str) -> ModelToolCall {
 fn stopped_mid_loop() -> Vec<ChatMessage> {
     vec![
         ChatMessage::system("you are close"),
-        ChatMessage::user("读一下 notes.txt 并把两条命令都跑一遍"),
+        ChatMessage::user("\u{8bfb}\u{4e00}\u{4e0b} notes.txt \u{5e76}\u{628a}\u{4e24}\u{6761}\u{547d}\u{4ee4}\u{90fd}\u{8dd1}\u{4e00}\u{904d}"),
         ChatMessage::assistant_with_tools(
-            "先读文件，再跑两条命令。",
+            "\u{5148}\u{8bfb}\u{6587}\u{4ef6}\u{ff0c}\u{518d}\u{8dd1}\u{4e24}\u{6761}\u{547d}\u{4ee4}\u{3002}",
             vec![call("call_read", "read_file"), call("call_shell", "run_shell")],
         ),
-        ChatMessage::tool("call_read", "read_file", "1. 第一条\n2. 第二条"),
+        ChatMessage::tool("call_read", "read_file", "1. \u{7b2c}\u{4e00}\u{6761}\n2. \u{7b2c}\u{4e8c}\u{6761}"),
     ]
 }
 

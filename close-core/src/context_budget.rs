@@ -300,7 +300,7 @@ mod tests {
     fn empty_text_costs_nothing_and_one_char_costs_one() {
         assert_eq!(estimate_tokens(""), 0);
         assert_eq!(estimate_tokens("a"), 1);
-        assert_eq!(estimate_tokens("中"), 1);
+        assert_eq!(estimate_tokens("\u{4e2d}"), 1);
         assert_eq!(estimate_tokens("🙂"), 1);
     }
 

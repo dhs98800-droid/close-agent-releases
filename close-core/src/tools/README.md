@@ -1,39 +1,39 @@
-# close-core/src/tools — 84 個註冊工具（模型可調用的工具）
+# close-core/src/tools -- 91 registered tools (tools the model can call)
 
-一個檔案一支工具（少數檔案註冊多個名字，例如 `git.rs`）。全都實作
-`close_core::tool::Tool`，由 `close-core/src/tool.rs` 的 `register_builtins()` 註冊，
-並**自動**被注入工具手冊與系統提示詞（硬約束 I4）。要新增工具：在這裡加檔 +
-更新 `BUILTIN_TOOL_NAMES`，**不要手改任何工具清單文件**。
+One file per tool (a few files register multiple names, e.g. `git.rs`). All implement
+`close_core::tool::Tool`, are registered by `register_builtins()` in `close-core/src/tool.rs`,
+and are **automatically** injected into the tool manual and system prompt (hard constraint I4). To add a tool: add a file here +
+update `BUILTIN_TOOL_NAMES`; **do not hand-edit any tool list document**.
 
-模型可見的文字一律英文、無 CJK（描述、參數描述、錯誤與提示）；每條描述的第一句是一句完整英文
-句子（≤96 字元），系統提示索引、工具表、wire 摘要與 `tool_help` 都保留完整首句，截斷時整行省略、
-不會只剩工具名（`close-core/tests/model_surface_english.rs` 把關）。
+Model-visible text is always English, no CJK (descriptions, parameter descriptions, errors and hints); the first sentence of every description is one complete English
+sentence (<=96 characters), and the system prompt index, tool table, wire summary and `tool_help` all keep the full first sentence -- when truncating, the whole line is omitted,
+never leaving just the tool name (`close-core/tests/model_surface_english.rs` enforces this).
 
-模型看到的不是全部：`MODEL_EXPOSED_TOOLS` 對每個能力只暴露一個入口，其餘仍註冊、仍可用。
-歷史 transcript 用舊名呼叫時，只有「參數形狀真的能轉換」的名字才經 `TOOL_ALIASES`
-落到暴露工具（目前 4 個：`edit_file`／`multi_edit`／`smart_read`／`smart_grep`）；
-其餘 19 個列在 `ALIAS_RETIRED`，各自跑自己的實作——換名不換參會給出成功但錯誤的答案，
-那比報錯更糟。
+The model does not see everything: `MODEL_EXPOSED_TOOLS` exposes only one entry point per capability; the rest are still registered and still usable.
+When an old transcript calls an old name, only names whose "parameter shape can really be converted" land on the exposed tool via `TOOL_ALIASES`
+(currently 4: `edit_file` / `multi_edit` / `smart_read` / `smart_grep`);
+the other 19 are listed in `ALIAS_RETIRED` and each runs its own implementation -- renaming without changing parameters would give a successful but wrong answer,
+which is worse than an error.
 
-## 分類速查
+## Categories at a glance
 
-| 類別 | 檔案 |
+| Category | Files |
 |---|---|
-| 讀取／探索 | `read_file.rs`、`read_media.rs`（能力門控，僅在模型宣告 video／audio 時注入）、`list_dir.rs`、`glob_files.rs`、`grep_files.rs`（含 `find_symbol`／`find_references`，LSP 優先）、`directory_tree.rs` |
-| 寫入／修改 | `apply_patch.rs`、`write_file.rs`、`edit_file.rs`、`multi_edit.rs`、`smart_apply.rs`（含 `smart_read`／`smart_grep`）、`smart_patch.rs`、`delete_file.rs`（進 trash） |
-| 執行 | `run_shell.rs`、`cargo_exec.rs`、`python_exec.rs`、`smart_test.rs` |
-| 網頁／瀏覽器 | `fetch_page.rs`、`web_search.rs`、`browser.rs`、`screenshot.rs`、`show_image.rs` |
-| 上下文／輔助 | `context_window.rs`、`smart_context.rs`、`json_query.rs`、`calc.rs`、`todo_write.rs`、`categorize_session.rs`、`file_session.rs`、`tool_help.rs` |
-| 協作／擴充 | `spawn_agent.rs`、`self_evolve.rs`、`ask_user.rs`、`git.rs`、`consult_advisor.rs`、`use_skill.rs`、`view_task.rs`、`generate_image.rs` |
-| 工作空間 | `workspace.rs`（`workspace_open`／`workspace_act`／`workspace_read`） |
+| Read / explore | `read_file.rs`, `read_media.rs` (capability-gated, injected only when the model declares video/audio), `list_dir.rs`, `glob_files.rs`, `grep_files.rs` (includes `find_symbol` / `find_references`, LSP first), `directory_tree.rs` |
+| Write / modify | `apply_patch.rs`, `write_file.rs`, `edit_file.rs`, `multi_edit.rs`, `smart_apply.rs` (includes `smart_read` / `smart_grep`), `smart_patch.rs`, `delete_file.rs` (moves to trash) |
+| Execute | `run_shell.rs`, `cargo_exec.rs`, `python_exec.rs`, `smart_test.rs` |
+| Web / browser | `fetch_page.rs`, `web_search.rs`, `browser.rs`, `screenshot.rs`, `show_image.rs` |
+| Context / helpers | `context_window.rs`, `smart_context.rs`, `json_query.rs`, `calc.rs`, `todo_write.rs`, `categorize_session.rs`, `file_session.rs`, `tool_help.rs` |
+| Collaboration / extension | `spawn_agent.rs`, `self_evolve.rs`, `ask_user.rs`, `git.rs`, `consult_advisor.rs`, `use_skill.rs`, `view_task.rs`, `generate_image.rs` |
+| Workspace | `workspace.rs` (`workspace_open` / `workspace_act` / `workspace_read`) |
 
-完整「檔案 → 工具名」對照在 `AGENT_ATLAS.md` §5，並由 `scripts/map-check.py` 與
-`BUILTIN_TOOL_NAMES` 對帳。
+The full "file -> tool name" mapping is in `AGENT_ATLAS.md` section 5, and is reconciled against
+`BUILTIN_TOOL_NAMES` by `scripts/map-check.py`.
 
-## 注意
+## Notes
 
-- 所有寫入類工具必須**先 journal 再落盤**。刪除是可恢復的，位置由
-  `close-core/src/paths.rs` 決定（資料根下的 `close_trash/<task>/`），不要在工具裡自己拼路徑。
-- `screenshot` 只接受既有檔案的 `path:`（螢幕擷取已停用）。
-- 執行時額外註冊的工具（`recall`、`plugin__<id>`、`mcp__<server>__<tool>`）由
-  `close-gui` 在 `close-gui/src/runtime.rs` 註冊，不在這個資料夾。
+- Every write-type tool must **journal first, then write to disk**. Deletion is recoverable; the location is decided by
+  `close-core/src/paths.rs` (`close_trash/<task>/` under the data root), do not build the path yourself in a tool.
+- `screenshot` only accepts the `path:` of an existing file (screen capture has been disabled).
+- Tools registered extra at runtime (`recall`, `plugin__<id>`, `mcp__<server>__<tool>`) are registered by
+  `close-gui` in `close-gui/src/runtime.rs`, not in this folder.

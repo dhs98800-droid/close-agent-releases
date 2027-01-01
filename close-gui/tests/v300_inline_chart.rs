@@ -66,7 +66,7 @@ fn a_malformed_spec_degrades_to_its_own_source() {
     // empty box and not an exception that kills the whole message.
     assert!(CHART_JS.contains("function degraded("), "degrade path is gone");
     assert!(
-        CHART_JS.contains("图表解析失败"),
+        CHART_JS.contains("Could not parse the chart"),
         "the user must be told the chart could not be read"
     );
     assert!(

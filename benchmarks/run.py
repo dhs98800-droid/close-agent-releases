@@ -84,7 +84,7 @@ def self_test():
         )
     for name in REQUIRED_CASES:
         d = ROOT / name
-        for required in ("bench.py", "README.md", "README.zh.md", "README.i18n.yaml"):
+        for required in ("bench.py", "README.md"):
             if not (d / required).is_file():
                 problems.append("%s: missing %s" % (name, required))
         b = budgets.get(name)

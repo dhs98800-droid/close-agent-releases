@@ -646,8 +646,21 @@ pub struct ToolConfig {
     /// v3.0 R9-H3-3: the WALL-CLOCK ceiling on one turn, in seconds. `0`
     /// disables it. `max_steps` counts rounds; this counts time, and a tool
     /// that never returns is bounded by time, not by rounds.
+    /// v5.3.1: no upper bound - any whole number of seconds is accepted.
     #[serde(default = "default_max_turn_secs")]
     pub max_turn_secs: u64,
+    /// v5.3.1 Cruise Mode: maximum automatic continuation rounds in one chain.
+    /// 0 = unlimited. Default 200: a runaway protection, not a target.
+    #[serde(default = "default_cruise_max_rounds")]
+    pub cruise_max_rounds: u32,
+    /// v5.3.1 Cruise Mode: consecutive relay rounds without observable
+    /// activity before the chain pauses. 0 = unlimited. Default 3.
+    #[serde(default = "default_cruise_max_stalls")]
+    pub cruise_max_stalls: u32,
+    /// v5.3.1 Cruise Mode: prompt + completion token budget for one chain.
+    /// 0 = unlimited. Default 5,000,000.
+    #[serde(default = "default_cruise_token_budget")]
+    pub cruise_token_budget: u64,
     /// v3.0 R10-B: how long ONE tool call may run when the call names no
     /// timeout, in seconds. The turn wall clock is only read between steps, so
     /// a single long command needs a ceiling of its own. `0` = each tool's own
@@ -714,6 +727,50 @@ pub struct ToolConfig {
     /// `auto`.
     #[serde(default = "default_cli_gui_tools")]
     pub cli_gui_tools: String,
+    /// v5.3.1: how the MCP tool pool is disclosed to the model.
+    ///
+    /// * "auto" (default) - inline the whole pool while it fits the
+    ///   threshold, withhold it once it does not;
+    /// * "inline" - always inline every MCP tool;
+    /// * "defer" - always withhold every MCP tool that is not pinned.
+    ///
+    /// An unknown value resolves to "auto": a typo must never change how many
+    /// tools the model can see.
+    #[serde(default)]
+    pub mcp_disclosure: String,
+    /// v5.3.1: absolute ceiling for the inlined MCP pool, in tokens.
+    /// 0 or absent = the shipped default (10 000).
+    #[serde(default)]
+    pub mcp_disclosure_budget_tokens: Option<u64>,
+    /// v5.3.1: share of the context window the inlined MCP pool may occupy
+    /// (0.15 = 15%). 0 or absent = the shipped default.
+    #[serde(default)]
+    pub mcp_disclosure_threshold_pct: Option<f64>,
+    /// v5.3.1: MCP tools that are always inlined, whatever the pool size.
+    ///
+    /// A name matches the registered name ("mcp__server__tool") or the tool
+    /// component alone ("tool").
+    #[serde(default)]
+    pub mcp_disclosure_inline: Vec<String>,
+    /// v5.3.1: archive oversized tool outputs to a LOCAL file instead of
+    /// keeping the whole text in the conversation.
+    ///
+    /// When on, a tool result at or above `tool_output_archive_min_bytes` is
+    /// written under the data directory and the conversation keeps only a
+    /// summary plus the path, so the agent can read the text back on demand.
+    /// Turning this off restores the plain in-context behaviour.
+    #[serde(default = "default_true")]
+    pub tool_output_archive: bool,
+    /// v5.3.1: the smallest tool output (in bytes) that is archived.
+    /// 0 or absent = the shipped default (16 KiB).
+    #[serde(default = "default_tool_output_archive_min_bytes")]
+    pub tool_output_archive_min_bytes: u64,
+    /// v5.3.1: tools whose output must never be written to disk.
+    ///
+    /// The output of such a tool stays inline in the conversation. Empty by
+    /// default: everything is persisted.
+    #[serde(default)]
+    pub tool_output_sensitive_tools: Vec<String>,
 }
 
 /// Data row for a structural window rule: a model id containing `family` and
@@ -752,14 +809,9 @@ const FAMILY_CONTEXT_WINDOWS: &[(&str, u64)] = &[
     ("qwen-4", 262_144),
 ];
 
-/// v3.0.3 F1: the largest turn ceiling settings will accept (24 hours).
-///
-/// Every writer validates against THIS constant — the CLI, the HTTP settings
-/// endpoint and the settings pane's input — so no surface can quietly disagree
-/// with another about what "too long" means. Nothing clamps: a value above the
-/// cap is refused with a readable error, because a silently shortened ceiling
-/// is a switch that lies about what it does.
-pub const MAX_TURN_SECS_CAP: u64 = 24 * 60 * 60;
+// v5.3.1: the old 24-hour ceiling on `max_turn_secs` is gone. Every writer
+// (CLI, HTTP settings endpoint, settings pane) now accepts any whole number of
+// seconds and stores it as written; `0` still means no limit.
 
 /// Kernel settings
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -860,6 +912,9 @@ use defaults::default_context_compact_pct;
 use defaults::default_context_reset_pct;
 use defaults::default_context_warn_pct;
 use defaults::default_context_window;
+use defaults::default_cruise_max_rounds;
+use defaults::default_cruise_max_stalls;
+use defaults::default_cruise_token_budget;
 use defaults::default_gateway_auth_header;
 use defaults::default_gateway_auth_prefix;
 use defaults::default_gateway_models_path;
@@ -889,6 +944,7 @@ use defaults::default_timeout;
 use defaults::default_tool_concurrency;
 use defaults::default_tool_queue_limit;
 use defaults::default_tool_queue_wait;
+use defaults::default_tool_output_archive_min_bytes;
 use defaults::default_tool_timeout_secs;
 use defaults::default_true;
 use defaults::home_dir;

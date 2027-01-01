@@ -1,12 +1,12 @@
 #!/bin/bash
-# 切换 Close Agent 的顾问模型（v1.1.22）
-# 双击运行，或：bash 切换顾问.command
+# Switch the Close Agent advisor model (v1.1.22)
+# Run it directly, or: bash switch-advisor.command
 CFG="$HOME/.close-code/config.toml"
 if [ -n "$CLOSE_CONFIG" ]; then CFG="$CLOSE_CONFIG"; fi
 
 if [ ! -f "$CFG" ]; then
-  echo "找不到配置：$CFG"
-  read -n 1 -s -r -p "按任意键退出"; echo; exit 1
+  echo "Config not found: $CFG"
+  read -n 1 -s -r -p "Press any key to exit"; echo; exit 1
 fi
 
 NAMES=$(mktemp)
@@ -15,35 +15,35 @@ awk '
   /^\[\[profiles\]\]/ { inp=1; next }
   /^\[/ { inp=0 }
   inp && /^[[:space:]]*name[[:space:]]*=/ {
-    line=$0; sub(/^[^"]*"/,"",line); sub(/".*/,"",line); print line
+    line=$0; sub(/^[^\"]*\"/,"",line); sub(/\".*/,"",line); print line
   }' "$CFG" > "$NAMES"
 
 COUNT=$(wc -l < "$NAMES" | tr -d ' ')
 if [ "$COUNT" -eq 0 ]; then
-  echo "配置里没有 [[profiles]]，先在应用里添加一个模型。"
-  read -n 1 -s -r -p "按任意键退出"; echo; exit 1
+  echo "The config has no [[profiles]]; add a model in the app first."
+  read -n 1 -s -r -p "Press any key to exit"; echo; exit 1
 fi
 
 CUR=$(awk '
   /^\[advisor\]/ { inp=1; next }
   /^\[/ { inp=0 }
   inp && /^[[:space:]]*profile[[:space:]]*=/ {
-    line=$0; sub(/^[^"]*"/,"",line); sub(/".*/,"",line); print line; exit
+    line=$0; sub(/^[^\"]*\"/,"",line); sub(/\".*/,"",line); print line; exit
   }' "$CFG")
 
-echo "当前顾问：$CUR"
+echo "Current advisor: $CUR"
 echo
 nl -ba "$NAMES"
-echo "  q) 退出"
+echo "  q) quit"
 echo
-read -r -p "选一个顾问模型（输入序号）： " pick
+read -r -p "Pick an advisor model (enter a number): " pick
 case "$pick" in
   q|Q) exit 0 ;;
 esac
 if ! [[ "$pick" =~ ^[0-9]+$ ]] || [ "$pick" -lt 1 ] || [ "$pick" -gt "$COUNT" ]; then
-  echo "无效序号。"; read -n 1 -s -r -p "按任意键退出"; echo; exit 1
+  echo "Invalid number."; read -n 1 -s -r -p "Press any key to exit"; echo; exit 1
 fi
-NEW=$(sed -n "$pick"p "$NAMES")
+NEW=$(sed -n "${pick}"p "$NAMES")
 
 cp "$CFG" "$CFG.bak-advisor"
 if ! python3 - "$CFG" "$NEW" <<'PY'
@@ -73,31 +73,31 @@ io.open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
 PY
 then
   echo "" >&2
-  echo "写配置失败：$CFG 没有被改动，顾问仍是：$CUR" >&2
-  echo "（备份：$CFG.bak-advisor）" >&2
-  read -n 1 -s -r -p "按任意键退出" >&2; echo >&2
+  echo "Could not write the config: $CFG was not changed; the advisor is still: $CUR" >&2
+  echo "(backup: $CFG.bak-advisor)" >&2
+  read -n 1 -s -r -p "Press any key to exit" >&2; echo >&2
   exit 1
 fi
 
 # Read the value back: the python above can exit 0 while writing something the
 # app cannot use (a different section, a broken line), and reporting
-# "已切换" for a config that did not change is worse than reporting nothing (SCR-006).
+# "switched" for a config that did not change is worse than reporting nothing (SCR-006).
 NOW=$(awk '
   /^\[advisor\]/ { inp=1; next }
   /^\[/ { inp=0 }
   inp && /^[[:space:]]*profile[[:space:]]*=/ {
-    line=$0; sub(/^[^"]*"/,"",line); sub(/".*/,"",line); print line; exit
+    line=$0; sub(/^[^\"]*\"/,"",line); sub(/\".*/,"",line); print line; exit
   }' "$CFG")
 if [ "$NOW" != "$NEW" ]; then
   echo "" >&2
-  echo "写配置失败：回读到的是 \"$NOW\"，不是 \"$NEW\"；已还原备份。" >&2
+  echo "Could not write the config: read back \"$NOW\" instead of \"$NEW\"; backup restored." >&2
   cp "$CFG.bak-advisor" "$CFG"
-  read -n 1 -s -r -p "按任意键退出" >&2; echo >&2
+  read -n 1 -s -r -p "Press any key to exit" >&2; echo >&2
   exit 1
 fi
 
 echo
-echo "顾问已切换为：$NEW"
-echo "下一回合生效（应用不用重启）。备份：$CFG.bak-advisor"
-echo "想临时关掉：把 [advisor] 里的 enabled 改成 false。"
-read -n 1 -s -r -p "按任意键关闭"; echo
+echo "Advisor switched to: $NEW"
+echo "Takes effect on the next turn (no app restart needed). Backup: $CFG.bak-advisor"
+echo "To turn it off for now: set enabled to false under [advisor]."
+read -n 1 -s -r -p "Press any key to close"; echo

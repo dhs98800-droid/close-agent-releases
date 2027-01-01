@@ -181,7 +181,7 @@ fn a_creation_is_attested_only_against_a_complete_baseline() {
         "an incomplete baseline must NOT attest a creation"
     );
     assert!(
-        created.why.contains("基线"),
+        created.why.contains("baseline"),
         "the reason must be sayable: {} ",
         created.why
     );
@@ -207,7 +207,7 @@ fn content_older_than_the_baseline_is_not_attested_as_created() {
         !created.attested,
         "older content is not a creation of this window"
     );
-    assert!(created.why.contains("早于基线"), "{}", created.why);
+    assert!(created.why.to_lowercase().contains("earlier than the baseline"), "{}", created.why);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -283,7 +283,7 @@ fn undo_refuses_an_unattested_creation_and_says_so() {
             kind: "created".into(),
             origin: "observed_unattested".into(),
             backup_status: "unattested".into(),
-            diff_note: "基线快照不完整".into(),
+            diff_note: "baseline snapshot is incomplete".into(),
             ..Default::default()
         },
     );
@@ -293,7 +293,7 @@ fn undo_refuses_an_unattested_creation_and_says_so() {
         "D-02: undo must never delete a file whose creation it cannot prove ({summary})"
     );
     assert!(
-        summary.contains("未删除"),
+        summary.contains("not deleted"),
         "the refusal is visible: {summary}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -366,7 +366,7 @@ fn undo_refuses_an_observed_creation_it_cannot_verify() {
         "an unverifiable creation is not this journal's to delete: {summary}"
     );
     assert!(
-        summary.contains("未删除"),
+        summary.contains("not deleted"),
         "the refusal must be visible in the summary: {summary}"
     );
     let _ = std::fs::remove_dir_all(&dir);

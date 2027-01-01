@@ -1,7 +1,7 @@
 //! v3.0.3 F3 (B-12) — the closing hint is chosen by TERMINAL STATE.
 //!
 //! Before this, app-tools.js had ONE fallback sentence for every abort:
-//! "重试一次或换模型". A wall-clock timeout is the one case where neither
+//! "Retry once or switch models". A wall-clock timeout is the one case where neither
 //! retrying nor switching models helps — the fix is to continue, or to raise
 //! the limit. The four branches are exercised here by running the real function
 //! out of the shipped file, not a copy of its text.
@@ -51,41 +51,47 @@ fn call(terminal: &str, stage: &str, limit: Option<u64>) -> String {
 fn a_timeout_names_the_limit_that_was_hit_and_the_two_real_fixes() {
     let text = call("failed", "timeout", Some(3600));
     assert!(
-        text.contains("已到回合时长上限"),
+        text.contains("The turn reached its time limit"),
         "the timeout must say what happened: {text}"
     );
     assert!(
-        text.contains("（60 分钟）"),
+        text.contains("(60 min)"),
         "the actual limit must appear in minutes: {text}"
     );
-    assert!(text.contains("继续"), "it must offer the way forward: {text}");
+    assert!(text.contains("continue"), "it must offer the way forward: {text}");
     assert!(
-        text.contains("设置 → 安全"),
+        text.contains("Settings \u{2192} Safety"),
         "it must name where the limit lives: {text}"
     );
     assert!(
-        !text.contains("换模型"),
+        !text.contains("switch models"),
         "a timeout must not suggest switching models: {text}"
     );
     // A sub-minute ceiling (the 5 s acceptance case) is stated in seconds
-    // instead of lying with "0 分钟".
+    // instead of lying with "0 min".
     let short = call("failed", "timeout", Some(5));
-    assert!(short.contains("（5 秒）"), "got: {short}");
+    assert!(short.contains("(5 s)"), "got: {short}");
 }
 
 #[test]
 fn a_stop_says_stopped_and_nothing_else() {
     let text = call("cancelled", "", None);
-    assert_eq!(text, "已停止。");
-    assert!(!text.contains("重试"), "a stop is not a failure: {text}");
+    assert_eq!(text, "Stopped.");
+    assert!(
+        !text.contains("Retry"),
+        "a stop is not a failure: {text}"
+    );
 }
 
 #[test]
 fn a_failure_names_its_reason_and_offers_a_retry() {
     let text = call("failed", "provider", None);
-    assert!(text.starts_with("失败："), "got: {text}");
-    assert!(text.contains("模型端点拒绝了这次请求"), "got: {text}");
-    assert!(text.contains("再试一次"), "got: {text}");
+    assert!(text.starts_with("Failed: "), "got: {text}");
+    assert!(
+        text.contains("the model endpoint rejected this request"),
+        "got: {text}"
+    );
+    assert!(text.contains("try again"), "got: {text}");
 }
 
 #[test]
@@ -95,6 +101,6 @@ fn any_other_terminal_keeps_the_original_sentence() {
     let text = call("done", "provider", None);
     assert_eq!(
         text,
-        "模型端点拒绝了这次请求：检查设置里的 key、模型名与余额，或换一个模型重试。"
+        "The model endpoint rejected this request: check the key, model name and balance in Settings, or switch models and retry."
     );
 }

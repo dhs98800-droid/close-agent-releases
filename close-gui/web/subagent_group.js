@@ -51,7 +51,7 @@
     });
     // v3.0.3 R27: this card is a view of ONE conversation, and the server no
     // longer returns records that name none (they live behind the popover's
-    // 未知会话 row). A record that names no conversation must never be drawn
+    // "unknown session" row). A record that names no conversation must never be drawn
     // here — that was the R26 regression, one conversation's work on another.
     var ordered = list.slice().sort(function (a, b) {
       var ar = a.status === "running" ? 0 : 1;

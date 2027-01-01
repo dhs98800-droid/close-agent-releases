@@ -83,11 +83,11 @@ fn shared_surface_counts_match_the_visible_constant() {
         MODEL_VISIBLE_TOOLS_COUNT,
         "shared model surface must equal MODEL_VISIBLE_TOOLS_COUNT: {names:?}"
     );
-    assert_eq!(names.len(), 79, "the 4.3.0 surface is 61 built-ins + 18 host tools");
+    assert_eq!(names.len(), 86, "the 5.3.1 surface is 68 built-ins + 18 host tools");
     for name in MODEL_EXPOSED_TOOLS.iter().chain(HOST_SURFACE_TOOLS.iter()) {
         assert!(names.iter().any(|n| n == name), "missing {name} from shared surface");
     }
-    assert!(MODEL_EXPOSED_TOOLS.len() == 61);
+    assert!(MODEL_EXPOSED_TOOLS.len() == 68);
     assert!(HOST_SURFACE_TOOLS.len() == 18);
 }
 
@@ -121,8 +121,15 @@ fn real_shared_surface_fits_the_recorded_prompt_budget() {
     //   REAL fixed per-turn 21_254 chars (was 19_429).
     // Headroom stays the same ~700 chars as before; no row was deleted or
     // shortened to game the number.
+    // v5.3.1: SEVEN new built-in tools (mcp_invoke, enter_worktree,
+    // exit_worktree, list_agents, send_message, wait_agent, interrupt_agent)
+    // reach the shared surface. Measured on this tree: prompt 12_567 chars
+    // (unchanged ceiling), wire docs 43_919 chars (was 42_769, +1_150 for the
+    // seven schemas). The wire ceiling moves by the measured cost with the
+    // same ~580-char headroom; the REAL per-turn ceiling stays 22_000 and the
+    // measured 18_451 chars is under 7_000 tokens (18_451 * 10 / 30 = 6_150).
     assert!(prompt_chars < 14_000, "system prompt grew to {prompt_chars} chars (ceiling tightened from 21_500 to 14_000)");
-    assert!(wire_chars < 43_500, "wire tool docs grew to {wire_chars} chars");
+    assert!(wire_chars < 44_500, "wire tool docs grew to {wire_chars} chars");
     assert!(real < 22_000, "fixed per-turn cost grew to {real} chars");
     assert!(real * 10 / 30 < 7_000, "real static prefix c3 must stay under 7_000 tokens, got {real} chars");
 }

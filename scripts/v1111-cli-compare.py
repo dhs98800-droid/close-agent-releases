@@ -137,23 +137,23 @@ def main():
   <h2>close {html.escape(label)}</h2>
   <div class="pair">
     <div class="col old">
-      <h3>1.1.10（已提交）· 暗色终端 · 探测前<span class="tag bad">标题 Ink 对比度 1.01</span></h3>
+      <h3>1.1.10 (committed) - dark terminal - before probing<span class="tag bad">title ink contrast 1.01</span></h3>
       {ansi_to_html(before)}
     </div>
     <div class="col new">
-      <h3>当前工作树 · 暗色终端 · 探测后<span class="tag good">全部 ≥ 4.5（实测 5.11）</span></h3>
+      <h3>current worktree - dark terminal - after probing<span class="tag good">all >= 4.5 (measured 5.11)</span></h3>
       {ansi_to_html(after)}
     </div>
   </div>
   <details>
-    <summary>同一份输出在亮色终端（探测到 #ffffff）</summary>
+    <summary>The same output on a light terminal (probed #ffffff)</summary>
     {ansi_to_html(after_light)}
   </details>
 </section>""")
 
     page = f"""<!doctype html>
-<html lang="zh"><head><meta charset="utf-8">
-<title>Close CLI — 终端排版对比（1.1.10 → 工作树）</title>
+<html lang="en"><head><meta charset="utf-8">
+<title>Close CLI - terminal output comparison (1.1.10 -> worktree)</title>
 <style>
 :root {{
   --a30:#1e1e1e; --a31:#e06c75; --a32:#98c379; --a33:#e5c07b; --a34:#61afef;
@@ -191,17 +191,10 @@ summary {{ cursor:pointer; color:#4f46e5; font-size:13px }}
   font-size:13px; color:#3c3c41; margin:0 0 26px }}
 .note b {{ color:#1d1d1f }}
 </style></head><body>
-<h1>Close CLI — 终端排版对比</h1>
-<p class="lede">左栏是 1.1.10（已提交、已审），右栏是当前工作树。两栏都是在伪终端里
-真实运行、真实应答 <code>OSC 11</code> 探测后抓取的字节，没有一行是手工拼的。背景设为
-<code>#1e1e1e</code>，即 macOS Terminal 的默认暗色。</p>
+<h1>Close CLI - terminal output comparison</h1>
+<p class="lede">The left column is 1.1.10 (committed and reviewed), the right column is the current worktree. Both columns are bytes captured from a real run in a pseudo-terminal that answered the <code>OSC 11</code> probe; not a line is hand-assembled. The background is <code>#1e1e1e</code>, the default dark background of macOS Terminal.</p>
 <div class="note">
-<b>左栏为什么发灰发虚：</b>1.1.10 靠 <code>COLORFGBG</code> 判断明暗，而 Terminal.app 和
-iTerm2 都不设这个变量，于是它默认「亮色」，把一套浅底配色画到深底上。用 <code>close tools</code>
-的真实字节数过（<code>#1e1e1e</code> 背景）：标题 <code>#1d1d1f</code> <b>1.01</b>（1 行，等于消失）、
-强调色 <code>#4f46e5</code> <b>2.65</b>（40 个 <code>⏺</code>）、次要文字 <code>#6e6e73</code>
-<b>3.29</b>（42 行）。三种全部低于 WCAG AA 的 4.5。右栏改成先向终端询问真实背景
-（<code>OSC 11</code>，250&#8239;ms 上限），再逐色校验到 ≥4.5。
+<b>Why the left column looks gray and washed out:</b> 1.1.10 decides light vs dark from <code>COLORFGBG</code>, and neither Terminal.app nor iTerm2 sets that variable, so it assumes "light" and paints a light-background palette onto a dark background. Counted from real <code>close tools</code> bytes on a <code>#1e1e1e</code> background: title <code>#1d1d1f</code> <b>1.01</b> (1 line, effectively invisible), accent <code>#4f46e5</code> <b>2.65</b> (40 <code>⏺</code>), secondary text <code>#6e6e73</code> <b>3.29</b> (42 lines). All three are below the WCAG AA threshold of 4.5. The right column asks the terminal for its real background first (<code>OSC 11</code>, 250&#8239;ms limit), then checks every color up to >= 4.5.
 </div>
 {"".join(body)}
 </body></html>"""

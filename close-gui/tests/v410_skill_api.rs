@@ -45,7 +45,7 @@ fn services_panel_renders_skills_with_bilingual_keys() {
     let panel = std::fs::read_to_string(dir.join("services-panel.js")).unwrap();
     assert!(panel.contains("/api/skills"), "panel must read the skills endpoint");
     assert!(panel.contains("skillsCard"), "panel must render the skills card");
-    let core = std::fs::read_to_string(dir.join("i18n-core.js")).unwrap();
+    let core = std::fs::read_to_string(dir.join("lang/en.json")).unwrap();
     for key in [
         "skills.title",
         "skills.colName",
@@ -60,7 +60,10 @@ fn services_panel_renders_skills_with_bilingual_keys() {
     ] {
         let needle = format!("\"{key}\":");
         let count = core.matches(&needle).count();
-        assert!(count >= 2, "key {key} must exist in en and zh (found {count})");
+        assert!(
+            count >= 1,
+            "key {key} must exist in the English catalogue (found {count})"
+        );
     }
 }
 
@@ -76,7 +79,7 @@ async fn skills_api_lists_packs_triggers_and_route_settings() {
     std::fs::create_dir_all(&pack).unwrap();
     std::fs::write(
         pack.join("SKILL.md"),
-        "---\nname: review-pack\ndescription: Review a code change for concrete defects.\nwhen_to_use: the user asks for a code review\ntriggers: review, diff, 代码审查\ntags: review\n---\n\n# Review Procedure\nRead the diff first.\n",
+        "---\nname: review-pack\ndescription: Review a code change for concrete defects.\nwhen_to_use: the user asks for a code review\ntriggers: review, diff, \u{4ee3}\u{7801}\u{5ba1}\u{67e5}\ntags: review\n---\n\n# Review Procedure\nRead the diff first.\n",
     )
     .unwrap();
     std::env::set_var("CLOSE_CODE_HOME", &home);
@@ -109,7 +112,10 @@ async fn skills_api_lists_packs_triggers_and_route_settings() {
     assert_eq!(review["when_to_use"], "the user asks for a code review");
     assert_eq!(review["source"], "project");
     assert_eq!(review["triggers"][0], "review");
-    assert_eq!(review["triggers"][2], "代码审查");
+    assert_eq!(
+        review["triggers"][2],
+        "\u{4ee3}\u{7801}\u{5ba1}\u{67e5}"
+    );
     assert_eq!(review["tags"][0], "review");
     assert!(
         skills.iter().any(|s| s["name"] == "office" && s["source"] == "bundled"),

@@ -212,7 +212,7 @@ mod tests {
     fn parts_that_sanitise_to_nothing_get_a_stable_placeholder() {
         assert_eq!(sanitize(""), "unnamed");
         assert_eq!(sanitize("   "), "unnamed");
-        assert_eq!(sanitize("工具"), "unnamed");
+        assert_eq!(sanitize("\u{5de5}\u{5177}"), "unnamed");
     }
 
     #[test]

@@ -116,7 +116,7 @@ impl Report {
     pub fn summary(&self) -> String {
         if self.deleted.is_empty() {
             return format!(
-                "数据目录 {}（上限 {}），本次没有需要清理的内容。",
+                "Data directory {} (limit {}), nothing to clean up this time.",
                 human_bytes(self.before),
                 human_bytes(self.limit)
             );
@@ -129,21 +129,21 @@ impl Report {
             }
             let bytes: u64 = items.iter().map(|d| d.bytes).sum();
             let label = match kind {
-                "journal" => "撤销快照",
-                "attachments" => "附件",
-                _ => "数据库备份",
+                "journal" => "undo snapshots",
+                "attachments" => "attachments",
+                _ => "database backups",
             };
-            parts.push(format!("{label} {} 项（{}）", items.len(), human_bytes(bytes)));
+            parts.push(format!("{label}: {} items ({})", items.len(), human_bytes(bytes)));
         }
         let oldest = self.deleted.first().map(|d| d.path.clone()).unwrap_or_default();
         format!(
-            "数据目录清理：{} → {}（上限 {}），删除 {} 项，共 {}：{}；最早删掉的是 {}。",
+            "Data directory cleanup: {} -> {} (limit {}), deleted {} items, {} total: {}; oldest deleted: {}.",
             human_bytes(self.before),
             human_bytes(self.after),
             human_bytes(self.limit),
             self.deleted.len(),
             human_bytes(self.freed()),
-            parts.join("、"),
+            parts.join(", "),
             oldest
         )
     }

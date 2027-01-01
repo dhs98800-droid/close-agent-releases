@@ -68,10 +68,10 @@ Deterministic, local, dependency-free (no network, no model call):
 | description / when_to_use words | 0.25 each, cap 1.0 | never enough alone at default |
 
 Default threshold is **1.5**, so weak description overlap alone cannot fire.
-ASCII keywords use word-boundary matching (`go` never matches `good` but
-`pdf` matches `转成pdf`). Chinese input is matched against Chinese triggers
-directly and through a small built-in Chinese→English alias table (e.g.
-审查→review, 文档→document, 表格→spreadsheet, 脚手架→scaffold/project).
+ASCII keywords use word-boundary matching (`go` never matches `good`, while
+`pdf` matches inside a Chinese phrase for "convert to pdf"). Chinese input is matched against Chinese triggers
+directly and through a small built-in Chinese-to-English alias table (e.g.
+the Chinese word for "review" -> review, "document" -> document, "spreadsheet" -> spreadsheet, "scaffold" -> scaffold/project).
 
 ### Configuration
 
@@ -94,7 +94,7 @@ equivalent AgentConfig field is `skill_route`, mapped by `apply_config`.
     name: code-review            # required if the directory name is not valid
     description: one line        # required, shown in the index
     when_to_use: one line        # optional, shown in the index
-    triggers: review, diff, 审查  # optional routing triggers (comma list, [a, b] or YAML - list)
+    triggers: review, diff, audit  # optional routing triggers (comma list, [a, b] or YAML - list)
     tags: code, review           # optional routing tags
     version: 1                   # optional
     allowed-tools: read_file, grep_files   # optional, informational
@@ -131,7 +131,7 @@ name returns the same list so the model can retry without guessing.
     close skill list                 # packs + when_to_use / triggers / tags + active routing settings
     close skill show code-review     # routing metadata + full procedure (what the model gets)
     close skill validate skills/     # validate one pack or a root of packs
-    close skill match "审查这段代码"   # show which skills would trigger, with score and reasons
+    close skill match "review this code"   # show which skills would trigger, with score and reasons
 
 The GUI exposes the same view: `GET /api/skills[?cwd=<workspace>]` returns
 installed packs (name, description, when_to_use, triggers, tags, source, path),

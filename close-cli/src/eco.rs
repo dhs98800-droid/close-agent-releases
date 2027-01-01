@@ -104,11 +104,13 @@ pub fn mcp_list(json_out: bool) -> anyhow::Result<()> {
             ),
             "disabled" => println!("off   {}  (disabled)", v.name),
             "waiting_authorization" => {
-                println!("auth  {}  ({})", v.name, v.error.clone().unwrap_or_default());
+                let err = close_core::secret_mask::mask(&v.error.clone().unwrap_or_default());
+                println!("auth  {}  ({})", v.name, err);
             }
             other => {
                 failed += 1;
-                println!("fail  {}  [{}] {}", v.name, other, v.error.clone().unwrap_or_default());
+                let err = close_core::secret_mask::mask(&v.error.clone().unwrap_or_default());
+                println!("fail  {}  [{}] {}", v.name, other, err);
             }
         }
     }

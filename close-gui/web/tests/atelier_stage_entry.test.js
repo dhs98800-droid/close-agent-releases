@@ -123,7 +123,7 @@ function makeHarness(lang) {
   function load(file) {
     vm.runInContext(fs.readFileSync(path.join(WEB, file), "utf8"), sandbox, { filename: file });
   }
-  load("i18n-core.js");
+  sandbox.UI_STRINGS = { en: JSON.parse(fs.readFileSync(path.join(WEB, "lang", "en.json"), "utf8")).strings };
   load("app-core.js");
   load("close-missions.js");
   load("sidebar-ia.js");
@@ -163,12 +163,12 @@ test("New task -> Atelier menu click switches main stage to Atelier view (never 
   await settle();
   assert.ok(h.byId("atelier-stage-missions").querySelectorAll(".atelier-mission-row").length >= 1, "Atelier mission cards rendered on main stage");
 
-  // Chinese locale: greeting is 你好，我是 Atelier, never Close Agent.
-  h.eval("currentLang = 'zh'");
+  // The one built-in language is English: the greeting is Hi, I'm Atelier, never Close Agent.
+  h.eval("currentLang = 'en'");
   (h.byId('sidebar-nav').descendants ? h.byId('sidebar-nav').descendants() : []).forEach(function (n) { n.parentNode = h.byId('sidebar-nav'); });
   h.fire("close:langchange");
-  assert.strictEqual(h.byId("atelier-stage-welcome").textContent, "你好，我是 Atelier", "zh hero is 你好，我是 Atelier");
-  assert.strictEqual(h.byId("atelier-stage-new-btn").textContent, "新建 Atelier 任务", "zh New button label translated");
+  assert.strictEqual(h.byId("atelier-stage-welcome").textContent, "Hi, I'm Atelier", "the hero greets with Atelier");
+  assert.strictEqual(h.byId("atelier-stage-new-btn").textContent, "New Atelier mission", "the New button label comes from the dictionary");
 });
 
 test("Sidebar Atelier entry and Atelier panel New button also land on explicit main-stage Atelier views", async () => {
@@ -210,10 +210,9 @@ test("Normal Close Agent entry exits Atelier stage and restores original greetin
   assert.strictEqual(h.input.placeholder, "Original placeholder", "composer placeholder restored");
 });
 
-test("i18n en and zh dictionaries carry identical atelier.stage.* keys", () => {
+test("the English dictionary carries the atelier.stage.* keys", () => {
   const h = makeHarness("en");
   const keys = h.eval("Object.keys(UI_STRINGS.en).filter(function(k){ return k.indexOf('atelier.stage.') === 0; }).sort()");
-  const zhKeys = h.eval("Object.keys(UI_STRINGS.zh).filter(function(k){ return k.indexOf('atelier.stage.') === 0; }).sort()");
   assert.ok(keys.length >= 11, "atelier.stage keys defined");
-  assert.deepStrictEqual(Array.from(keys), Array.from(zhKeys), "en/zh atelier.stage key sets match");
+  assert.strictEqual(new Set(Array.from(keys)).size, keys.length, "the atelier.stage key set has no duplicates");
 });

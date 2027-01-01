@@ -59,6 +59,14 @@ pub trait SecretStore: Send + Sync {
     fn persistent(&self) -> bool {
         true
     }
+
+    /// v5.3.1: can this backend actually store a key on THIS machine right
+    /// now? Probed once per process. A headless Linux box with no Secret
+    /// Service answers false and every save silently keeps the plaintext key
+    /// (config.toml is mode 0600) instead of logging an ERROR per slot.
+    fn available(&self) -> bool {
+        true
+    }
 }
 
 /// The real one.
@@ -97,6 +105,59 @@ impl SecretStore for KeyringStore {
 
     fn kind(&self) -> &'static str {
         "os-keychain"
+    }
+
+    fn available(&self) -> bool {
+        // A read of a sentinel entry distinguishes "service reachable" (value
+        // present OR NoEntry) from "no Secret Service / DBus name not
+        // activatable / platform storage failure". Bounded so a locked or
+        // unresponsive keychain can never hold up the first save or startup.
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let ok = match keyring::Entry::new(SERVICE, "__close_probe__") {
+                Ok(entry) => matches!(entry.get_password(), Ok(_) | Err(keyring::Error::NoEntry)),
+                Err(_) => false,
+            };
+            let _ = tx.send(ok);
+        });
+        rx.recv_timeout(Duration::from_millis(800)).unwrap_or(false)
+    }
+}
+
+static STORE_AVAILABLE: RwLock<Option<bool>> = RwLock::new(None);
+
+/// v5.3.1: probe the active backend ONCE and cache the answer.
+///
+/// Platform-neutral: macOS Keychain, Windows Credential Manager, Linux Secret
+/// Service and the env-selected memory/file stores all answer through
+/// `SecretStore::available`. When the answer is false the caller keeps the
+/// key in config.toml (mode 0600) and the process logs ONE info line instead
+/// of an ERROR for every save.
+pub fn store_available() -> bool {
+    if let Ok(g) = STORE_AVAILABLE.read() {
+        if let Some(v) = *g {
+            return v;
+        }
+    }
+    let backend = store();
+    let v = backend.available();
+    if let Ok(mut g) = STORE_AVAILABLE.write() {
+        *g = Some(v);
+    }
+    if !v {
+        tracing::info!(
+            target: "secrets",
+            store = backend.kind(),
+            "OS keychain unavailable; provider keys stay in config.toml (mode 0600)"
+        );
+    }
+    v
+}
+
+/// Forget the cached capability (tests, or after swapping the backend).
+pub fn reset_store_availability() {
+    if let Ok(mut g) = STORE_AVAILABLE.write() {
+        *g = None;
     }
 }
 
@@ -451,6 +512,7 @@ pub fn set_store(store: Arc<dyn SecretStore>) {
     // Different backend, different answers: nothing cached from the old one may
     // survive into the new one.
     clear_key_cache();
+    reset_store_availability();
     *store_slot() = Some(store);
 }
 
@@ -477,7 +539,7 @@ pub fn store() -> Arc<dyn SecretStore> {
         }
         // v3.0 R20: the QA store that CLAIMS persistence.
         //
-        // The write path (重新写入钥匙串 / 迁移到钥匙串) cannot be exercised
+        // The write path (Rewrite Keychain / Migrate to Keychain) cannot be exercised
         // with the ephemeral store: put() refuses a store that dies with the
         // process, and that refusal is CORRECT — a reference that resolves to
         // nothing after a restart is a lost key. The QA harness needs the
@@ -514,6 +576,11 @@ pub fn reference_for(id: &str) -> String {
 /// lost key. The caller (config::seal_slot) keeps the plaintext on Err and
 /// records why, which is the only honest outcome here.
 pub fn put(id: &str, value: &str) -> Result<String, String> {
+    if !store_available() {
+        return Err(format!(
+            "OS keychain is not available on this system; keeping the key for '{id}' in config.toml (mode 0600)"
+        ));
+    }
     let backend = store();
     if !backend.persistent() {
         return Err(format!(
@@ -607,14 +674,14 @@ pub fn bounded_resolve(reference: &str, timeout: Duration) -> Result<String, Str
 /// point of view — Save spun for twenty seconds and then wrote the plaintext
 /// anyway. It is now the shared 1.5 s deadline: the save returns with the
 /// plaintext kept AND a sentence the pane can show, and the user who wants the
-/// keychain can click 迁移到钥匙串 afterwards. The plaintext is kept on failure.
+/// keychain can click Migrate to Keychain afterwards. The plaintext is kept on failure.
 pub const WRITE_TIMEOUT: Duration = KEYCHAIN_DEADLINE;
 
 /// How long a keychain WRITE may take when a PERSON is waiting for it.
 ///
 /// v3.0 R20: the 1.5 s deadline above is right for a SAVE, because a save
 /// must never block the UI and the plaintext is kept when the write fails.
-/// It is wrong for 重新写入钥匙串: there the user has just typed the key and
+/// It is wrong for Rewrite Keychain: there the user has just typed the key and
 /// is watching the row wait, and the OS may be showing an authorization sheet
 /// that only a human can answer. This is the same reasoning as
 /// [AUTHORIZE_TIMEOUT], with its own number so the two paths can move
@@ -626,7 +693,7 @@ pub const WRITE_TIMEOUT_HUMAN: Duration = Duration::from_secs(20);
 /// "the OS still has a stale secret", which the next migration overwrites.
 pub const DELETE_TIMEOUT: Duration = KEYCHAIN_DEADLINE;
 
-/// How long the human-triggered 「重试钥匙串」 may wait for the OS sheets.
+/// How long the human-triggered "Retry Keychain" may wait for the OS sheets.
 ///
 /// v3.0 R17-D, from the real machine: this app is ad-hoc signed, so every
 /// rebuild is a new code identity and the Keychain asks again — once per item.
@@ -810,7 +877,7 @@ fn table_of_header(header: &str) -> Table {
 /// the reason is a human: `POST /api/settings/keyring/migrate` is a button the
 /// user pressed, and the OS authorization sheet it may raise can only be
 /// answered by them. The route runs the whole migration on a blocking thread and
-/// answers "等待系统授权" meanwhile, so the app itself never blocks. The
+/// answers "waiting for system authorization" meanwhile, so the app itself never blocks. The
 /// degradation test drives the same function with a 2 s bound and proves the
 /// file is left untouched when it fires.
 pub const MIGRATE_TIMEOUT: Duration = Duration::from_secs(90);
@@ -837,6 +904,11 @@ pub fn migrate_config_file_with_timeout(
     // v3.0 R14-K: refuse up front and say why. Without this, the first put()
     // fails with a per-slot message and the user reads "could not move the key"
     // before they read "this store is temporary".
+    if !store_available() {
+        anyhow::bail!(
+            "OS keychain is not available on this system; config.toml was left unchanged and keys stay in plaintext (mode 0600)"
+        );
+    }
     if !store().persistent() {
         anyhow::bail!(
             "the '{}' key store does not survive a restart, so moving a key into it would \

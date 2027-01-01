@@ -204,31 +204,31 @@ def main(root):
     dirs = top_level(root)
     missing_dirs = [d for d in dirs if f"`{d}/`" not in text]
     for name in missing_dirs:
-        problems.append(f"顶层目录未写进地图: {name}/")
+        problems.append(f"top-level directory missing from the map: {name}/")
 
     # 2. crate table == workspace members
     mapped = [row[0] for row in rows(block(text, "crates")) if row and row[0]]
     missing_crates = [m for m in members if m not in mapped]
     unknown_crates = [m for m in mapped if m not in members]
     for name in missing_crates:
-        problems.append(f"workspace 成员未进 crate 表: {name}")
+        problems.append(f"workspace member missing from the crate table: {name}")
     for name in unknown_crates:
-        problems.append(f"crate 表里的成员不在 workspace: {name}")
+        problems.append(f"crate table entry is not a workspace member: {name}")
 
     # 3. tool table == BUILTIN_TOOL_NAMES
     tool_rows = rows(block(text, "tools"))
     documented = []
     for row in tool_rows:
         if len(row) < 2:
-            problems.append(f"工具表行缺列: {' | '.join(row)}")
+            problems.append(f"tool table row is missing a column: {' | '.join(row)}")
             continue
-        documented.extend(n for n in re.split(r"[\s、]+", row[1]) if n)
+        documented.extend(n for n in re.split(r"[\s,]+", row[1]) if n)
     missing_tools = [n for n in builtin if n not in documented]
     unknown_tools = [n for n in documented if n not in builtin]
     for name in missing_tools:
-        problems.append(f"注册的工具未写进地图: {name}")
+        problems.append(f"registered tool missing from the map: {name}")
     for name in unknown_tools:
-        problems.append(f"地图里的工具不存在于注册表: {name}")
+        problems.append(f"tool named in the map is not in the registry: {name}")
 
     # 4. every repo path in the map exists.
     # v3.0.6: "known" decides whether a backtick span is a repo path, so it must
@@ -247,14 +247,14 @@ def main(root):
         checked += 1
         target = root / span.rstrip("/")
         if not target.exists():
-            problems.append(f"地图指向不存在的路径: {span}")
+            problems.append(f"map points at a path that does not exist: {span}")
 
     problems = list(dict.fromkeys(problems))   # one line per distinct drift
 
-    print(f"顶层目录: {len(dirs)}   缺地图: {len(missing_dirs)}")
-    print(f"workspace 成员: {len(members)}   crate 表: {len(mapped)}   不一致: {len(missing_crates) + len(unknown_crates)}")
-    print(f"注册工具: {len(builtin)}   工具表: {len(documented)}   不一致: {len(missing_tools) + len(unknown_tools)}")
-    print(f"路径引用: {checked}   不存在: {sum(1 for p in problems if p.startswith('地图指向'))}")
+    print(f"top-level directories: {len(dirs)}   missing from map: {len(missing_dirs)}")
+    print(f"workspace members: {len(members)}   crate table: {len(mapped)}   mismatches: {len(missing_crates) + len(unknown_crates)}")
+    print(f"registered tools: {len(builtin)}   tool table: {len(documented)}   mismatches: {len(missing_tools) + len(unknown_tools)}")
+    print(f"path references: {checked}   missing: {sum(1 for p in problems if p.startswith('map points at'))}")
     for line in problems:
         print(f"  {line}")
     return 1 if problems else 0

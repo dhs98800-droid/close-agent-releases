@@ -293,7 +293,7 @@ fn cli_search_archive_filter_short_id_show_at_and_pagination() {
     let msg = format!("{}{}", stdout(&missing_at), stderr(&missing_at));
     assert!(msg.contains("999999"), "error names the missing message: {msg}");
 
-    // Pagination and time range share the same口径 as the HTTP API.
+    // Pagination and time range share the same conventions as the HTTP API.
     let page = run_in(
         &home,
         &data,

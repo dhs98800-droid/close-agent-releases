@@ -272,6 +272,11 @@ pub struct TurnOptions {
     pub ask_router: Option<close_core::tools::ask_user::AskRouter>,
     /// Optional approval router for approval-aware front ends.
     pub approval_router: Option<close_core::approval::ApprovalRouter>,
+    /// v5.3.1: name of the user-visible git worktree this turn runs inside.
+    /// The worktree is created (or reused) in the Close pool, the session is
+    /// marked as being inside it, and the session's tools resolve their paths
+    /// there until the turn ends. Nothing is ever merged automatically.
+    pub worktree: Option<String>,
 }
 
 impl Default for TurnOptions {
@@ -297,6 +302,7 @@ impl Default for TurnOptions {
             turn_id: None,
             ask_router: None,
             approval_router: None,
+            worktree: None,
         }
     }
 }
@@ -341,6 +347,18 @@ pub enum RunEvent {
         duration_ms: u64,
         result: String,
     },
+    /// v5.3.1: what the session worktree changed during the turn. Emitted
+    /// right before run_finished; the worktree itself stays on disk and
+    /// nothing was merged.
+    WorktreeReport {
+        session_id: String,
+        turn_id: String,
+        path: String,
+        branch: String,
+        files: u64,
+        insertions: u64,
+        deletions: u64,
+    },
     LoopEvent {
         session_id: String,
         turn_id: String,
@@ -383,6 +401,24 @@ pub struct TurnResult {
     pub outcome: AgentOutcome,
     pub cancelled: bool,
     pub persisted: bool,
+    /// v5.3.1: the worktree the turn ran in (only when the caller asked for
+    /// one). The path and branch name the worktree keeps on disk.
+    pub worktree: Option<WorktreeReport>,
+}
+
+/// v5.3.1: what the session worktree changed during the turn.
+#[derive(Debug, Clone, Serialize)]
+pub struct WorktreeReport {
+    /// Absolute path of the worktree (it stays on disk after the turn).
+    pub path: String,
+    /// Branch checked out in the worktree.
+    pub branch: String,
+    /// Number of paths that differ from the fork point.
+    pub files: u64,
+    /// Added lines across text files.
+    pub insertions: u64,
+    /// Removed lines across text files.
+    pub deletions: u64,
 }
 
 /// What goes into the `assistant` row for a finished turn.
@@ -500,7 +536,7 @@ fn run_turn_with_cwd_lock(
     // (serve/sdk/acp threads) used to race on the process cwd; the per-session
     // directory now travels through AgentConfig.cwd, the per-tool
     // CallContextGuard/ToolExecCtx and each tool's explicit dir argument.
-    let want_cwd = std::fs::canonicalize(&opts.cwd).unwrap_or_else(|_| opts.cwd.clone());
+    let mut want_cwd = std::fs::canonicalize(&opts.cwd).unwrap_or_else(|_| opts.cwd.clone());
 
     let mut cfg = Config::load_auto();
     if let Some(sb) = &opts.sandbox {
@@ -582,6 +618,25 @@ fn run_turn_with_cwd_lock(
     let turn_session = session_id.clone();
     state.set_active_session(turn_session.clone());
     close_gui::close_ops::set_turn_session(&turn_session);
+
+    // v5.3.1: --worktree runs this turn inside a user-visible git worktree.
+    // The worktree is created (or reused) in the Close pool and the session
+    // is marked as being inside it, so every path the session's tools resolve
+    // afterwards comes from that worktree (the agent resolves its cwd through
+    // session_worktree::effective_cwd). The worktree must be usable BEFORE
+    // any model call: a failed enter fails the turn with the reason.
+    let mut worktree_entered: Option<close_core::session_worktree::WorktreeSession> = None;
+    if let Some(name) = opts
+        .worktree
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    {
+        let entered = close_core::session_worktree::enter(&turn_session, &want_cwd, name, "", "")
+            .map_err(|e| anyhow::anyhow!("--worktree {name}: {e}"))?;
+        want_cwd = entered.path.clone();
+        worktree_entered = Some(entered);
+    }
 
     let tools = crate::shared::build_registry(state.clone(), providers.clone());
     let turn_id = opts
@@ -1008,6 +1063,33 @@ fn run_turn_with_cwd_lock(
     let cancelled = outcome.cancelled || cancel.load(Ordering::Relaxed);
     let status = if cancelled { "cancelled" } else { "ok" };
     end_turn_events(if cancelled { "cancelled" } else { "completed" }, Some(&outcome));
+
+    // v5.3.1: measure what the worktree changed and release the session's
+    // pointer to it. The worktree and its branch stay on disk (an exit never
+    // deletes), and merging stays a separate, explicit act.
+    let worktree = worktree_entered.map(|ws| {
+        let diff = close_core::session_worktree::diff_summary(&ws);
+        close_core::session_worktree::leave(&session_id);
+        WorktreeReport {
+            path: ws.path.to_string_lossy().to_string(),
+            branch: ws.branch.clone(),
+            files: diff.files,
+            insertions: diff.insertions,
+            deletions: diff.deletions,
+        }
+    });
+    if let Some(report) = &worktree {
+        emit(RunEvent::WorktreeReport {
+            session_id: session_id.clone(),
+            turn_id: turn_id.clone(),
+            path: report.path.clone(),
+            branch: report.branch.clone(),
+            files: report.files,
+            insertions: report.insertions,
+            deletions: report.deletions,
+        });
+    }
+
     emit_finished(
         &emit,
         &session_id,
@@ -1029,6 +1111,7 @@ fn run_turn_with_cwd_lock(
         cancelled,
         persisted,
         outcome,
+        worktree,
     })
 }
 

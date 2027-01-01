@@ -322,7 +322,7 @@ test("a 409 marks the card invalid and never 'approved'", () => {
 
 // ===== v3.0.8 (B-16): "parameters unavailable" is not "failed" =====
 //
-// The user's screenshot: "工具 · 参数不可用 · 失败" in red with a red left edge,
+// The user's screenshot: "Tool - parameters unavailable - failed" in red with a red left edge,
 // while the kernel's status for all 13 calls of that session was `ok` and
 // `error` was null. 3.0.3 fixed the rule (only the terminal status decides
 // failure) in updateRow and left three renderers behind: the row text, the
@@ -345,12 +345,12 @@ test("a card whose parameters are unavailable is not marked failed", () => {
   assert.strictEqual(card.getAttribute("data-failed"), null, "and no red edge may be drawn");
   const row = card.querySelector(".tool-line");
   assert.ok(row, "the card must have a row");
-  assert.ok(row.textContent.indexOf("失败") === -1, "no failure mark: " + row.textContent);
+  assert.ok(row.textContent.indexOf("failed") === -1, "no failure mark: " + row.textContent);
   assert.ok(
     row.textContent.indexOf("mcp__bili__status") !== -1,
     ".tool-name is hidden, so the row is the only place the tool can be named: " + row.textContent
   );
-  // The full sentence ("<tool> · 参数不可用") is pinned in the Rust suites,
+  // The full sentence ("<tool> - parameters unavailable") is pinned in the Rust suites,
   // which load the shared table (v301_r24_tool_row / v300_tool_line_cli).
   // This harness runs tool_card.js on its own, without tool_text.js, so the
   // table's tail is empty here — the tool's NAME and the absence of a failure
@@ -369,7 +369,7 @@ test("a card whose call failed still carries the mark", () => {
   });
   assert.strictEqual(card.dataset.failed, "1", "a failed call keeps the flag");
   const row = card.querySelector(".tool-line");
-  assert.ok(row.textContent.indexOf("失败") !== -1, "and the marker: " + row.textContent);
+  assert.ok(row.textContent.indexOf("Failed") !== -1, "and the marker: " + row.textContent);
 });
 
 test("an approved running card keeps one line of state", () => {

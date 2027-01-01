@@ -1,10 +1,10 @@
 //! v3.0.3 B-01 / B-02 — the edit row tells the truth about a change and about
 //! a failure.
 //!
-//! B-01: "已编辑 X +156 ?" — the removed count was unknown because a write_file
+//! B-01: "Edited X +156 ?" -- the removed count was unknown because a write_file
 //! payload does not carry what it replaced. The runtime now measures it from the
 //! journal before-image against the file on disk, and the row uses that pair.
-//! A created file says 新文件; only an unmeasurable pair keeps "?", and the
+//! A created file says new file; only an unmeasurable pair keeps "?", and the
 //! reason travels with the event.
 //!
 //! B-02: a successful call whose ARGUMENTS could not be parsed was drawn as a
@@ -36,7 +36,7 @@ print(CloseToolCard.toolLine("write_file", args, "ok", "wrote the file", extra))
 "#,
     );
     assert!(
-        out.contains("已编辑 X +3 -2"),
+        out.contains("Edited X +3 -2"),
         "measured +N/-M must be printed, got: {out}"
     );
     assert!(!out.contains("?"), "no placeholder when measured: {out}");
@@ -51,7 +51,7 @@ var extra = { edit: { newFile: true } };
 print(CloseToolCard.toolLine("create_file", args, "ok", "created", extra));
 "#,
     );
-    assert!(out.contains("新文件"), "a created file is not a diff: {out}");
+    assert!(out.contains("new file"), "a created file is not a diff: {out}");
 }
 
 #[test]
@@ -63,7 +63,7 @@ print(CloseToolCard.toolLine("write_file", args, "ok", "wrote the file", {}));
 "#,
     );
     assert!(out.contains("?"), "an unmeasured count must stay honest: {out}");
-    assert!(!out.contains("新文件"), "an overwrite is not a new file: {out}");
+    assert!(!out.contains("new file"), "an overwrite is not a new file: {out}");
 }
 
 #[test]
@@ -93,7 +93,7 @@ print(CloseToolCard.rowFailed("error"));
 fn a_note_is_carried_but_never_invents_a_count() {
     let out = run(
         r#"
-var withNote = CloseToolCard.editMeasured({ edit: { note: "备份读不到" } });
+var withNote = CloseToolCard.editMeasured({ edit: { note: "\u{5907}\u{4efd}\u{8bfb}\u{4e0d}\u{5230}" } });
 var measured = CloseToolCard.editMeasured({ edit: { added: 0, removed: 4 } });
 print(withNote === null);
 print(measured === null);

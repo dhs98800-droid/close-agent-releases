@@ -2,8 +2,8 @@
 
 A local-first AI agent platform written in Rust. Single-binary desktop (Tauri) + CLI; no remote dependency unless a model endpoint is configured.
 
-> **Version**: v5.3.0 (unified across all workspace crates)
-> **Status**: every crate is at v5.3.0. This number is checked by
+> **Version**: v5.3.1 (unified across all workspace crates)
+> **Status**: every crate is at v5.3.1. This number is checked by
 > `version_tests::architecture_doc_states_the_current_version` in
 > `close-core/src/lib.rs`, so the document stays in sync with the code.
 
@@ -66,7 +66,7 @@ list. The switch is `[tools].todo_fab_enabled` (`close settings set todo-fab on|
 | Crate | Responsibility | Notes |
 |-------|----------------|-------|
 | `close-microkernel` | IPC, capabilities, scheduler, 12 syscalls, platform trait | Implemented; capability model consumed by `close-plugins` |
-| `close-core` | Event bus, config, 84 registered built-in tools (61 built-in model-facing + capability-gated read_media; 18 host-surface; 79 model-visible in the shared registry), provider wires + gateways, ReAct/loop state machine, journal, skill store, kernel sandbox policy, permissions/project trust, automation (schedule/goal/team/workflow/webhook), memory store, session events, documents/office, credentials | Largest crate; tests: `cargo test -p close-core` |
+| `close-core` | Event bus, config, 91 registered built-in tools (68 built-in model-facing + capability-gated read_media; 18 host-surface; 86 model-visible in the shared registry), provider wires + gateways, ReAct/loop state machine, journal, skill store, kernel sandbox policy, permissions/project trust, automation (schedule/goal/team/workflow/webhook), memory store, session events, documents/office, credentials | Largest crate; tests: `cargo test -p close-core` |
 | `close-cli` | `close` CLI (44 visible + 5 hidden subcommands), three-pane TUI (33 slash commands), `ask` automation flags, `serve`/`sdk`/`acp`/`web`, parity layer, shared tool surface | Tests: `cargo test -p close-cli` |
 | `close-abi` | WASM plugin ABI v1: versioned export/import contract + semver compat | Implemented (W3) |
 | `close-app-server` | Transport-neutral wire protocol 1.2 (messages, capabilities, errors, SSE/JSONL framing, serve daemon state) shared with GUI and `close serve` | Implemented |
@@ -82,12 +82,12 @@ list. The switch is `[tools].todo_fab_enabled` (`close settings set todo-fab on|
 ## Agent & tools (close-core)
 
 - **Provider-agnostic**: `ModelProvider` trait + `ProviderRegistry`. No model is built-in. Three native wires (OpenAI-compatible, Anthropic Messages, Gemini) plus user-declared `[[gateways]]` and local servers (Ollama, LM Studio, llama.cpp, vLLM, SGLang, LocalAI, MLX, Jan) go through one generic provider construction/credential/capability path; any endpoint or mock registers under an arbitrary id.
-- **Tool registry**: built-in tools registered by `register_builtins` (see `BUILTIN_TOOL_NAMES`, 84 names; 61 built-in model-facing via `MODEL_EXPOSED_TOOLS`, with 4 legacy aliases and 19 retired implementations still callable (plus capability-gated `read_media`)). `FnTool` wraps closures. Execution is sync; async callers use `spawn_blocking`. The **shared runtime layer** (`close-gui/src/tool_surface.rs`) additionally registers the 18 host-surface tools (`HOST_SURFACE_TOOLS`): `recall` (FTS5 memory), long-term memory (`memory_write`/`memory_search`/`memory_list`/`memory_delete`), `fork_agent`/`delegate_external_agent`, the five `bg_start`/`bg_read`/`bg_append`/`bg_stop`/`bg_list` background-job tools, Close orchestration (`close_plan`/`close_dispatch`/`close_status`/`close_stop`), and the bridge examples `lsp_bridge`/`mcp_bridge` (T1-2); plus `mcp__<server>__<tool>` (W1) and `plugin__<id>` (W3). That makes `MODEL_VISIBLE_TOOLS_COUNT` = 61 + 18 = 79 model-visible tools in the shared registry. On the CLI surface (`tool_surface::RunSurface::Cli`) the GUI-only visualization/drawing/panel tools (`CLI_HIDDEN_TOOLS`) are withheld from the model unless `[tools] cli_gui_tools = "show"` overrides the gate. The GUI runtime, `close tools`/`close ask`, and the TUI worker all call the same registration function, so every front end exposes one tool surface. Every registered tool is injected into the manual (I4) and the generated tool docs.
+- **Tool registry**: built-in tools registered by `register_builtins` (see `BUILTIN_TOOL_NAMES`, 91 names; 68 built-in model-facing via `MODEL_EXPOSED_TOOLS`, with 4 legacy aliases and 19 retired implementations still callable (plus capability-gated `read_media`)). `FnTool` wraps closures. Execution is sync; async callers use `spawn_blocking`. The **shared runtime layer** (`close-gui/src/tool_surface.rs`) additionally registers the 18 host-surface tools (`HOST_SURFACE_TOOLS`): `recall` (FTS5 memory), long-term memory (`memory_write`/`memory_search`/`memory_list`/`memory_delete`), `fork_agent`/`delegate_external_agent`, the five `bg_start`/`bg_read`/`bg_append`/`bg_stop`/`bg_list` background-job tools, Close orchestration (`close_plan`/`close_dispatch`/`close_status`/`close_stop`), and the bridge examples `lsp_bridge`/`mcp_bridge` (T1-2); plus `mcp__<server>__<tool>` (W1) and `plugin__<id>` (W3). That makes `MODEL_VISIBLE_TOOLS_COUNT` = 68 + 18 = 86 model-visible tools in the shared registry. On the CLI surface (`tool_surface::RunSurface::Cli`) the GUI-only visualization/drawing/panel tools (`CLI_HIDDEN_TOOLS`) are withheld from the model unless `[tools] cli_gui_tools = "show"` overrides the gate. The GUI runtime, `close tools`/`close ask`, and the TUI worker all call the same registration function, so every front end exposes one tool surface. Every registered tool is injected into the manual (I4) and the generated tool docs.
 - **ReAct loop**: `Agent::run(task)` drives provider ↔ tools, appending tool results to the conversation, bounded by `max_steps` and a `timeout`. Returns `AgentOutcome { answer, steps, tool_calls, duration_ms }`.
 
 ### The tool surface
 
-The agent sees `MODEL_VISIBLE_TOOLS_COUNT` = 79 tools (61 built-in `MODEL_EXPOSED_TOOLS` + 18 `HOST_SURFACE_TOOLS`; CLI runs hide the GUI-only visualization tools); hidden built-ins remain callable via the alias table. New capabilities are added by:
+The agent sees `MODEL_VISIBLE_TOOLS_COUNT` = 86 tools (68 built-in `MODEL_EXPOSED_TOOLS` + 18 `HOST_SURFACE_TOOLS`; CLI runs hide the GUI-only visualization tools); hidden built-ins remain callable via the alias table. New capabilities are added by:
 
 1. **`self_evolve`** — generates + compiles + loads a new Rust tool at runtime. Persisted to `~/.close-code/tools/` and survives restarts.
 2. **Workspace patch** — adding a tool to `close-core/src/tools/` and bumping `BUILTIN_TOOL_NAMES` is the developer flow.
@@ -129,7 +129,7 @@ Loads `.wasm` modules via `wasmtime`. Directory `~/.close-code/plugins/` (sideca
 - **Sandbox and permissions**: `sandbox_provider.rs` selects Seatbelt (macOS), bwrap→Landlock (Linux) or Windows ACL restricted token; `sandbox_policy.rs`, `permissions.rs`, `project_trust.rs`, `sandbox_escalation.rs`, `sandbox_ssh.rs` add per-call policy, presets, trust and remote confinement. `approval.rs` + `safety.rs` own the approval cards.
 - **Automation and memory**: `automation/` (schedule_time, webhook, workflow) + `automation_tools.rs`; `memory_tools.rs` + `memory_store`; team/goal tools share durable state under the data root.
 - **Sessions and events**: `close-gui/src/session_log.rs` owns the append-only `session_events` log, projection/checkpoints, replay/recover/fork; `close-gui/src/db.rs` keeps SQLite + FTS5.
-- **Tools and deliverables**: 84 registered built-ins (61 built-in model-facing + capability-gated read_media; 18 host-surface; 79 model-visible in the GUI registry, 74 in the CLI) across files/search/execution/web/workspace/agent/automation/terminal/program/deliverable/documents/session/jobs; `deliverables.rs` + `present`; `document.rs`/`document_kit.rs`/`office.rs`.
+- **Tools and deliverables**: 91 registered built-ins (68 built-in model-facing + capability-gated read_media; 18 host-surface; 86 model-visible in the GUI registry, 81 in the CLI) across files/search/execution/web/workspace/agent/automation/terminal/program/deliverable/documents/session/jobs; `deliverables.rs` + `present`; `document.rs`/`document_kit.rs`/`office.rs`.
 - **Protocols**: `close-app-server` protocol 1.2 (TCP NDJSON + HTTP health, `serve.db` queue), stdio JSON-RPC SDK (`close sdk`), ACP (`close acp`), browser mode (`close web`).
 
 ### Module layout (4.1.0 split)
@@ -166,7 +166,7 @@ bash build.sh            # macOS / Linux
 
 | Invariant | Where it's enforced |
 |---|---|
-| Every workspace crate is at the root workspace version (5.3.0 at this release) | `Cargo.toml` files + `version_tests::architecture_doc_states_the_current_version` |
+| Every workspace crate is at the root workspace version (5.3.1 at this release) | `Cargo.toml` files + `version_tests::architecture_doc_states_the_current_version` |
 | `register_builtins` loads persisted self-evolved tools | `close-core/src/tools/mod.rs` `register_builtins` |
 | Every file change is journaled before commit | `close-core/src/tools/` (`apply_patch`, `write_file`, `edit_file`, `delete_file`, ...) |
 | `delete_file` always writes a manifest (uses the `untracked` bucket when no task) | `close-core/src/tools/delete_file.rs` |

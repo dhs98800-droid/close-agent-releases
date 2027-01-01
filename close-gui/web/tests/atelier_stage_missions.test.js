@@ -148,7 +148,7 @@ function makeHarness(opts) {
   function load(file) {
     vm.runInContext(fs.readFileSync(path.join(WEB, file), "utf8"), sandbox, { filename: file });
   }
-  load("i18n-core.js");
+  sandbox.UI_STRINGS = { en: JSON.parse(fs.readFileSync(path.join(WEB, "lang", "en.json"), "utf8")).strings };
   load("app-core.js");
   load("close-missions.js");
   return {
@@ -272,21 +272,18 @@ test("Atelier layout resolves from the v5.3.0 design formulas and docked ledger"
   assert.ok(/\.atelier-grid \{ display: grid; grid-template-columns: minmax\(0, 1fr\); gap: var\(--at-s2\); \}/.test(at), "contract cards use a single column");
   // Mission control styling lives inside the Atelier system.
   assert.ok(/\.atelier-act-stop \{[\s\S]*?border-color: var\(--err\); color: var\(--err\);/.test(at), "Stop button uses the error color");
-  assert.ok(/\.atelier-act-stop::before \{[\s\S]*?width: 8px; height: 8px; border-radius: 2px;/.test(at), "Stop glyph is an 8px square");
+  assert.ok(/--at-r-glyph: 2px;/.test(at), "Stop glyph corner role keeps the 2px radius");
+  assert.ok(/\.atelier-act-stop::before \{[\s\S]*?width: 8px; height: 8px; border-radius: var\(--at-r-glyph\);/.test(at), "Stop glyph is an 8px square");
   assert.ok(at.indexOf(".atelier-detail-actions") >= 0, "detail action row styled");
 });
 
-test("new Atelier workspace labels exist in both dictionaries", () => {
+test("new Atelier workspace labels exist in the built-in dictionary", () => {
   const h = makeHarness();
   const en = h.sandbox.UI_STRINGS.en;
-  const zh = h.sandbox.UI_STRINGS.zh;
   const cjk = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af\uff00-\uffef]/;
   ["atelier.stage.eyebrow", "atelier.stage.listSub", "atelier.panel.sub"].forEach(function (k) {
     assert.strictEqual(typeof en[k], "string", "en missing " + k);
     assert.ok(en[k].length > 0 && !cjk.test(en[k]), "en must be ASCII: " + k);
-    assert.strictEqual(typeof zh[k], "string", "zh missing " + k);
-    assert.ok(cjk.test(zh[k]), "zh must carry Chinese: " + k);
   });
   assert.strictEqual(en["atelier.stage.eyebrow"], "Atelier workspace");
-  assert.strictEqual(zh["atelier.stage.eyebrow"], "Atelier 工作台");
 });

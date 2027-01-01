@@ -276,7 +276,7 @@ mod turn {
         reg.register(
             // [DONE] alone on the last line is what ends the turn; anywhere
             // else the loop asks the model to place it again.
-            MockProvider::new("mock", "mock-model", "超时了，我继续下一步。\n[DONE]")
+            MockProvider::new("mock", "mock-model", "\u{8d85}\u{65f6}\u{4e86}\u{ff0c}\u{6211}\u{7ee7}\u{7eed}\u{4e0b}\u{4e00}\u{6b65}\u{3002}\n[DONE]")
                 .with_call("run_shell", serde_json::json!({ "command": MARKER })),
         );
 
@@ -304,7 +304,7 @@ mod turn {
             &app,
             "/api/chat",
             &token,
-            serde_json::json!({ "input": "跑一个长命令", "session_id": sid, "mode": "do" }),
+            serde_json::json!({ "input": "\u{8dd1}\u{4e00}\u{4e2a}\u{957f}\u{547d}\u{4ee4}", "session_id": sid, "mode": "do" }),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "the turn is accepted");
@@ -358,7 +358,7 @@ mod turn {
             "the transcript must carry the tool failure: {joined}"
         );
         assert!(
-            joined.contains("超时了，我继续下一步"),
+            joined.contains("\u{8d85}\u{65f6}\u{4e86}\u{ff0c}\u{6211}\u{7ee7}\u{7eed}\u{4e0b}\u{4e00}\u{6b65}"),
             "the model's answer after the failed call must be in the transcript: {joined}"
         );
 

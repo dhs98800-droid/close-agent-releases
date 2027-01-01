@@ -494,7 +494,8 @@
       });
       row.addEventListener("keydown", function (e) {
         if (!e) return;
-        if (e.isComposing || e.keyCode === 229) return;
+        // Shared IME guard (ime_guard.js).
+        if (typeof isImeEvent === "function" ? isImeEvent(e) : (e.isComposing || e.keyCode === 229)) return;
         if (e.target && e.target !== row) return;
         var key = e.key || e.code || "";
         if (key === "Enter" || key === " " || key === "Spacebar" || e.keyCode === 13 || e.keyCode === 32) {

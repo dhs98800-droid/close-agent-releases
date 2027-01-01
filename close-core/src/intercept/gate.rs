@@ -173,16 +173,55 @@ pub(super) fn aggregate(segments: &[crate::exec_policy::Segment]) -> RuleOutcome
 /// characters the raw argument summary uses.
 pub(super) fn needs_confirmation_note(needs: &[String]) -> String {
     const CAP: usize = 160;
-    let mut note = format!("需逐段确认 {} 段：", needs.len());
+    let mut note = format!("Needs per-segment confirmation for {} segment(s): ", needs.len());
     for (index, segment) in needs.iter().enumerate() {
-        let piece = format!("{}{}", if index == 0 { "" } else { "；" }, segment);
+        let piece = format!("{}{}", if index == 0 { "" } else { "; " }, segment);
         if note.chars().count() + piece.chars().count() > CAP {
-            note.push('…');
+            note.push_str("...");
             break;
         }
         note.push_str(&piece);
     }
     note
+}
+
+/// One readable line for the approval card and the audit log.
+///
+/// The raw argument JSON (`{"command":"mkdir -p nucleus/{crates..."}`) was
+/// what the TUI card and audit log showed in the Linux sandbox; a shell
+/// command is already the best one-line description of the call.
+pub(super) fn approval_summary(tool: &str, args: &Value, args_json: &str) -> String {
+    let raw = match tool {
+        "run_shell" => args.get("command").and_then(|v| v.as_str()),
+        "bg_start" => args
+            .get("args")
+            .and_then(|v| v.get("command"))
+            .and_then(|v| v.as_str()),
+        _ => None,
+    };
+    let text = match raw {
+        Some(cmd) => cmd.replace(['\n', '\r', '\t'], " "),
+        None => args_json.replace(['\n', '\r', '\t'], " "),
+    };
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= 160 {
+        trimmed.to_string()
+    } else {
+        let mut out: String = trimmed.chars().take(157).collect();
+        out.push_str("...");
+        out
+    }
+}
+
+/// What a judge timeout means once the deterministic table has spoken.
+///
+/// The table's Allow is final. Its High is the conservative fallback for an
+/// unclassified call — but when the user already removed the sandbox
+/// (danger-full-access) an approval card for "the judge was slow" is pure
+/// friction, so an unclassified timeout is allowed there and only there.
+/// Explicit risk categories and the block tier still refuse/ask.
+pub(super) fn timeout_fallback_allows(table_allows: bool, category: &str, sandbox_is_danger: bool) -> bool {
+    table_allows || (sandbox_is_danger && category == "unclassified")
 }
 
 /// Decide what happens to one tool call.
@@ -311,25 +350,72 @@ pub(super) fn decide_with_layers(
                 // high. Fail-safe, never fail-open.
                 class_id = Some("undecidable");
                 true
-            } else if crate::fallback::dev_command_low_risk(tool, args).is_some() {
-                // v3.0.6 fast path: the project's own tests/build/git-read-only
-                // commands are decided by the TABLE, not by a model call. They
-                // are the single most frequent thing a coding agent runs, and a
-                // local judge routinely misses the deadline on them — which used
-                // to mean a card, every time. See `crate::fallback`.
-                tracing::debug!(tool, "intercept: recognised dev command, no judge");
+            } else if let Some(category) = crate::fallback::table_allows(tool, args, policy.cwd) {
+                // v3.0.6 fast path, widened in v5.3.1: the deterministic TABLE
+                // decides the call, not a model call. The project's own
+                // tests/build/git-read-only commands were decided this way
+                // already; v5.3.1 adds the in-workspace local mutations
+                // (`mkdir`, `cp`, `mv`, `git commit`, ...) that the table
+                // already allows on a judge timeout.
+                //
+                // Why this matters: the judge IS the model this turn is
+                // calling, so on a slow or remote endpoint every ordinary
+                // command paid the full `judge_timeout_ms` deadline (2 s by
+                // default) before the table produced the same answer. In the
+                // Linux sandbox that was two seconds per command on top of the
+                // command itself.
+                //
+                // What this does NOT widen: the table returns `None` for a
+                // dangerous verb, an outside path, a redirection, an injection
+                // payload or an unknown command, so those still reach the
+                // judge and then the user's approval card. The sandbox and the
+                // approval policy remain the enforcement.
+                tracing::debug!(tool, category, "intercept: deterministic table decided, no judge");
                 false
             } else {
                 // v1.0.127: the judge IS the model this turn is calling. No
                 // separate profile can make the gate ask a different model.
                 let timeout = judge_timeout(policy.judge_timeout_ms);
+                let sandbox_tier = crate::sandbox::mode().as_str();
+                // v5.3.1: a call whose judge ALREADY missed the deadline is not
+                // asked again. The endpoint did not answer within the deadline
+                // once; it will not answer within it the next time either, and
+                // the table's answer for that call is already known. This is
+                // the cache half of "no 2 s per command": the first miss is
+                // remembered, the repeats are free.
+                if let Some(known) = judge::timeout_fallback_get(tool, args, policy.cwd, sandbox_tier) {
+                    let allows = timeout_fallback_allows(
+                        known.verdict == crate::fallback::FallbackVerdict::Allow,
+                        known.category,
+                        crate::sandbox::mode() == SandboxMode::Danger,
+                    );
+                    tracing::debug!(
+                        tool,
+                        decision = if known.verdict == crate::fallback::FallbackVerdict::Allow { "allow" } else { "high" },
+                        category = known.category,
+                        allowed_in_danger = allows,
+                        "intercept: remembered judge-timeout fallback, no judge call"
+                    );
+                    state.note_fallback(FallbackNote {
+                        tool: tool.to_string(),
+                        verdict: known.verdict,
+                        category: known.category,
+                        timeout_ms: timeout.as_millis() as u64,
+                    });
+                    if allows {
+                        false
+                    } else {
+                        class_id = Some("judge_timeout");
+                        true
+                    }
+                } else {
                 match judge_with_timeout(
                     policy.providers,
                     policy.provider_id,
                     tool,
                     args,
                     policy.cwd,
-                    crate::sandbox::mode().as_str(),
+                    sandbox_tier,
                     timeout,
                 ) {
                     JudgeOutcome::Decided(j) => {
@@ -358,15 +444,32 @@ pub(super) fn decide_with_layers(
                             category: decision.category,
                             timeout_ms: timeout.as_millis() as u64,
                         };
-                        tracing::warn!(
+                        let allows = timeout_fallback_allows(
+                            note.verdict == crate::fallback::FallbackVerdict::Allow,
+                            note.category,
+                            crate::sandbox::mode() == SandboxMode::Danger,
+                        );
+                        // v5.3.1: a judge miss is routine on a slow/remote
+                        // model (2 s deadline). It is diagnostic, not a
+                        // user-visible warning; logging it at WARN flooded
+                        // tui.log and the terminal on every command.
+                        tracing::debug!(
                             tool,
                             decision = note.decision(),
                             category = note.category,
                             timeout_ms = note.timeout_ms,
+                            allowed_in_danger = allows,
                             "intercept: judge timed out, deterministic table decided"
                         );
-                        let allows = note.verdict == crate::fallback::FallbackVerdict::Allow;
                         state.note_fallback(note);
+                        judge::timeout_fallback_put(
+                            tool,
+                            args,
+                            policy.cwd,
+                            sandbox_tier,
+                            decision.verdict,
+                            decision.category,
+                        );
                         if allows {
                             false
                         } else {
@@ -374,6 +477,7 @@ pub(super) fn decide_with_layers(
                             true
                         }
                     }
+                }
                 }
             }
         }
@@ -463,6 +567,9 @@ pub(super) fn decide_with_layers(
     // then lets exec_policy decide each segment; see its doc comment for the
     // aggregation order.
     let mut confirmation_note: Option<String> = None;
+    // The command is captured BEFORE the rule table consumes it: a remembered
+    // decision is matched against the same normalised command.
+    let remembered_command = rule_view.as_ref().map(|(cmd, _)| cmd.clone());
     if let Some((cmd, outcome)) = rule_view {
         match outcome {
             RuleOutcome::Allow => {
@@ -486,6 +593,42 @@ pub(super) fn decide_with_layers(
         }
     }
 
+    // v5.3.1: a remembered decision ("always allow this command / tool") is
+    // consulted AFTER the explicit rule table (a deny rule the user wrote by
+    // hand must always win) and BEFORE the card is built. It replaces the
+    // PROMPT only: the sandbox, the path policy and the risk classification
+    // above already ran, and a remembered decision never reaches them.
+    if let Some(choice) = crate::approval_memory::lookup(
+        &crate::approval_memory::store_path(),
+        tool,
+        remembered_command.as_deref(),
+    ) {
+        match choice {
+            crate::approval_memory::Choice::Allow => {
+                tracing::info!(
+                    tool,
+                    "intercept: a remembered decision allows this call, running without a card"
+                );
+                return Gate::Allow;
+            }
+            crate::approval_memory::Choice::Deny => {
+                tracing::warn!(
+                    tool,
+                    "intercept: a remembered decision refuses this call"
+                );
+                return Gate::answer(
+                    denied_json(
+                        tool,
+                        "approval_remembered_deny",
+                        "The user previously chose to always refuse this call, so it was not executed. Do not request it again: change the approach, or ask the user what they want.",
+                        class_id,
+                    ),
+                    "denied",
+                );
+            }
+        }
+    }
+
     let preview = crate::confirm::preview_for(tool, args, policy.cwd);
     let secs = crate::approval::timeout_secs(policy.approval_timeout_secs);
     let now = crate::approval::now_secs();
@@ -498,12 +641,14 @@ pub(super) fn decide_with_layers(
         args_json: crate::approval::bounded_args_json(args_json),
         // v2.2: when the segment layer asked, the card says WHICH parts of a
         // compound command need the user, not just the whole command line.
+        // v5.3.1: otherwise the card shows the human command, not raw JSON.
         args_summary: match confirmation_note.take() {
             Some(note) => note,
-            None => args_json.chars().take(160).collect(),
+            None => approval_summary(tool, args, args_json),
         },
         preview,
         risk_class: class_id.map(|s| s.to_string()),
+        risk_explanation: crate::safety::risk_explanation(class_id.unwrap_or("generic")).to_string(),
         expires_at: now.saturating_add(secs),
         expires_at_iso: crate::approval::iso8601(now.saturating_add(secs)),
     };

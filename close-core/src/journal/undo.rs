@@ -103,10 +103,10 @@ pub fn apply_undo(task_id: &str) -> anyhow::Result<String> {
                 if provenance != "declared" && provenance != "observed" {
                     skipped += 1;
                     not_deleted.push(format!(
-                        "{}（{}）",
+                        "{} ({})",
                         change.path.display(),
                         if change.diff_note.trim().is_empty() {
-                            "来源未经证实"
+                            "provenance not verified"
                         } else {
                             change.diff_note.trim()
                         }
@@ -120,7 +120,7 @@ pub fn apply_undo(task_id: &str) -> anyhow::Result<String> {
                     let Some(want) = change.content_hash.as_deref() else {
                         skipped += 1;
                         not_deleted.push(format!(
-                            "{}（没有记录内容指纹，无法核对，故不删除）",
+                            "{} (no content fingerprint was recorded, so it cannot be verified and is not deleted)",
                             change.path.display()
                         ));
                         continue;
@@ -131,7 +131,7 @@ pub fn apply_undo(task_id: &str) -> anyhow::Result<String> {
                             Some(_) => {
                                 skipped += 1;
                                 not_deleted.push(format!(
-                                    "{}（创建后又被改动过，不是本轮留下的内容）",
+                                    "{} (modified after creation, so it is not content left by this turn)",
                                     change.path.display()
                                 ));
                                 continue;
@@ -139,7 +139,7 @@ pub fn apply_undo(task_id: &str) -> anyhow::Result<String> {
                             None => {
                                 skipped += 1;
                                 not_deleted.push(format!(
-                                    "{}（文件已不在或读不到，无法核对内容）",
+                                    "{} (the file is gone or unreadable, so its content cannot be verified)",
                                     change.path.display()
                                 ));
                                 continue;
@@ -266,13 +266,13 @@ pub fn apply_undo(task_id: &str) -> anyhow::Result<String> {
     let refused = if not_deleted.is_empty() {
         String::new()
     } else {
-        format!(" [未删除：{}]", not_deleted.join("; "))
+        format!(" [not deleted: {}]", not_deleted.join("; "))
     };
     let observed = if deleted_observed.is_empty() {
         String::new()
     } else {
         format!(
-            " [按指纹删除：{}]（这些文件由观察通道认定属于本轮：基线完整、在命令运行目录内、窗口内出现、内容指纹一致；若是别处同时写的同名文件，本账本无法区分）",
+            " [deleted by fingerprint: {}] (these files were attributed to this turn by the observation channel: baseline complete, inside the command's working directory, appeared within the window, content fingerprint matched; if a same-named file was written elsewhere at the same time, this ledger cannot tell them apart)",
             deleted_observed.join("; ")
         )
     };
@@ -335,10 +335,10 @@ pub fn apply_undo_file(task_id: &str, path: &str) -> anyhow::Result<String> {
                 let provenance = change.provenance();
                 if provenance != "declared" && provenance != "observed" {
                     failure = Some(format!(
-                        "{} 的来源未经证实（{}），拒绝删除不是本轮创建的文件",
+                        "{} has unverified provenance ({}); refusing to delete a file not created in this turn",
                         change.path.display(),
                         if change.diff_note.trim().is_empty() {
-                            "基线不完整或内容早于窗口"
+                            "baseline incomplete or content older than the window"
                         } else {
                             change.diff_note.trim()
                         }
@@ -348,14 +348,14 @@ pub fn apply_undo_file(task_id: &str, path: &str) -> anyhow::Result<String> {
                 if provenance == "observed" {
                     let Some(want) = change.content_hash.as_deref() else {
                         failure = Some(format!(
-                            "{} 没有记录内容指纹，无法核对，拒绝删除",
+                            "{} has no recorded content fingerprint and cannot be verified; refusing to delete",
                             change.path.display()
                         ));
                         continue;
                     };
                     if content_hash(&change.path).as_deref() != Some(want) {
                         failure = Some(format!(
-                            "{} 创建后又被改动过，拒绝删除",
+                            "{} was modified after creation; refusing to delete",
                             change.path.display()
                         ));
                         continue;

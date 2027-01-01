@@ -27,29 +27,29 @@
     "rows_with_empty_object": [],
     "rows_running": 1,
     "rows_failed": 1,
-    "group_head": "查看 2 个文件，执行 1 条命令，编辑 26 个文件，搜索 1 次",
+    "group_head": "viewed 2 files, ran 1 command, edited 26 files, 1 searches",
     "rows": [
-      "已读取文件 qa-read.txt 全文件 7 行",
-      "已读取文件 qa-missing-file.txt 全文件 1 行 · 失败：Error: read_file: path not found: /tmp/close-r24-mcp/worksp…",
-      "已执行 echo r24-live-row",
-      "已编辑 qa-r24-patched.txt +17 -0",
-      "已编辑 qa-r24-bulk-00.txt +1 ?",
-      "已编辑 qa-r24-bulk-01.txt +1 ?",
-      "已编辑 qa-r24-bulk-02.txt +1 ?",
-      "已编辑 qa-r24-bulk-03.txt +1 ?",
-      "已编辑 qa-r24-bulk-04.txt +1 ?",
-      "已编辑 qa-r24-bulk-05.txt +1 ?",
-      "已编辑 qa-r24-bulk-10.txt +1 ?",
-      "已编辑 qa-r24-bulk-11.txt +1 ?",
-      "已编辑 qa-r24-bulk-12.txt +1 ?",
-      "已编辑 qa-r24-bulk-13.txt +1 ?",
-      "已编辑 qa-r24-bulk-14.txt +1 ?",
-      "已编辑 qa-r24-bulk-15.txt +1 ?",
-      "已编辑 qa-r24-bulk-16.txt +1 ?",
-      "已编辑 qa-r24-bulk-17.txt +1 ?",
-      "已编辑 qa-r24-bulk-18.txt +1 ?",
-      "已编辑 qa-r24-bulk-19.txt +1 ?",
-      "已打开网页 127.0.0.1:62396 运行中"
+      "Read file qa-read.txt all 7 lines",
+      "Read file qa-missing-file.txt all 1 lines - failed: Error: read_file: path not found: /tmp/close-r24-mcp/worksp...",
+      "Ran echo r24-live-row",
+      "Edited qa-r24-patched.txt +17 -0",
+      "Edited qa-r24-bulk-00.txt +1 ?",
+      "Edited qa-r24-bulk-01.txt +1 ?",
+      "Edited qa-r24-bulk-02.txt +1 ?",
+      "Edited qa-r24-bulk-03.txt +1 ?",
+      "Edited qa-r24-bulk-04.txt +1 ?",
+      "Edited qa-r24-bulk-05.txt +1 ?",
+      "Edited qa-r24-bulk-10.txt +1 ?",
+      "Edited qa-r24-bulk-11.txt +1 ?",
+      "Edited qa-r24-bulk-12.txt +1 ?",
+      "Edited qa-r24-bulk-13.txt +1 ?",
+      "Edited qa-r24-bulk-14.txt +1 ?",
+      "Edited qa-r24-bulk-15.txt +1 ?",
+      "Edited qa-r24-bulk-16.txt +1 ?",
+      "Edited qa-r24-bulk-17.txt +1 ?",
+      "Edited qa-r24-bulk-18.txt +1 ?",
+      "Edited qa-r24-bulk-19.txt +1 ?",
+      "Opened page 127.0.0.1:62396 running"
     ]
   },
   "reference_1400x900": {
@@ -68,24 +68,24 @@
     "samples": [
       {
         "tool": "run_shell",
-        "line": "已执行 echo r24-live-row",
+        "line": "Ran echo r24-live-row",
         "first_child": "tool-meta",
-        "meta": "退出码 0 · 56ms"
+        "meta": "exit 0 - 56ms"
       },
       {
         "tool": "apply_patch",
-        "line": "已编辑 qa-r24-patched.txt +17 -0",
+        "line": "Edited qa-r24-patched.txt +17 -0",
         "first_child": "tool-meta",
         "meta": "10ms"
       },
       {
         "tool": "write_file",
-        "line": "已编辑 qa-r24-bulk-00.txt +1 ?",
+        "line": "Edited qa-r24-bulk-00.txt +1 ?",
         "first_child": "tool-meta",
         "meta": "7ms"
       }
     ],
-    "cards_without_meta": "the 3 read_file calls: their measured duration was 0ms and they ran no process, and a duration that was never measured is not printed as 0ms - so the pane opens straight onto 输入. The persisted row says the same: \"… | 0ms\".",
+    "cards_without_meta": "the 3 read_file calls: their measured duration was 0ms and they ran no process, and a duration that was never measured is not printed as 0ms - so the pane opens straight onto Input. The persisted row says the same: \"... | 0ms\".",
     "how_checked": "expanded the group header, then clicked the card's .tool-toggle and read .tool-detail.firstElementChild"
   }
 }

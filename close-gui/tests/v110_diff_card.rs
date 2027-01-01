@@ -11,8 +11,8 @@
 //!   * one block per file, with per-file +/− counts;
 //!   * `+++ b/file` / `--- a/file` headers never count as changed lines;
 //!   * patch text is written through textContent, so <script> stays text;
-//!   * empty / unparseable patches report 无法解析 instead of throwing;
-//!   * more than 40 lines folds behind 展开全部.
+//!   * empty / unparseable patches report Unparseable instead of throwing;
+//!   * more than 40 lines folds behind Show all.
 //!
 //! Two source-level tests guard the wiring and the colour discipline: the
 //! stylesheet may only reuse existing tokens and may not add a theme branch.
@@ -380,7 +380,7 @@ print(JSON.stringify({
     let out = run_js(&harness(body));
     assert_eq!(
         out,
-        r#"{"drew":true,"n":2,"files":[{"path":"src/one.rs","add":"+2","del":"−1"},{"path":"src/two.rs","add":"+1","del":"−1"}],"sum":"2 个文件+3−2","open":false,"sumInDetail":true,"stillTool":true,"nested":0}"#,
+        r#"{"drew":true,"n":2,"files":[{"path":"src/one.rs","add":"+2","del":"−1"},{"path":"src/two.rs","add":"+1","del":"−1"}],"sum":"2 files+3−2","open":false,"sumInDetail":true,"stillTool":true,"nested":0}"#,
         "two files, exact per-file/total counts, same card skeleton, one closed row: {out}"
     );
 }
@@ -486,12 +486,12 @@ print(JSON.stringify(out));
     let out = run_js(&harness(body));
     assert_eq!(
         out,
-        r#"[{"label":"empty","threw":false,"drew":true,"err":"无法解析补丁","bad":"无法解析"},{"label":"garbage","threw":false,"drew":true,"err":"无法解析补丁","bad":"无法解析"},{"label":"headers-only","threw":false,"drew":true,"err":"无法解析补丁","bad":"无法解析"},{"label":"no-args","threw":false,"drew":false,"err":"","bad":""}]"#,
-        "an empty/broken patch must report 无法解析 without throwing, and a bare skeleton must wait: {out}"
+        r#"[{"label":"empty","threw":false,"drew":true,"err":"Could not parse the patch","bad":"Unparseable"},{"label":"garbage","threw":false,"drew":true,"err":"Could not parse the patch","bad":"Unparseable"},{"label":"headers-only","threw":false,"drew":true,"err":"Could not parse the patch","bad":"Unparseable"},{"label":"no-args","threw":false,"drew":false,"err":"","bad":""}]"#,
+        "an empty/broken patch must report Unparseable without throwing, and a bare skeleton must wait: {out}"
     );
 }
 
-/// More than 40 lines: the first 40 render, the rest sits behind 展开全部, and
+/// More than 40 lines: the first 40 render, the rest sits behind Show all, and
 /// the toggle works both ways without persisting anything.
 #[test]
 fn long_files_fold_after_forty_lines() {
@@ -521,8 +521,8 @@ print(JSON.stringify({
     let out = run_js(&harness(body));
     assert_eq!(
         out,
-        r#"{"before":40,"moreText":"展开全部 46 行","after":46,"collapseText":"收起","again":40,"stored":false}"#,
-        "a 46-row file must show 40 rows plus 展开全部, and fold again: {out}"
+        r#"{"before":40,"moreText":"Show all 46 lines","after":46,"collapseText":"Collapse","again":40,"stored":false}"#,
+        "a 46-row file must show 40 rows plus Show all, and fold again: {out}"
     );
 }
 

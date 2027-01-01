@@ -67,7 +67,7 @@ pub(super) fn run_cli() -> anyhow::Result<()> {
     // v3.0 R14-K: the R13-B key migration used to run here, before any command
     // parsed. It is a keychain WRITE on the startup path: on a re-signed build it
     // blocks behind an authorization prompt, so even "close --version" could
-    // hang. Migration is now 设置 → 安全 → POST /api/settings/keyring/migrate.
+    // hang. Migration is now Settings > Safety > POST /api/settings/keyring/migrate.
 
     // Parse failures are reported, never swallowed. Before v1.1.10 every error
     // here was treated as "launched from Finder" and fell into the TUI, so
@@ -127,11 +127,11 @@ pub(super) fn run_cli() -> anyhow::Result<()> {
         eprintln!(
             "{} {}",
             st.paint(style::Color::Err, style::SYM_ERR),
-            st.bold(i18n::t(lang, "cli.noSubcommand"))
+            st.bold(&i18n::t(lang, "cli.noSubcommand"))
         );
         eprintln!();
-        eprintln!("  {}", st.dim(i18n::t(lang, "cli.helpHint")));
-        eprintln!("  {}", st.dim(i18n::t(lang, "cli.tuiHint")));
+        eprintln!("  {}", st.dim(&i18n::t(lang, "cli.helpHint")));
+        eprintln!("  {}", st.dim(&i18n::t(lang, "cli.tuiHint")));
         std::process::exit(2);
     };
 
@@ -157,6 +157,7 @@ pub(super) fn run_cli() -> anyhow::Result<()> {
             permission_mode,
             approval_policy,
             add_dirs,
+            worktree,
         } => ask(
             &task,
             &AskArgs {
@@ -179,6 +180,7 @@ pub(super) fn run_cli() -> anyhow::Result<()> {
                 permission_mode: permission_mode.as_deref(),
                 approval_policy: approval_policy.as_deref(),
                 add_dirs: &add_dirs,
+                worktree: worktree.as_deref(),
             },
         )?,
         Command::Tools {
@@ -458,7 +460,7 @@ pub(super) fn run_cli() -> anyhow::Result<()> {
                     json,
                 })?
             }
-            SessionAction::New { title } => parity::session_new(title)?,
+            SessionAction::New { title, worktree } => parity::session_new(title, worktree.as_deref())?,
             SessionAction::Show { id, json, at } => parity::session_show(&id, json, at)?,
             SessionAction::Rename { id, title } => parity::session_rename(&id, &title)?,
             SessionAction::Pin { id } => parity::session_pin(&id, true)?,
@@ -477,6 +479,7 @@ pub(super) fn run_cli() -> anyhow::Result<()> {
             SessionAction::Cancel { id } => gui_parity::cmd_session_cancel(&id)?,
             SessionAction::Recover { id, json } => parity::session_recover(id.as_deref(), json)?,
         },
+        Command::Worktree { action } => cmd_worktree(action)?,
         Command::Memory { action } => cmd_memory(action)?,
         Command::Settings { action, json } => match action {
             None => parity::settings_show(json)?,
@@ -484,7 +487,9 @@ pub(super) fn run_cli() -> anyhow::Result<()> {
             // `show --json` are one switch: binding the inner flag alone
             // shadowed the parent, so `close settings --json show` printed the
             // human sheet.
-            Some(SettingsAction::Show { json: inner }) => parity::settings_show(json || inner)?,
+            Some(SettingsAction::Show { json: inner, reveal }) => {
+                parity::settings_show_with(json || inner, reveal)?
+            }
             Some(SettingsAction::Set { key, value }) => parity::settings_set(&key, &value)?,
         },
         Command::Plan { session, json } => parity::plan_show(session.as_deref(), json)?,
@@ -1130,6 +1135,7 @@ pub(super) fn run_cli() -> anyhow::Result<()> {
             tls_key,
         )?,
         Command::Auth { action } => cmd_auth(action)?,
+        Command::Lang { action } => lang_cmd::cmd_lang(action)?,
         Command::Doctor { json } => doctor::run(json)?,
         Command::Completions { shell } => {
             print!("{}", completions::render(&shell)?);
@@ -1142,6 +1148,7 @@ pub(super) fn run_cli() -> anyhow::Result<()> {
 /// only resolves it to find the CLI binary, so this is the order that matters
 /// for `close app`: `$CLOSE_APP_PATH` → `install.json` beside the CLI binary →
 /// the bundle this executable lives inside → the two conventional locations.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) fn resolve_app_bundle() -> Option<std::path::PathBuf> {
     let usable = |p: &std::path::Path| p.is_dir();
 
@@ -1158,7 +1165,9 @@ pub(super) fn resolve_app_bundle() -> Option<std::path::PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")));
+        .or_else(|| {
+            Some(close_core::paths::home_dir().join(".config"))
+        });
     if let Some(config) = config {
         if let Ok(text) = std::fs::read_to_string(config.join("close").join("launcher.json")) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
@@ -1197,31 +1206,88 @@ pub(super) fn resolve_app_bundle() -> Option<std::path::PathBuf> {
     }
 
     let mut conventional = vec![std::path::PathBuf::from("/Applications/Close Agent.app")];
-    if let Ok(home) = std::env::var("HOME") {
-        conventional.push(std::path::PathBuf::from(home).join("Applications/Close Agent.app"));
-    }
+    conventional.push(close_core::paths::home_dir().join("Applications/Close Agent.app"));
     conventional.into_iter().find(|p| usable(p))
+}
+
+/// Non-macOS GUI front-end resolution (v5.3.1, B-09). The desktop shell is an
+/// optional front end on Linux and Windows: `close app` looks for `close-app`
+/// (or `close-app.exe`) in `$CLOSE_APP_BIN`, beside this executable, and on
+/// PATH. Returns None when no front end is installed; the CLI/TUI never need it.
+#[cfg(not(target_os = "macos"))]
+pub(super) fn resolve_app_binary() -> Option<std::path::PathBuf> {
+    let exe_name = if cfg!(windows) { "close-app.exe" } else { "close-app" };
+    if let Ok(explicit) = std::env::var("CLOSE_APP_BIN") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            let p = std::path::PathBuf::from(trimmed);
+            if p.components().count() > 1 || p.is_absolute() {
+                if p.is_file() {
+                    return Some(p);
+                }
+            } else if let Some(found) = find_on_path(trimmed) {
+                return Some(found);
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for name in [exe_name, "close-app"] {
+                let cand = dir.join(name);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    find_on_path(exe_name)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let cand = dir.join(name);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+/// Platform dispatch used by `close app` and `close doctor`: a macOS `.app`
+/// bundle on macOS, the `close-app` executable elsewhere.
+pub(super) fn resolve_app() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        resolve_app_bundle()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        resolve_app_binary()
+    }
 }
 
 /// `close app` / `close gui` — the one explicit way to start the GUI from a
 /// terminal (docs/CLI-LAUNCH-PLAN.md §5). Typing a command must never open a
-/// window; asking for the app must.
+/// window; asking for the app must. The desktop shell is optional on Linux and
+/// Windows: this launches it only when it is actually installed.
 pub(super) fn cmd_app() -> anyhow::Result<()> {
-    let Some(app) = resolve_app_bundle() else {
-        let st = style::Style::detect();
-        eprintln!(
-            "close: {} app: Close Agent.app not found",
-            st.paint(style::Color::Err, style::SYM_ERR)
-        );
-        eprint!(
-            "{}",
-            st.note("hint: install it to /Applications, or set CLOSE_APP_PATH=<path to .app>")
-        );
-        std::process::exit(1);
-    };
-
     #[cfg(target_os = "macos")]
     {
+        let Some(app) = resolve_app_bundle() else {
+            let st = style::Style::detect();
+            eprintln!(
+                "close: {} app: Close Agent.app not found",
+                st.paint(style::Color::Err, style::SYM_ERR)
+            );
+            eprint!(
+                "{}",
+                st.note("hint: install it to /Applications, or set CLOSE_APP_PATH=<path to .app>")
+            );
+            std::process::exit(1);
+        };
+
         // LaunchServices activates a running instance instead of starting a
         // second one, which is the behaviour `close app` promises.
         let status = std::process::Command::new("open")
@@ -1232,17 +1298,28 @@ pub(super) fn cmd_app() -> anyhow::Result<()> {
         if !status.success() {
             anyhow::bail!("open -a {} exited with {status}", app.display());
         }
+        Ok(())
     }
 
     #[cfg(not(target_os = "macos"))]
     {
-        let bin = std::env::var("CLOSE_APP_BIN").unwrap_or_else(|_| "close-app".to_string());
+        let Some(bin) = resolve_app_binary() else {
+            let st = style::Style::detect();
+            eprintln!(
+                "close: {} app: close-app front end not found",
+                st.paint(style::Color::Err, style::SYM_ERR)
+            );
+            eprint!(
+                "{}",
+                st.note("hint: install close-app on PATH or set CLOSE_APP_BIN=<path to close-app> (the GUI is optional; the CLI/TUI work without it)")
+            );
+            std::process::exit(1);
+        };
         std::process::Command::new(&bin)
             .spawn()
-            .map_err(|e| anyhow::anyhow!("start {bin}: {e} (app bundle: {})", app.display()))?;
+            .map_err(|e| anyhow::anyhow!("start {}: {e}", bin.display()))?;
+        Ok(())
     }
-
-    Ok(())
 }
 
 /// T1-5: export a session as structured, offline-replayable json/md.

@@ -108,7 +108,7 @@ async fn a_panicking_tool_fails_the_turn_with_stage_tool_and_the_next_turn_runs(
     // The model asks for the panicking tool once, then answers in text.
     let reg = Arc::new(ProviderRegistry::new());
     reg.register(
-        MockProvider::new("mock", "mock-model", "第二个回合完成。[DONE]")
+        MockProvider::new("mock", "mock-model", "\u{7b2c}\u{4e8c}\u{4e2a}\u{56de}\u{5408}\u{5b8c}\u{6210}\u{3002}[DONE]")
             .with_call("boom", serde_json::json!({})),
     );
 
@@ -135,7 +135,7 @@ async fn a_panicking_tool_fails_the_turn_with_stage_tool_and_the_next_turn_runs(
         &app,
         "/api/chat",
         &token,
-        serde_json::json!({ "input": "调用 boom", "session_id": sid, "mode": "do" }),
+        serde_json::json!({ "input": "\u{8c03}\u{7528} boom", "session_id": sid, "mode": "do" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "the turn is accepted");
@@ -176,7 +176,7 @@ async fn a_panicking_tool_fails_the_turn_with_stage_tool_and_the_next_turn_runs(
         &app,
         "/api/chat",
         &token,
-        serde_json::json!({ "input": "第二个回合", "session_id": sid, "mode": "do" }),
+        serde_json::json!({ "input": "\u{7b2c}\u{4e8c}\u{4e2a}\u{56de}\u{5408}", "session_id": sid, "mode": "do" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "the worker is still accepting turns");

@@ -287,7 +287,7 @@ fn anthropic_stream_survives_split_bytes_crlf_ping_and_missing_block_stop() {
         "\r\n",
         "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\r\n",
         "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}\r\n",
-        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"你好\"}}\r\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\u{4f60}\u{597d}\"}}\r\n",
         "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" world\"}}\r\n",
         "data: {\"type\":\"content_block_stop\",\"index\":0}\r\n",
         "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_A\",\"name\":\"read_file\"}}\r\n",
@@ -301,7 +301,7 @@ fn anthropic_stream_survives_split_bytes_crlf_ping_and_missing_block_stop() {
     let mock = Mock::start(vec![Reply::sse(halve(body.as_bytes(), 7))]);
     let chunks = drain(&anthropic(&mock.base, 0), base_request(vec![ChatMessage::user("hi")])).unwrap();
 
-    assert_eq!(text_of(&chunks), "你好 world", "split UTF-8 / CRLF / ping events must not corrupt text");
+    assert_eq!(text_of(&chunks), "\u{4f60}\u{597d} world", "split UTF-8 / CRLF / ping events must not corrupt text");
     let calls = tool_calls(&chunks);
     assert_eq!(calls.len(), 1, "missing content_block_stop must still flush the tool call");
     assert_eq!(calls[0].id, "toolu_A");
@@ -421,13 +421,13 @@ fn anthropic_max_tokens_truncation_is_reported() {
     let sse = concat!(
         "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\r\n",
         "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\r\n",
-        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"半句话\"}}\r\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\u{534a}\u{53e5}\u{8bdd}\"}}\r\n",
         "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":4096}}\r\n",
         "data: {\"type\":\"message_stop\"}\r\n",
     );
     let mock = Mock::start(vec![Reply::sse(halve(sse.as_bytes(), 9))]);
     let chunks = drain(&anthropic(&mock.base, 0), base_request(vec![ChatMessage::user("hi")])).unwrap();
-    assert_eq!(text_of(&chunks), "半句话");
+    assert_eq!(text_of(&chunks), "\u{534a}\u{53e5}\u{8bdd}");
     assert_eq!(
         chunks.iter().find_map(|c| c.finish_reason.clone()).as_deref(),
         Some("max_tokens"),

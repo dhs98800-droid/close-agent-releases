@@ -230,9 +230,9 @@ fn tool_events_pair_up_and_carry_the_outcome() {
 
 #[test]
 fn tool_args_preview_cuts_on_a_character_boundary() {
-    let raw = "你好世界再见";
+    let raw = "\u{4f60}\u{597d}\u{4e16}\u{754c}\u{518d}\u{89c1}";
     let cut = ToolCallArgs::summarize_with(raw, 2);
-    assert_eq!(cut.preview, "你好");
+    assert_eq!(cut.preview, "\u{4f60}\u{597d}");
     assert!(cut.truncated);
     assert_eq!(cut.bytes, raw.len());
     let whole = ToolCallArgs::summarize_with(raw, 20);

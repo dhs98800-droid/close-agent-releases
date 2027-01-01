@@ -350,7 +350,7 @@ chk(first.parentNode === stage, "the strip lives outside the message flow");
 chk(stage.childNodes.indexOf(first) < stage.childNodes.indexOf(composerEl),
     "the strip sits above the composer, not below it");
 chk(boxes[0].querySelector(".ctx-pressure-text").textContent ===
-    "上下文已用 12,500 / 32,000（39%）",
+    "Context 12,500 / 32,000 (39%)",
     "warn wording: " + boxes[0].querySelector(".ctx-pressure-text").textContent);
 chk(!boxes[0].querySelector(".ctx-pressure-close").classList.contains("hidden"),
     "a warn hint is dismissible");
@@ -358,14 +358,14 @@ chk(boxes[0].getAttribute("data-pressure") === "warn", "the kind is on the node"
 
 var third = renderContextPressure({ type: "context_pressure", pressure: "compact" });
 chk(stage.querySelectorAll(".ctx-pressure").length === 1, "compact reuses the same strip");
-chk(third.querySelector(".ctx-pressure-text").textContent === "正在压缩上下文…",
+chk(third.querySelector(".ctx-pressure-text").textContent === "Compacting context\u{2026}",
     "compact wording: " + third.querySelector(".ctx-pressure-text").textContent);
 chk(third.querySelector(".ctx-pressure-close").classList.contains("hidden"),
     "compacting is progress, not a dismissal prompt");
 
 renderContextPressure({ type: "context_pressure", pressure: "reset" });
 chk(stage.querySelectorAll(".ctx-pressure")[0].querySelector(".ctx-pressure-text").textContent
-    === "上下文已换新窗口", "reset wording");
+    === "Switched to a new context window", "reset wording");
 
 chk(stage.querySelectorAll(".msg").length === 0, "a pressure hint must never enter the message flow");
 verdict();
@@ -385,7 +385,7 @@ renderContextPressure({ type: "context_pressure", pressure: "warn", used: 1, win
 chk(stage.querySelectorAll(".ctx-pressure").length === 0,
     "a dismissed warn must not come back inside the same turn");
 
-addAssistant("完成");
+addAssistant("\u{5b8c}\u{6210}");
 renderTurnOutcome(doneEvent({}));
 renderContextPressure({ type: "context_pressure", pressure: "warn", used: 1, window: 2 });
 chk(stage.querySelectorAll(".ctx-pressure").length === 1,
@@ -396,7 +396,7 @@ verdict();
 }
 
 /// Adjacent compactions are one row with added counts, and the fold says what
-/// was kept — three separate "已压缩 4 条" lines would say less.
+/// was kept -- three separate "Compacted 4 messages" lines would say less.
 #[test]
 fn adjacent_compactions_merge_into_one_system_row() {
     let body = r##"
@@ -405,7 +405,7 @@ renderContextCompacted({ type: "context_compacted", kept: 2, summarized: 3, drop
 var rows = stage.querySelectorAll(".ctx-compacted");
 chk(rows.length === 1, "adjacent rows must merge, got " + rows.length);
 var line = rows[0].querySelector(".ctx-compacted-line");
-chk(line.textContent === "已压缩 15 条历史（保留 10 条，丢弃 4 条）",
+chk(line.textContent === "Compacted 15 messages (kept 10, dropped 4)",
     "merged wording: " + line.textContent);
 chk(rows[0].dataset.kept === "10", "the merged kept count is stored");
 chk(rows[0].dataset.dropped === "4", "the merged dropped count is stored");
@@ -418,10 +418,10 @@ chk(!more.classList.contains("hidden"), "click reveals what was kept");
 chk(line.getAttribute("aria-expanded") === "true", "expanded is announced");
 chk(more.querySelectorAll(".ctx-compacted-row").length === 4,
     "kept / summarized / dropped / reason");
-chk(more.textContent.indexOf("保留") >= 0 && more.textContent.indexOf("10 条") >= 0,
+chk(more.textContent.indexOf("Kept") >= 0 && more.textContent.indexOf("10 kept") >= 0,
     "kept detail: " + more.textContent);
 
-addAssistant("继续");
+addAssistant("\u{7ee7}\u{7eed}");
 renderContextCompacted({ type: "context_compacted", kept: 1, summarized: 2, dropped: 0, reason: "manual" });
 chk(stage.querySelectorAll(".ctx-compacted").length === 2,
     "a compaction after another message is not adjacent and keeps its own row");
@@ -443,14 +443,14 @@ fn a_compaction_row_says_which_step_and_how_much_it_reclaimed() {
 renderContextCompacted({ type: "context_compacted", step: 42, tokens_before: 24000, tokens_after: 9000, kept: 8, summarized: 12, dropped: 3, reason: "auto" });
 var row = stage.querySelectorAll(".ctx-compacted")[0];
 var line = row.querySelector(".ctx-compacted-line");
-chk(line.textContent === "第 42 步 · 已压缩 15k tokens，保留 8 条，丢弃 3 条",
+chk(line.textContent === "Step 42 \u{b7} Compacted 15k tokens, kept 8, dropped 3",
     "line: " + line.textContent);
 chk(row.dataset.reclaimed === "15000", "reclaimed stored: " + row.dataset.reclaimed);
 chk(row.dataset.step === "42", "step stored: " + row.dataset.step);
 var more = row.querySelector(".ctx-compacted-more");
 line.click();
-chk(more.textContent.indexOf("第 42 步") >= 0, "which step: " + more.textContent);
-chk(more.textContent.indexOf("压缩掉") >= 0, "how much: " + more.textContent);
+chk(more.textContent.indexOf("Step 42") >= 0, "which step: " + more.textContent);
+chk(more.textContent.indexOf("Reclaimed") >= 0, "how much: " + more.textContent);
 chk(more.textContent.indexOf("15k tokens") >= 0, "how much: " + more.textContent);
 chk(more.textContent.indexOf("9k tokens") >= 0, "what survived: " + more.textContent);
 
@@ -469,17 +469,17 @@ verdict();
 #[test]
 fn a_done_outcome_hangs_under_the_last_assistant_message_and_folds() {
     let body = r##"
-var msg = addAssistant("全部通过。");
+var msg = addAssistant("\u{5168}\u{90e8}\u{901a}\u{8fc7}\u{3002}");
 var card = renderTurnOutcome(doneEvent({
   evidence: {
     files: [{ path: "close-gui/web/app.js", added: 3, removed: 1 }],
     commands: [{ command: "cargo test", exit_code: 0, skipped: false }],
-    notes: ["一切正常"]
+    notes: ["\u{4e00}\u{5207}\u{6b63}\u{5e38}"]
   }
 }));
 chk(!!card, "done must render a badge");
 chk(card.parentNode === msg, "the badge hangs under the last assistant message");
-chk(card.querySelector(".turn-outcome-label").textContent === "完成",
+chk(card.querySelector(".turn-outcome-label").textContent === "Done",
     "label: " + card.querySelector(".turn-outcome-label").textContent);
 chk(card.querySelector(".turn-outcome-mark").textContent === "✓", "the green check glyph");
 chk(card.className.indexOf("tone-ok") >= 0, "done is the ok tone");
@@ -491,7 +491,7 @@ chk(card.querySelector(".turn-outcome-path").textContent === "close-gui/web/app.
 chk(card.querySelector(".turn-outcome-cmd").textContent === "cargo test", "command text");
 chk(card.querySelector(".turn-outcome-exit").textContent === "exit 0", "exit code is shown");
 chk(card.querySelectorAll(".is-fail").length === 0, "a clean command is not marked failed");
-chk(card.querySelector(".turn-outcome-note").textContent === "一切正常", "note text");
+chk(card.querySelector(".turn-outcome-note").textContent === "\u{4e00}\u{5207}\u{6b63}\u{5e38}", "note text");
 
 card.querySelector(".turn-outcome-head").click();
 chk(!card.querySelector(".turn-outcome-body").classList.contains("hidden"),
@@ -509,21 +509,21 @@ verdict();
 #[test]
 fn needs_input_opens_itself_and_shows_the_reason() {
     let body = r##"
-addAssistant("要发布吗？");
+addAssistant("\u{8981}\u{53d1}\u{5e03}\u{5417}\u{ff1f}");
 var card = renderTurnOutcome(doneEvent({
   terminal: "needs_input",
-  downgrade_reason: "需要确认是否推送到远端",
+  downgrade_reason: "\u{9700}\u{8981}\u{786e}\u{8ba4}\u{662f}\u{5426}\u{63a8}\u{9001}\u{5230}\u{8fdc}\u{7aef}",
   evidence: { files: [], commands: [], notes: [] }
 }));
 chk(!!card, "needs_input must render");
-chk(card.querySelector(".turn-outcome-label").textContent === "需要你确认",
+chk(card.querySelector(".turn-outcome-label").textContent === "Needs your confirmation",
     "label: " + card.querySelector(".turn-outcome-label").textContent);
 chk(card.className.indexOf("tone-warn") >= 0, "needs_input is the warn tone");
 chk(card.querySelector(".turn-outcome-head").getAttribute("aria-expanded") === "true",
     "needs_input is expanded by default");
 chk(!card.querySelector(".turn-outcome-body").classList.contains("hidden"),
     "the reason must be readable without a click");
-chk(card.querySelector(".turn-outcome-reason").textContent === "需要确认是否推送到远端",
+chk(card.querySelector(".turn-outcome-reason").textContent === "\u{9700}\u{8981}\u{786e}\u{8ba4}\u{662f}\u{5426}\u{63a8}\u{9001}\u{5230}\u{8fdc}\u{7aef}",
     "downgrade_reason: " + card.querySelector(".turn-outcome-reason").textContent);
 verdict();
 "##;
@@ -534,20 +534,20 @@ verdict();
 #[test]
 fn a_blocked_outcome_opens_itself_and_shows_the_stop_point() {
     let body = r##"
-addAssistant("停在这里。");
+addAssistant("\u{505c}\u{5728}\u{8fd9}\u{91cc}\u{3002}");
 var card = renderTurnOutcome(doneEvent({
   terminal: "blocked",
-  evidence: { files: [], commands: [], notes: ["找不到 <入口> 文件"] }
+  evidence: { files: [], commands: [], notes: ["\u{627e}\u{4e0d}\u{5230} <\u{5165}\u{53e3}> \u{6587}\u{4ef6}"] }
 }));
-chk(card.querySelector(".turn-outcome-label").textContent === "卡住了",
+chk(card.querySelector(".turn-outcome-label").textContent === "Blocked",
     "label: " + card.querySelector(".turn-outcome-label").textContent);
 chk(card.className.indexOf("tone-err") >= 0, "blocked is the error tone");
 chk(!card.querySelector(".turn-outcome-body").classList.contains("hidden"),
     "blocked is expanded by default");
-chk(card.querySelector(".turn-outcome-sec-title").textContent === "卡点",
+chk(card.querySelector(".turn-outcome-sec-title").textContent === "Stop point",
     "the notes section is the stop point: " +
     card.querySelector(".turn-outcome-sec-title").textContent);
-chk(card.querySelector(".turn-outcome-note").textContent === "找不到 <入口> 文件",
+chk(card.querySelector(".turn-outcome-note").textContent === "\u{627e}\u{4e0d}\u{5230} <\u{5165}\u{53e3}> \u{6587}\u{4ef6}",
     "note text is intact: " + card.querySelector(".turn-outcome-note").textContent);
 verdict();
 "##;
@@ -558,9 +558,9 @@ verdict();
 #[test]
 fn a_cancelled_outcome_is_quiet_and_folded() {
     let body = r##"
-addAssistant("停下了。");
+addAssistant("\u{505c}\u{4e0b}\u{4e86}\u{3002}");
 var card = renderTurnOutcome(doneEvent({ terminal: "cancelled" }));
-chk(card.querySelector(".turn-outcome-label").textContent === "已取消",
+chk(card.querySelector(".turn-outcome-label").textContent === "Cancelled",
     "label: " + card.querySelector(".turn-outcome-label").textContent);
 chk(card.className.indexOf("tone-muted") >= 0, "cancelled is the grey tone");
 chk(card.querySelector(".turn-outcome-head").getAttribute("aria-expanded") === "false",
@@ -575,7 +575,7 @@ verdict();
 #[test]
 fn a_failed_command_is_marked_and_a_clean_one_is_not() {
     let body = r##"
-addAssistant("跑完了。");
+addAssistant("\u{8dd1}\u{5b8c}\u{4e86}\u{3002}");
 var card = renderTurnOutcome(doneEvent({
   evidence: {
     files: [],
@@ -606,7 +606,7 @@ verdict();
 #[test]
 fn evidence_text_is_escaped_and_no_script_node_is_ever_created() {
     let body = r##"
-addAssistant("看证据。");
+addAssistant("\u{770b}\u{8bc1}\u{636e}\u{3002}");
 var evil = "<script>alert(1)</script>";
 var card = renderTurnOutcome(doneEvent({
   terminal: "blocked",
@@ -671,15 +671,15 @@ fn a_wrong_typed_field_is_ignored_not_fatal() {
     let body = r##"
 renderContextPressure({ type: "context_pressure", pressure: "warn", used: "lots", window: null });
 chk(stage.querySelectorAll(".ctx-pressure")[0].querySelector(".ctx-pressure-text").textContent
-    === "上下文接近上限", "an unreadable pair falls back to words, not NaN%");
+    === "Context is near its limit", "an unreadable pair falls back to words, not NaN%");
 
-addAssistant("结束。");
+addAssistant("\u{7ed3}\u{675f}\u{3002}");
 var card = renderTurnOutcome(doneEvent({
-  evidence: { files: "close-gui/web/app.js", commands: {}, notes: [42, "保留的一条"] }
+  evidence: { files: "close-gui/web/app.js", commands: {}, notes: [42, "\u{4fdd}\u{7559}\u{7684}\u{4e00}\u{6761}"] }
 }));
 chk(!!card, "a readable terminal still renders");
 chk(card.querySelectorAll(".turn-outcome-sec").length === 1, "only the notes section survives");
-chk(card.querySelector(".turn-outcome-note").textContent === "保留的一条",
+chk(card.querySelector(".turn-outcome-note").textContent === "\u{4fdd}\u{7559}\u{7684}\u{4e00}\u{6761}",
     "the non-string note is skipped, not printed");
 
 var card2 = renderTurnOutcome(doneEvent({ downgrade_reason: { why: "x" } }));

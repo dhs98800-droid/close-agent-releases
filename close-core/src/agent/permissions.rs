@@ -108,6 +108,7 @@ impl Agent {
             args_summary: reason.chars().take(160).collect(),
             preview,
             risk_class: Some("guard_ask".to_string()),
+            risk_explanation: crate::safety::risk_explanation("guard_ask").to_string(),
             expires_at: now.saturating_add(secs),
             expires_at_iso: crate::approval::iso8601(now.saturating_add(secs)),
         };
@@ -210,8 +211,14 @@ pub(super) fn nested_tool_call(
             crate::tools::spawn_agent::ParentCtxGuard::install(policy.parent.clone());
         let _plan_scope = crate::plan_ledger::TaskScope::install(&policy.task_id);
         let _journal_task = crate::journal::enter_task(&policy.task_id);
-        let _cwd_guard =
-            crate::tools::use_skill::ToolCwdGuard::install(std::path::PathBuf::from(&policy.cwd));
+        // v5.3.1: a session inside a user-visible git worktree resolves its paths
+        // inside that worktree, for nested calls too.
+        let _cwd_guard = crate::tools::use_skill::ToolCwdGuard::install(
+            crate::session_worktree::effective_cwd(
+                &policy.session_id,
+                std::path::Path::new(&policy.cwd),
+            ),
+        );
         let _call_ctx =
             crate::sandbox_policy::CallContextGuard::install(crate::sandbox_policy::CallContext {
                 session_id: if policy.session_id.is_empty() {
@@ -222,7 +229,14 @@ pub(super) fn nested_tool_call(
                 cwd: if policy.cwd.is_empty() {
                     None
                 } else {
-                    Some(policy.cwd.clone())
+                    Some(
+                        crate::session_worktree::effective_cwd(
+                            &policy.session_id,
+                            std::path::Path::new(&policy.cwd),
+                        )
+                        .to_string_lossy()
+                        .to_string(),
+                    )
                 },
                 call_id: if call_id.is_empty() {
                     None
@@ -323,6 +337,7 @@ pub(super) fn nested_tool_call_inner(
                     args_summary: reason.chars().take(160).collect(),
                     preview,
                     risk_class: Some("guard_ask".to_string()),
+                    risk_explanation: crate::safety::risk_explanation("guard_ask").to_string(),
                     expires_at: now.saturating_add(secs),
                     expires_at_iso: crate::approval::iso8601(now.saturating_add(secs)),
                 };
@@ -407,7 +422,7 @@ pub(super) fn nested_tool_call_inner(
     let res = crate::tool::execute_via_arc(&policy.tools, name, args, call_id, &noop)?;
     Ok((
         res.success,
-        crate::journal::maybe_truncate_output(&res.output, call_id),
+        crate::journal::maybe_truncate_output_for(name, &res.output, call_id),
     ))
 }
 

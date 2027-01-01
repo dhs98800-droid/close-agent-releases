@@ -4,6 +4,11 @@
 //! launcher is installed and on PATH, which app bundle resolution picks, and
 //! whether the CLI version matches the bundle metadata. Every finding names a
 //! copyable next step.
+//!
+//! v5.3.1 (B-11): the same report works on Linux and Windows - the home
+//! directory comes from AppPaths (HOME on POSIX, USERPROFILE on Windows), the
+//! desktop shell is reported as an optional front end, and hints name
+//! platform-appropriate locations instead of macOS-only paths and commands.
 
 use anyhow::Result;
 use serde_json::json;
@@ -11,7 +16,8 @@ use serde_json::json;
 use crate::style::{Color, Style, SYM_ERR, SYM_OK, SYM_WARN};
 
 fn home_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME").map(std::path::PathBuf::from)
+    // v5.3.1 (B-11): HOME (POSIX) / USERPROFILE (Windows) from one place.
+    Some(close_core::paths::home_dir())
 }
 
 fn config_dir(home: &std::path::Path) -> std::path::PathBuf {
@@ -26,6 +32,9 @@ fn config_dir(home: &std::path::Path) -> std::path::PathBuf {
 fn tilde(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
     if let Some(home) = home {
         if let Ok(rest) = path.strip_prefix(home) {
+            if rest.as_os_str().is_empty() {
+                return "~".into();
+            }
             return format!("~/{}", rest.display());
         }
     }
@@ -99,11 +108,34 @@ pub fn run(json_out: bool) -> Result<()> {
     let cli_path = std::env::current_exe().ok();
     let home = home_dir();
     let home_ref = home.as_deref();
-    let bin_dir = home_ref.map(|h| h.join(".local").join("bin"));
+    let is_macos = close_core::platform::Os::current().is_macos();
+    let is_windows = cfg!(windows);
+
+    let exe_dir = cli_path.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let exe_dir_on_path = exe_dir.as_deref().is_some_and(path_has_dir);
+    let bin_dir = if is_windows {
+        None
+    } else {
+        home_ref.map(|h| h.join(".local").join("bin"))
+    };
     let shim_path = bin_dir.as_ref().map(|d| d.join("close"));
     let shim_installed = shim_path.as_deref().is_some_and(executable);
-    let on_path = bin_dir.as_deref().is_some_and(path_has_dir);
-    let profile_path = home_ref.map(|h| h.join(".zprofile"));
+    let bin_dir_on_path = bin_dir.as_deref().is_some_and(path_has_dir);
+    let on_path = if is_windows {
+        exe_dir_on_path
+    } else {
+        exe_dir_on_path || bin_dir_on_path
+    };
+    let launcher_installed = if is_windows {
+        exe_dir_on_path
+    } else {
+        shim_installed || exe_dir_on_path
+    };
+    let profile_path = if is_windows {
+        None
+    } else {
+        close_core::launcher::profile_path()
+    };
     let profile_block = profile_path
         .as_deref()
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -113,7 +145,7 @@ pub fn run(json_out: bool) -> Result<()> {
     let config = home_ref.map(config_dir);
     let pointer = config.as_deref().and_then(read_pointer);
     let pointer_ok = pointer.as_deref().is_some_and(|p| p.is_dir());
-    let app = crate::resolve_app_bundle();
+    let app = crate::resolve_app();
     let app_from_pointer = app.as_deref().is_some_and(|a| pointer.as_deref() == Some(a));
     let version = app.as_deref().and_then(app_version);
     let version_match = match version.as_deref() {
@@ -123,31 +155,81 @@ pub fn run(json_out: bool) -> Result<()> {
     let version_known = version.is_some();
 
     let mut hints: Vec<String> = Vec::new();
-    if app.is_none() {
-        hints.push("install Close Agent.app to /Applications, or set CLOSE_APP_PATH=<path to .app>".into());
-    }
-    if pointer.is_some() && !pointer_ok {
-        hints.push("open -a \"Close Agent\" once to refresh ~/.config/close/launcher.json".into());
-    }
-    if !shim_installed {
-        hints.push("open -a \"Close Agent\" once to install ~/.local/bin/close".into());
-    }
-    if !on_path {
-        hints.push("export PATH=\"$HOME/.local/bin:$PATH\" (or open a new terminal)".into());
-    }
-    if home_ref.is_some() && !profile_block {
-        hints.push("open -a \"Close Agent\" once, or add ~/.local/bin to ~/.zprofile".into());
+    if is_macos {
+        if app.is_none() {
+            hints.push("install Close Agent.app to /Applications, or set CLOSE_APP_PATH=<path to .app>".into());
+        }
+        if pointer.is_some() && !pointer_ok {
+            hints.push("open -a \"Close Agent\" once to refresh ~/.config/close/launcher.json".into());
+        }
+        if !shim_installed {
+            hints.push("open -a \"Close Agent\" once to install ~/.local/bin/close".into());
+        }
+        if !bin_dir_on_path {
+            hints.push("export PATH=\"$HOME/.local/bin:$PATH\" (or open a new terminal)".into());
+        }
+        if home_ref.is_some() && !profile_block {
+            hints.push("open -a \"Close Agent\" once, or add ~/.local/bin to ~/.zprofile".into());
+        }
+    } else if is_windows {
+        if !exe_dir_on_path {
+            let dir = exe_dir
+                .as_deref()
+                .map(|d| d.display().to_string())
+                .unwrap_or_else(|| "the directory containing close.exe".into());
+            hints.push(format!("add {dir} to PATH so a new terminal finds close"));
+        }
+        if app.is_none() {
+            hints.push("optional GUI: install close-app.exe on PATH or set CLOSE_APP_BIN=<path to close-app.exe>".into());
+        }
+    } else {
+        if !launcher_installed {
+            let dir = exe_dir
+                .as_deref()
+                .map(|d| d.display().to_string())
+                .unwrap_or_else(|| "the directory containing close".into());
+            hints.push(format!(
+                "add {dir} to PATH, or install the launcher into ~/.local/bin (run the package install script or the desktop app once)"
+            ));
+        }
+        if !bin_dir_on_path && !exe_dir_on_path {
+            hints.push("export PATH=\"$HOME/.local/bin:$PATH\" (or open a new terminal)".into());
+        }
+        if !profile_block && !exe_dir_on_path {
+            hints.push("add ~/.local/bin to PATH in ~/.profile".into());
+        }
+        if app.is_none() {
+            hints.push("optional GUI: install close-app on PATH or set CLOSE_APP_BIN=<path to close-app>".into());
+        }
     }
     if version_known && !version_match {
-        hints.push("reinstall the app bundle so close and the app report the same version".into());
+        hints.push("reinstall so close and the GUI report the same version".into());
     }
     if hints.is_empty() {
         hints.push("close --help".into());
     }
 
+    let ok = if is_macos {
+        app.is_some() && shim_installed && bin_dir_on_path && profile_block && (!version_known || version_match)
+    } else if is_windows {
+        exe_dir_on_path
+    } else {
+        launcher_installed && (!version_known || version_match)
+    };
+
     if json_out {
+        let platform = if is_macos {
+            "macos"
+        } else if is_windows {
+            "windows"
+        } else if cfg!(target_os = "linux") {
+            "linux"
+        } else {
+            "unix"
+        };
         let payload = json!({
-            "ok": app.is_some() && shim_installed && on_path && profile_block && (!version_known || version_match),
+            "ok": ok,
+            "platform": platform,
             "cli": {
                 "version": cli_version,
                 "path": cli_path.as_ref().map(|p| p.display().to_string()),
@@ -162,8 +244,8 @@ pub fn run(json_out: bool) -> Result<()> {
             },
             "launcher": {
                 "shim": shim_path.as_ref().map(|p| p.display().to_string()),
-                "installed": shim_installed,
-                "bin_dir_on_path": on_path,
+                "installed": launcher_installed,
+                "bin_dir_on_path": if is_windows { exe_dir_on_path } else { bin_dir_on_path },
                 "profile": profile_path.as_ref().map(|p| p.display().to_string()),
                 "profile_block": profile_block,
             },
@@ -187,15 +269,27 @@ pub fn run(json_out: bool) -> Result<()> {
     match &app {
         Some(path) => {
             let loc = tilde(path, home_ref);
-            let detail = match &version {
-                Some(v) if v == &cli_version => format!("v{v} (matches cli)"),
-                Some(v) => format!("v{v} (differs from cli v{cli_version})"),
-                None => "version metadata absent".to_string(),
-            };
-            println!("{} {}", mark(version_known && version_match), format!("app       {loc} · {detail}"));
+            if is_macos {
+                let detail = match &version {
+                    Some(v) if v == &cli_version => format!("v{v} (matches cli)"),
+                    Some(v) => format!("v{v} (differs from cli v{cli_version})"),
+                    None => "version metadata absent".to_string(),
+                };
+                println!("{} {}", mark(version_known && version_match), format!("app       {loc} \u{b7} {detail}"));
+            } else {
+                println!("{} {}", mark(true), format!("app       {loc} (optional GUI front end)"));
+            }
         }
         None => {
-            println!("{} {}", st.paint(Color::Err, SYM_ERR), "app       not found");
+            if is_macos {
+                println!("{} {}", st.paint(Color::Err, SYM_ERR), "app       not found");
+            } else {
+                println!(
+                    "{} {}",
+                    st.paint(Color::Dim, "-"),
+                    "app       not found (optional GUI front end; CLI/TUI work without it)"
+                );
+            }
         }
     }
     match &pointer {
@@ -209,11 +303,56 @@ pub fn run(json_out: bool) -> Result<()> {
             println!("{} {}", st.paint(Color::Dim, "-"), "pointer   no launcher.json yet");
         }
     }
-    let shim_loc = shim_path.as_ref().map(|p| tilde(p, home_ref)).unwrap_or_else(|| "~/.local/bin/close".into());
-    println!("{} {}", mark(shim_installed), format!("launcher  {shim_loc} {}", if shim_installed { "installed" } else { "missing" }));
-    println!("{} {}", mark(on_path), format!("path      ~/.local/bin {}", if on_path { "is on PATH" } else { "is NOT on PATH" }));
-    let profile_loc = profile_path.as_ref().map(|p| tilde(p, home_ref)).unwrap_or_else(|| "~/.zprofile".into());
-    println!("{} {}", mark(profile_block), format!("profile   {profile_loc} {}", if profile_block { "has the close PATH block" } else { "has no close PATH block" }));
+    if is_windows {
+        let dir_loc = exe_dir.as_deref().map(|d| tilde(d, home_ref)).unwrap_or_else(|| "?".into());
+        println!(
+            "{} {}",
+            mark(exe_dir_on_path),
+            format!("launcher  {dir_loc} {} on PATH", if exe_dir_on_path { "is" } else { "is NOT" })
+        );
+        println!("{} {}", st.paint(Color::Dim, "-"), "path      PATH lookup decides where close.exe is found");
+        println!("{} {}", st.paint(Color::Dim, "-"), "profile   no shell profile on this platform");
+    } else {
+        let shim_loc = shim_path
+            .as_ref()
+            .map(|p| tilde(p, home_ref))
+            .unwrap_or_else(|| "~/.local/bin/close".into());
+        println!(
+            "{} {}",
+            mark(launcher_installed),
+            format!(
+                "launcher  {shim_loc} {}",
+                if shim_installed {
+                    "installed"
+                } else if exe_dir_on_path {
+                    "not needed (close is already on PATH)"
+                } else {
+                    "missing"
+                }
+            )
+        );
+        let path_loc = bin_dir
+            .as_ref()
+            .map(|p| tilde(p, home_ref))
+            .unwrap_or_else(|| "~/.local/bin".into());
+        println!(
+            "{} {}",
+            mark(on_path),
+            format!("path      {path_loc} {}", if on_path { "is on PATH" } else { "is NOT on PATH" })
+        );
+        let profile_loc = profile_path
+            .as_ref()
+            .map(|p| tilde(p, home_ref))
+            .unwrap_or_else(|| format!("~{}", close_core::launcher::profile_name()));
+        println!(
+            "{} {}",
+            mark(profile_block || exe_dir_on_path),
+            format!(
+                "profile   {profile_loc} {}",
+                if profile_block { "has the close PATH block" } else { "has no close PATH block" }
+            )
+        );
+    }
     println!();
     for hint in &hints {
         print!("{}", st.note(&format!("hint: {hint}")));

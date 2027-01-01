@@ -623,3 +623,19 @@ fn close_data_guard_does_not_block_ordinary_commands() {
         assert!(!blocked_command(cmd), "must NOT block: {cmd}");
     }
 }
+
+#[test]
+fn every_risk_class_has_its_own_explanation() {
+    // The fallback sentence is for ids the table does not carry; a class that
+    // IS in the table must never render it (the card would say nothing).
+    let fallback = risk_explanation("no_such_class");
+    for class in RISK_CLASSES {
+        let text = risk_explanation(class.id);
+        assert_ne!(text, fallback, "class {} fell back to the generic text", class.id);
+        assert!(!text.is_empty());
+    }
+    // The judge/gate labels and the guard labels have real sentences too.
+    for id in ["injection", "undecidable", "judged", "judge_timeout", "sandbox_escalation", "guard_ask"] {
+        assert_ne!(risk_explanation(id), fallback, "label {id} fell back");
+    }
+}

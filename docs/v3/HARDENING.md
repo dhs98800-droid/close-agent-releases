@@ -1,152 +1,152 @@
-# 加固记录（v3.0 H1–H6）
+# Hardening record (v3.0 H1-H6)
 
-这份文档只回答三件事：做了什么、没做什么、什么时候停。每一条都指向一个可执行的测试名，
-不写「已加固」「全面防护」这类无法验证的话。
+This document answers only three things: what was done, what was not done, when to stop. Every item points at an executable test name;
+it does not say things like "hardened" or "comprehensive protection" that cannot be verified.
 
-## 1 做了什么
+## 1 What was done
 
-### H1 崩溃隔离
+### H1 Crash isolation
 
-工具 panic 不再被当成一次普通的工具结果：它被记成 crashed，终态是 `failed / tool`，
-并且比模型自己的 `[DONE]` 更优先（用户 Stop 仍然最优先）。一次 panic 不再带走进程，
-也不再让下一条消息发不出去。
+A tool panic is no longer treated as an ordinary tool result: it is recorded as crashed, its terminal state is `failed / tool`,
+and it takes priority over the model's own `[DONE]` (a user Stop still has the highest priority). One panic no longer takes down the process,
+nor leaves the next message unsendable.
 
 - `close-gui/tests/v300_r8_panic.rs::a_panicking_tool_fails_the_turn_with_stage_tool_and_the_next_turn_runs`
-- `close-gui/tests/v300_r8_panic.rs::production_source_has_no_panicking_lock_acquisition`（只扫生产代码，**不含** `cfg(test)`）
+- `close-gui/tests/v300_r8_panic.rs::production_source_has_no_panicking_lock_acquisition` (scans production code only, **not** `cfg(test)`)
 
-### H2 数据完整性
+### H2 Data integrity
 
-外键从「从没开过」变成每个连接都开；老库（外键关着时写的）仍能打开；启动时 `integrity_check`，
-损坏的库改名隔离而不是带着坏库跑；删空之后 VACUUM 把文件缩回去。
+Foreign keys go from "never enabled" to enabled on every connection; old databases (written while foreign keys were off) still open; `integrity_check` runs at startup,
+and a damaged database is renamed aside instead of running against a bad database; after deleting everything, VACUUM shrinks the file back down.
 
 - `close-gui/tests/v300_r8_integrity.rs::deleting_a_conversation_leaves_no_orphaned_rows`
 - `close-gui/tests/v300_r8_integrity.rs::a_damaged_page_is_reported_with_the_copy_that_was_kept`
 
-### H3 资源上限
+### H3 Resource limits
 
-四个出口各自有数字，不是「应该有上限」：
+Each of the four exits has its own number, not "there should be a limit":
 
-1. **工具输出三处截断**：进上下文 200,000 字符、进 SSE 事件流 2,000 字符、落库同一个 2,000 字符预览。
-   同一个 200 MB 输出一次过三条路。
+1. **Tool output truncated at three points**: 200,000 characters into the context, 2,000 characters into the SSE event stream, and the same 2,000-character preview into the database.
+   One single 200 MB output goes through all three paths.
    - `close-gui/tests/v300_r9_truncation.rs::one_200mb_output_is_truncated_at_all_three_exits`
-2. **数据目录总额度与清理**：journal / attachments / logs / subagents.jsonl / canvas / backups 算一个总数，
-   超了按「最老 journal → 附件 → 备份」清，清完在日志和界面各说一条「清理了多少、删了什么」。
+2. **Data directory total quota and cleanup**: journal / attachments / logs / subagents.jsonl / canvas / backups count as one total;
+   when over it, cleanup goes in the order "oldest journal -> attachments -> backups", and afterwards both the log and the interface say once "how much was cleaned, what was deleted".
    - `close-gui/tests/v300_r9_quota.rs::the_sweep_gets_under_the_ceiling_and_says_what_it_deleted`
    - `close-gui/tests/v300_r9_quota.rs::a_directory_filled_to_one_point_two_times_the_ceiling_comes_back_under`
    - `close-gui/tests/v300_r9_quota.rs::a_journal_older_than_its_keep_window_goes_even_under_the_ceiling`
    - `close-gui/tests/v300_r9_quota.rs::the_cleanup_is_reportable_as_an_event`
-3. **每回合墙钟上限**：`[tools] max_turn_secs`（默认 1800 秒），超时收尾 `failed / timeout`，已完成步骤保留。
-   检查点只在「开新一步之前」，所以正在跑的工具不会被杀——它会跑完，然后回合立刻收尾。
+3. **Per-turn wall-clock ceiling**: `[tools] max_turn_secs` (default 1800 seconds; since v5.3.1 there is no upper bound, any whole number of seconds is accepted, `0` = no limit); on timeout the turn wraps up as `failed / timeout`, completed steps are kept.
+   The checkpoint is only "before opening a new step", so a running tool is not killed -- it finishes, and then the turn wraps up immediately.
    - `close-core/src/agent.rs::agent::tests::a_turn_that_outlives_its_wall_clock_ends_failed_timeout`
-4. **全局工具并发上限**：`[tools] tool_concurrency`（默认 8）+ 排队上限 + 排队超时。
-   超出上限的排队而不是失败；排队也满了就明确拒绝，理由写进这条工具结果。
+4. **Global tool concurrency cap**: `[tools] tool_concurrency` (default 8) + a queue cap + a queue timeout.
+   Calls beyond the cap queue instead of failing; if the queue is also full they are explicitly refused, with the reason written into that tool result.
    - `close-core/src/agent.rs::agent::tests::twenty_tool_calls_never_exceed_the_concurrency_ceiling`
    - `close-core/src/agent.rs::agent::tests::a_call_that_waits_too_long_says_so_in_its_result`
-   - `close-core/src/tool_gate.rs` 的 6 条单元测试（上限、排队满、排队超时、0 = 关闭、只配置一次、峰值记录）
+   - the 6 unit tests in `close-core/src/tool_gate.rs` (cap, queue full, queue timeout, 0 = off, configured once only, peak recorded)
 
-### H4 安全面
+### H4 Security surface
 
-子进程不再继承本进程的凭证（`run_shell`、shell hook、MCP stdio 起子进程前统一清掉 key/token 一类变量，
-无关变量不动）；`write_file` 不再能沿 symlink 逃出工作区；`fetch_page` 只走 http(s)，
-挡掉云元数据地址，localhost 仍放行（本地页面验收是产品功能）。
+Child processes no longer inherit this process's credentials (`run_shell`, shell hooks and MCP stdio clear key/token-like variables before spawning a child process;
+unrelated variables are untouched); `write_file` can no longer escape the workspace along a symlink; `fetch_page` goes over http(s) only,
+blocks cloud metadata addresses, and still allows localhost (accepting local pages is a product feature).
 
 - `close-core/tests/v300_r8_env_scrub.rs::a_spawned_process_does_not_see_the_api_key`
 - `close-core/tests/v300_r8_security.rs::a_symlink_that_escapes_the_workspace_is_refused`
 - `close-core/tests/v300_r8_security.rs::a_page_fetch_may_not_leave_http_and_may_not_touch_cloud_metadata`
 
-### H5 重试
+### H5 Retry
 
-认证拒绝（401/403）只发一次；5xx / 超时按 `max_retries` 有限次退避重试，间隔递增。
-两个方向都有断言，不是只测「会重试」。
+Authentication refusal (401/403) is sent exactly once; 5xx / timeout are retried with backoff a limited number of times per `max_retries`, with growing intervals.
+Both directions are asserted; it does not only test "it will retry".
 
 - `close-core/tests/v300_r8_retry.rs::an_auth_refusal_is_sent_exactly_once`
 - `close-core/tests/v300_r8_retry.rs::a_server_error_is_retried_max_retries_plus_one_with_growing_waits`
 
-### H6 可观测
+### H6 Observability
 
-日志每次写都检查 8 MB 并在超限时轮转，只保留一代（总量封顶 16 MB，`CLOSE_LOG_DIR` 可改位置）；
-失败回合的日志是一条 error 级、带 stage 的行，不再只有「回合结束了」。
+The log checks its size on every write and rotates when it exceeds 8 MB, keeping only one previous generation (16 MB total cap; `CLOSE_LOG_DIR` changes the location);
+the log of a failed turn is one error-level line carrying the stage, no longer just "the turn ended".
 
 - `close-gui/tests/v300_r8_log_rotation.rs::the_log_rotates_at_the_limit_and_keeps_one_previous_file`
 
-### H7 出站网络策略与密钥库（v3.0 R13）
+### H7 Outbound network policy and key vault (v3.0 R13)
 
-**出站三档**（`[net] mode`）：`net.rs` 一处判定，进程内所有客户端都从这里构建，重定向每一跳复判。
+**Three egress modes** (`[net] mode`): one decision point in `net.rs`; every client in the process is built from there, and every redirect hop is re-evaluated.
 
-- `strict` 拒绝非白名单 host，错误串带 host 与要加的那行配置：`close-core/tests/v300_r13_net_policy.rs::strict_refuses_a_host_that_is_not_allowed_and_says_how_to_allow_it`
-- 白名单 host 经真实 HTTP 桩通过：`...::strict_allows_a_whitelisted_host_through_a_real_http_stub`
-- 302 跳到白名单外被拒（第二跳不开连接，桩只收到一次）：`...::a_redirect_to_a_host_outside_the_allow_list_is_refused_at_the_hop`
-- `log` 档放行并留一行记录（query 不进日志）：`...::log_mode_lets_the_request_through_and_writes_one_egress_line`
-- `off` 档仍拒云元数据：`...::off_mode_still_refuses_the_cloud_metadata_address`
+- `strict` refuses hosts that are not on the allowlist; the error string carries the host and the config line to add: `close-core/tests/v300_r13_net_policy.rs::strict_refuses_a_host_that_is_not_allowed_and_says_how_to_allow_it`
+- A whitelisted host passes through a real HTTP stub: `...::strict_allows_a_whitelisted_host_through_a_real_http_stub`
+- A 302 to a host outside the allowlist is refused (the second hop opens no connection; the stub receives only one request): `...::a_redirect_to_a_host_outside_the_allow_list_is_refused_at_the_hop`
+- `log` mode lets the request through and leaves one log line (the query never enters the log): `...::log_mode_lets_the_request_through_and_writes_one_egress_line`
+- `off` mode still refuses cloud metadata: `...::off_mode_still_refuses_the_cloud_metadata_address`
 
-**这条策略的边界（必须原样读）**：它只管**本进程**发出的请求——模型、`fetch_page`、`web_search`、
-浏览器工具交给它的 URL、图片生成、自动更新、MCP 的 HTTP/SSE 传输、嵌入工作区的取页。
-`run_shell` 起的子进程、hook 脚本、MCP 子进程自己的 HTTP 客户端、插件的 socket **不走这里**，
-不受这三档约束。设置页把同一句话从 `net::EGRESS_LIMITS` 渲染出来，所以界面不会说得比代码强。
+**The boundary of this policy (must be read exactly as written)**: it governs only requests issued by **this process** -- the model, `fetch_page`, `web_search`,
+URLs handed to it by the browser tools, image generation, auto-update, MCP's HTTP/SSE transport, and page fetching of the embedded workspace.
+Child processes started by `run_shell`, hook scripts, the HTTP clients of MCP child processes and plugin sockets **do not go through here**
+and are not bound by these three modes. The settings page renders the same sentence from `net::EGRESS_LIMITS`, so the interface never claims more than the code does.
 
-**密钥库**：provider key 迁进系统钥匙串（`keyring` crate：Keychain / Credential Manager /
-Secret Service），`config.toml` 只留 `api_key_ref = "keyring:<id>"`。
+**Key vault**: provider keys move into the system keychain (`keyring` crate: Keychain / Credential Manager /
+Secret Service), and `config.toml` keeps only `api_key_ref = "keyring:<id>"`.
 
-- 迁移前备份 `config.toml.bak-<ts>`，只改那一行，注释保留：`close-core/src/secrets.rs::tests::a_plaintext_key_is_moved_and_the_value_disappears_from_the_file`
-- 保存路径统一封装（`Config::save`），所以设置页/配置/CLI 写进去的 key 也不落盘：`close-core/tests/v300_r13_keyring.rs::saving_a_config_with_a_plaintext_key_puts_it_in_the_keychain_and_leaves_a_reference`
-- 钥匙串条目丢失是明确错误（点名 ref、指向设置页），不是「无 key」：`...::a_deleted_keyring_entry_is_a_loud_error_not_a_silent_no_key`
-- 迁移与报告只出现 ref，不出现值：`...::the_whole_migration_path_never_prints_the_key`
-- 没有 Secret Service 的机器（headless Linux）写不进钥匙串时：保存仍成功，但键留在文件中并**记 error**：`...::a_keychain_that_refuses_the_write_leaves_the_plaintext_and_says_so`
+- Before migration, a backup `config.toml.bak-<ts>` is made; only that one line is changed, comments are kept: `close-core/src/secrets.rs::tests::a_plaintext_key_is_moved_and_the_value_disappears_from_the_file`
+- The save path is uniformly wrapped (`Config::save`), so keys written from the settings page/config/CLI also never land on disk: `close-core/tests/v300_r13_keyring.rs::saving_a_config_with_a_plaintext_key_puts_it_in_the_keychain_and_leaves_a_reference`
+- A missing keychain entry is an explicit error (names the ref, points at the settings page), not "no key": `...::a_deleted_keyring_entry_is_a_loud_error_not_a_silent_no_key`
+- Migration and reports only ever show the ref, never the value: `...::the_whole_migration_path_never_prints_the_key`
+- On a machine without Secret Service (headless Linux), when a keychain that refuses the write is hit: the save still succeeds, but the key stays in the file and an **error is logged**: `...::a_keychain_that_refuses_the_write_leaves_the_plaintext_and_says_so`
 
-**这条也有一句边界**：钥匙串保护的是「文件里没有明文 key」，不是「拿到这个用户账户的人取不到 key」——
-同一用户会话里的进程可以请求钥匙串。macOS 会弹一次授权，那是系统在说话。
+**This one also has a one-sentence boundary**: the keychain protects "there is no plaintext key in the file", not "anyone who obtains this user account cannot get the key" --
+processes in the same user session can request the keychain. macOS prompts once for authorization; that is the system speaking.
 
-### H8 三个静默失败（v3.0 R13-C）
+### H8 Three silent failures (v3.0 R13-C)
 
-1. **示例配置缺必填段**：`config.example.toml` 补上 `kernel/runtime/plugins/providers`；
-   `config::tests::every_shipped_example_config_parses_as_a_full_config` 遍历仓库内所有 `*.example.toml`
-   并按 `Config` 真正加载；`config::tests::a_config_missing_a_required_table_is_still_an_error` 断言缺段仍然报错，
-   且 `load_auto` 把原因记进 `Config::last_load_error()`（设置页红条显示），不再只是 `warn` 后静默退回默认。
-2. **审批浮条盖住卡片按钮**：`#dialogue.approval-open` 预留浮条高度并把卡片滚到浮条之上，
-   卡片自己的「允许这次」重新可点。真机几何断言：`scripts/smoke.py` 场景 9 `approval-geometry`，
-   1440×900 与 1180×720 两个窗口下，卡片按钮中心 `elementFromPoint` 必须命中按钮本身、卡片底边不得压到浮条顶边，
-   并且**点卡片那颗按钮**要真的把审批结掉。
-3. **关窗不退进程**：`close-app` 在最后一个窗口关闭时走 `on_last_window_closed()`，有回合在跑先弹「仍有任务在跑」，
-   取消则把窗口 `show()` 回来（不留无窗进程），确认或没有任务则 `app.exit(0)`。
-   QA 钩子 `CLOSE_QA_CLOSE_AFTER_MS` 调的是**同一个函数**，所以 `ps` 证据对应的就是 X 按钮那条路径。
+1. **The example config was missing required tables**: `config.example.toml` gains `kernel/runtime/plugins/providers`;
+   `config::tests::every_shipped_example_config_parses_as_a_full_config` walks every `*.example.toml` in the repository
+   and really loads them as `Config`; `config::tests::a_config_missing_a_required_table_is_still_an_error` asserts that a missing table is still an error,
+   and `load_auto` records the reason in `Config::last_load_error()` (shown as a red bar on the settings page), instead of merely `warn`-ing and silently falling back to defaults.
+2. **The approval bar covered the card button**: `#dialogue.approval-open` reserves the height of the bar and scrolls the card above the bar,
+   so the card's own "Allow once" button is clickable again. Real-machine geometry assertion: `scripts/smoke.py` scenario 9 `approval-geometry`,
+   under both the 1440x900 and 1180x720 windows, the card button center's `elementFromPoint` must hit the button itself, the bottom edge of the card must not press onto the top edge of the bar,
+   and **clicking that card button** must really finish the approval.
+3. **Closing the window did not quit the process**: `close-app` goes through `on_last_window_closed()` when the last window closes; if a turn is running it first raises "tasks are still running",
+   cancelling `show()`s the window back (leaving no windowless process), and confirming or having no task does `app.exit(0)`.
+   The QA hook `CLOSE_QA_CLOSE_AFTER_MS` calls the **same function**, so the `ps` evidence corresponds to the X button path.
 
-## 2 没做什么（以及为什么）
+## 2 What was not done (and why)
 
-### 内核级沙箱——v3.2 起默认构建已启用
+### Kernel-level sandbox -- enabled in the default build since v3.2
 
-（2026-12-15 v3.2 更新：此前「默认构建只有进程内白名单」的口径已经过时。）
-现在默认构建在三个桌面平台都包裹子进程：macOS **Seatbelt**（`sandbox-exec` + 自校验 SBPL）、
-Linux **bwrap → Landlock**（功能探测按序回退，Landlock 在 `pre_exec` 应用规则集）、
-Windows **ACL 受限令牌**（`close-sandbox-runner`）。能力由运行时探测决定：
-`capability()` 只有在探测成功时才报 `kernel`；`close sandbox show` / `/api/sandbox/status`
-同时报告 `runner` 与 `enforcement`（`full` / `partial`，Windows ACL 与 Landlock ABI 1–2 为 partial）。
-探测失败时受限调用 fail-closed（`SANDBOX_UNAVAILABLE`），不会悄悄无沙箱运行；
-网络不在沙箱词表内，仍由出站策略（见下一节）约束。逐模块对照见 `docs/v3/SANDBOX-APPROVAL.md`。
+(2026-12-15 v3.2 update: the earlier statement "the default build only has the in-process allowlist" is out of date.)
+The default build now wraps child processes on all three desktop platforms: macOS **Seatbelt** (`sandbox-exec` + self-validating SBPL),
+Linux **bwrap -> Landlock** (capability probing falls back in order; Landlock applies the ruleset in `pre_exec`),
+Windows **ACL restricted token** (`close-sandbox-runner`). Capability is decided by runtime probing:
+`capability()` reports `kernel` only when probing succeeded; `close sandbox show` / `/api/sandbox/status`
+report both `runner` and `enforcement` (`full` / `partial`; Windows ACL and Landlock ABI 1-2 are partial).
+When probing fails, restricted calls fail closed (`SANDBOX_UNAVAILABLE`) and never quietly run without a sandbox;
+the network is not in the sandbox's vocabulary and is still constrained by the egress policy (see the next section). For the per-module comparison see `docs/v3/SANDBOX-APPROVAL.md`.
 
-### 子进程与插件的出站管控——没有
+### Egress control of child processes and plugins -- not done
 
-上面 H7 的策略是本进程的。要把 `run_shell` 的子进程、hook 脚本、MCP 子进程、插件的 socket
-也管住，需要代理模式或各平台的内核手段（macOS 有 seatbelt 的网络规则，Linux 要 netns/nftables，
-Windows 要 WFP/AppContainer），每一套都要独立验证「在那个平台上真的挡住了」。
-本轮没有做，所以这里写清楚：**子进程与插件的出站不受 [net] 三档约束**。
-不要把它读成「已具备出站管控」。
+The H7 policy above belongs to this process. To govern the child processes of `run_shell`, hook scripts, MCP child processes and plugin sockets as well
+would require a proxy mode or kernel-level means on each platform (macOS has seatbelt network rules, Linux needs netns/nftables,
+Windows needs WFP/AppContainer), each of which must be independently verified to "really block on that platform".
+That was not done this round, so it is stated plainly here: **the egress of child processes and plugins is not bound by the three [net] modes**.
+Do not read it as "outbound control is already in place".
 
-### 一次调用跑多步代码——没有
+### Running several steps of code in one call -- not done
 
-工具仍然是一次调用一次执行，没有 REPL / 内核会话。「改写 → 运行 → 再改写」还是多轮。
-原因：这需要一个持久的执行上下文和它的生命周期（谁清理、谁超时、上一个会话的变量怎么办），
-那是能力扩展，不是加固；把它塞进这一轮只会让两件事都做不干净。
+Tools are still one call, one execution; there is no REPL / kernel session. "Rewrite -> run -> rewrite" is still multiple turns.
+Reason: that needs a persistent execution context and its lifecycle (who cleans up, who times out, what happens to the previous session's variables);
+that is a capability extension, not hardening, and stuffing it into this round would leave both jobs half done.
 
-### 同类面板多实例——没有
+### Multiple instances of the same panel -- not done
 
-画布和侧边对话各只有一个实例（一份 `canvas.json`、一份 `sidechat.json`）。
-多实例要改状态模型：每个实例一个 id、持久化分片、关闭语义、以及「重启后恢复哪一个」。
-这和资源上限收口无关，本轮不做。
+Canvas and side chat each have only one instance (one `canvas.json`, one `sidechat.json`).
+Multiple instances would require changing the state model: an id per instance, sharded persistence, closing semantics, and "which one gets restored after restart".
+That is unrelated to closing out the resource limits and is not done this round.
 
-## 3 停止线
+## 3 Stop line
 
-加固到此为止。
+Hardening stops here.
 
-之后只在出现**具体缺陷**时单点修：一条缺陷、一条能复现它的测试、一次提交，
-不做「整体加固」「全面体检」「顺手把这块也收一收」这类没有边界的工程。
-如果将来要再开一轮加固，起点是先写清楚这一轮留下的具体失败，而不是再列一遍清单。
+After this, only point fixes when a **concrete defect** appears: one defect, one test that reproduces it, one commit;
+no boundary-less engineering such as "harden everything", "a full checkup" or "tidy this area up while we are at it".
+If another hardening round is opened in the future, the starting point is first writing down the concrete failures this round left behind, not listing the checklist all over again.

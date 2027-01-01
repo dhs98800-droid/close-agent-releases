@@ -91,7 +91,7 @@ fn parse_numeric_offset(raw: &str) -> Option<i32> {
     };
     let (h, m) = if let Some((h, m)) = sign.1.split_once(':') {
         (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?)
-    } else if let Some((h, m)) = sign.1.split_once(|c| c == '：') {
+    } else if let Some((h, m)) = sign.1.split_once(|c| c == '\u{FF1A}') {
         (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?)
     } else {
         let n = sign.1.parse::<i32>().ok()?;
@@ -1312,7 +1312,7 @@ fn parse_weekday(raw: &str) -> Result<u8, String> {
 
 fn parse_byday(raw: &str) -> Result<(Option<i8>, u8), String> {
     // P1 C4: refuse non-ASCII before any byte-offset slice; a token like
-    // "星期一" used to split inside its final multibyte character.
+    // a CJK weekday name used to split inside its final multibyte character.
     if !raw.is_ascii() {
         return Err(format!("invalid_rule: malformed BYDAY {raw:?}"));
     }

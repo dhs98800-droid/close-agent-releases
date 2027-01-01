@@ -602,11 +602,11 @@ mod tests {
         // land on a UTF-8 continuation byte, so text[off..] PANICKED inside the
         // prompt builder (and in `close skill validate`).
         let dir = tmpdir("crlf");
-        let raw = "---\r\nname: crlf-pack\r\ndescription: d\r\nwhen_to_use: w\r\nversion: 1\r\nallowed-tools: read_file\r\nlicense: MIT\r\n---\r\n\r\n# Body\r\n中文尾\r\n";
+        let raw = "---\r\nname: crlf-pack\r\ndescription: d\r\nwhen_to_use: w\r\nversion: 1\r\nallowed-tools: read_file\r\nlicense: MIT\r\n---\r\n\r\n# Body\r\n\u{4e2d}\u{6587}\u{5c3e}\r\n";
         let p = parse_skill(raw, &dir.join("crlf")).expect("CRLF pack must parse");
         assert_eq!(p.name, "crlf-pack");
         assert!(p.body.starts_with("# Body"), "body was {:?}", p.body);
-        assert!(p.body.contains("中文尾"));
+        assert!(p.body.contains("\u{4e2d}\u{6587}\u{5c3e}"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -702,11 +702,11 @@ mod tests {
         assert!(legacy.tags.is_empty(), "legacy pack has no tags");
 
         let inline = parse_skill(
-            "---\nname: a\ndescription: d\ntriggers: review, code review, 审查\ntags: code, audit\n---\n\nbody\n",
+            "---\nname: a\ndescription: d\ntriggers: review, code review, \u{5ba1}\u{67e5}\ntags: code, audit\n---\n\nbody\n",
             &dir.join("a"),
         )
         .unwrap();
-        assert_eq!(inline.triggers, vec!["review", "code review", "审查"]);
+        assert_eq!(inline.triggers, vec!["review", "code review", "\u{5ba1}\u{67e5}"]);
         assert_eq!(inline.tags, vec!["code", "audit"]);
 
         let bracket = parse_skill(
@@ -717,11 +717,11 @@ mod tests {
         assert_eq!(bracket.triggers, vec!["word", "pdf"]);
 
         let yaml_list = parse_skill(
-            "---\nname: c\ndescription: d\ntriggers:\n  - scaffold\n  - 新建项目\ntags:\n  - project\n---\n\nbody\n",
+            "---\nname: c\ndescription: d\ntriggers:\n  - scaffold\n  - \u{65b0}\u{5efa}\u{9879}\u{76ee}\ntags:\n  - project\n---\n\nbody\n",
             &dir.join("c"),
         )
         .unwrap();
-        assert_eq!(yaml_list.triggers, vec!["scaffold", "新建项目"]);
+        assert_eq!(yaml_list.triggers, vec!["scaffold", "\u{65b0}\u{5efa}\u{9879}\u{76ee}"]);
         assert_eq!(yaml_list.tags, vec!["project"]);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -733,7 +733,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(
             d.join("SKILL.md"),
-            "---\nname: review\ndescription: Review a diff.\nwhen_to_use: before shipping\ntriggers: review, diff, 审查\n---\n\nbody\n",
+            "---\nname: review\ndescription: Review a diff.\nwhen_to_use: before shipping\ntriggers: review, diff, \u{5ba1}\u{67e5}\n---\n\nbody\n",
         )
         .unwrap();
         let idx = SkillIndex::from_roots(&[root.clone()]);

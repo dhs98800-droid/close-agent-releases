@@ -66,8 +66,19 @@ fn registered_mcp_tool_is_resolvable_by_name() {
     assert!(out.contains("Schema:"), "the real schema is served: {out}");
     assert!(out.contains("Echo a message back to the caller."), "{out}");
     // The withheld-name hint must be corrected for MCP: the tool still runs.
-    assert!(out.contains("can still be called directly"), "{out}");
-    assert!(!out.contains("No such tool"), "{out}");
+    // v5.3.1: a pool that fits the disclosure budget is INLINED, so the tool
+    // is exposed and carries no "call it directly" hint; a pool that does not
+    // fit is withheld and carries the hint. Both are correct.
+    let inlined = registry
+        .specs()
+        .iter()
+        .any(|spec| spec.name == "mcp__demo__echo");
+    if inlined {
+        assert!(!out.contains("No such tool"), "{out}");
+    } else {
+        assert!(out.contains("can still be called directly"), "{out}");
+        assert!(!out.contains("No such tool"), "{out}");
+    }
 
     // Resolution goes all the way to execution: no executor is bound here, so
     // the call fails for THAT reason, never as "Tool not found".
@@ -79,18 +90,33 @@ fn registered_mcp_tool_is_resolvable_by_name() {
     assert!(!result.output.contains("Tool not found"), "{}", result.output);
 }
 
-// ===== 2. exposure policy is unchanged: registered, withheld, auditable =====
+// ===== 2. exposure policy: registered, disclosed by BUDGET, auditable =====
+//
+// v5.3.1 changed this rule on purpose. The old contract was "an MCP tool
+// NEVER reaches the model surface", which forced every MCP user through a
+// tool_search round trip even with one server and two tools. The contract now
+// is a BUDGET: a pool that fits the threshold is inlined, a pool that does not
+// is withheld and stays reachable through tool_search and mcp_invoke.
 
 #[test]
-fn mcp_tools_stay_off_the_model_surface_but_stay_in_the_registry() {
+fn mcp_tools_are_disclosed_by_budget_but_stay_in_the_registry() {
     let (_guard, registry) = setup();
+    let old_policy = close_core::tools::mcp_disclosure::policy();
+    // A budget of one token stands for "the pool does not fit": the tool must
+    // be withheld.
+    close_core::tools::mcp_disclosure::set_policy(close_core::tools::mcp_disclosure::McpDisclosurePolicy {
+        mode: close_core::tools::mcp_disclosure::DisclosureMode::Auto,
+        budget_tokens: 1,
+        ..close_core::tools::mcp_disclosure::McpDisclosurePolicy::default()
+    });
     with_demo(&registry);
 
     assert!(
         registry.specs().iter().all(|spec| !spec.name.starts_with("mcp__")),
-        "an mcp tool must never reach the model surface: {:?}",
+        "an over-budget mcp tool must not reach the model surface: {:?}",
         registry.specs().iter().map(|s| s.name.clone()).collect::<Vec<_>>()
     );
+    close_core::tools::mcp_disclosure::set_policy(old_policy);
     assert!(registry.has("mcp__demo__echo"), "still registered");
     assert!(registry.tool("mcp__demo__echo").is_some(), "still executable");
     assert!(registry.is_builtin("mcp__demo__echo"), "the exposure filter owns the name");
@@ -106,6 +132,15 @@ fn mcp_tools_stay_off_the_model_surface_but_stay_in_the_registry() {
 #[test]
 fn mcp_tool_is_searchable_through_tool_search() {
     let (_guard, registry) = setup();
+    let old_policy = close_core::tools::mcp_disclosure::policy();
+    // Over the budget: the tool is withheld and the search must say so.
+    close_core::tools::mcp_disclosure::set_policy(
+        close_core::tools::mcp_disclosure::McpDisclosurePolicy {
+            mode: close_core::tools::mcp_disclosure::DisclosureMode::Auto,
+            budget_tokens: 1,
+            ..close_core::tools::mcp_disclosure::McpDisclosurePolicy::default()
+        },
+    );
     with_demo(&registry);
     let corpus = searchable_tools(&registry);
 
@@ -116,6 +151,7 @@ fn mcp_tool_is_searchable_through_tool_search() {
         .expect("a withheld tool is searchable by name");
     assert!(hit.hidden, "the hit must be flagged as withheld");
     assert!(hit.replacement.is_none(), "no alias table entry for mcp names");
+    close_core::tools::mcp_disclosure::set_policy(old_policy);
 
     // A description-only match must never promote it onto the surface.
     let weak = close_core::tool_search::search("message caller", &corpus, TOOL_ALIASES, 5);
@@ -239,10 +275,10 @@ fn unicode_tool_names_are_sanitised_or_reported() {
         &[
             McpServerTools::new(
                 "weather",
-                vec![meta("気象 weather 查询", "Weather lookup.")],
+                vec![meta("\u{6c17}\u{8c61} weather \u{67e5}\u{8be2}", "Weather lookup.")],
             ),
             // No ASCII character left after sanitising: reported, not crashed.
-            McpServerTools::new("emoji", vec![meta("查询天气", "CJK only.")]),
+            McpServerTools::new("emoji", vec![meta("\u{67e5}\u{8be2}\u{5929}\u{6c14}", "CJK only.")]),
         ],
     );
     assert!(
@@ -264,12 +300,12 @@ fn unicode_tool_names_are_sanitised_or_reported() {
         .unwrap();
     assert!(ok.contains("## `mcp__weather__weather`"), "{ok}");
     let raw = ToolHelpTool
-        .run(json!({ "tools": ["查询天气"] }))
+        .run(json!({ "tools": ["\u{67e5}\u{8be2}\u{5929}\u{6c14}"] }))
         .unwrap();
-    assert!(raw.contains("查询天气"), "the requested name is echoed: {raw}");
+    assert!(raw.contains("\u{67e5}\u{8be2}\u{5929}\u{6c14}"), "the requested name is echoed: {raw}");
     assert!(raw.contains("No such tool"), "{raw}");
     // A Unicode query must not panic or cut a multi-byte character.
-    let query = ToolHelpTool.run(json!({ "query": "天气 查询" })).unwrap();
+    let query = ToolHelpTool.run(json!({ "query": "\u{5929}\u{6c14} \u{67e5}\u{8be2}" })).unwrap();
     assert!(!query.trim().is_empty());
 }
 

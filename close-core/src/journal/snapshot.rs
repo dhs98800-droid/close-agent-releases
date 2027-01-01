@@ -81,13 +81,13 @@ pub fn fill_line_counts(change: &mut FileChange) {
         let meta = fs::metadata(path).map_err(|e| e.to_string())?;
         if meta.len() > DIFF_MAX_BYTES {
             return Err(format!(
-                "文件 {} 字节，超过 {} 的行 diff 上限，未计数",
+                "The file is {} bytes, over the {} line-diff limit; line counts were not computed",
                 meta.len(),
                 DIFF_MAX_BYTES
             ));
         }
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
-        String::from_utf8(bytes).map_err(|_| "不是 UTF-8 文本，未做行 diff".to_string())
+        String::from_utf8(bytes).map_err(|_| "not UTF-8 text; no line diff was computed".to_string())
     };
     match change.kind.as_str() {
         "created" => match read(&change.path) {
@@ -96,7 +96,7 @@ pub fn fill_line_counts(change: &mut FileChange) {
                 change.removed = Some(0);
                 change.diff_note.clear();
             }
-            Err(why) => change.diff_note = format!("新文件读不到内容：{why}"),
+            Err(why) => change.diff_note = format!("could not read the new file: {why}"),
         },
         "deleted" => match change.backup_path.as_deref() {
             Some(backup) => match read(backup) {
@@ -105,30 +105,30 @@ pub fn fill_line_counts(change: &mut FileChange) {
                     change.removed = Some(text.lines().count());
                     change.diff_note.clear();
                 }
-                Err(why) => change.diff_note = format!("删除前的备份读不到：{why}"),
+                Err(why) => change.diff_note = format!("could not read the pre-delete backup: {why}"),
             },
-            None => change.diff_note = "删除前的备份不存在，未计数".to_string(),
+            None => change.diff_note = "no pre-delete backup exists; line counts were not computed".to_string(),
         },
         _ => {
             let Some(backup) = change.backup_path.clone() else {
                 change.diff_note = match change.backup_status.as_str() {
-                    "new_file" => "新建文件".to_string(),
-                    "" | "backup_missing" => "没有写前备份，读不到改动前的行数".to_string(),
-                    other => format!("没有写前备份（{other}），读不到改动前的行数"),
+                    "new_file" => "new file".to_string(),
+                    "" | "backup_missing" => "no pre-write backup; cannot read the line count before the change".to_string(),
+                    other => format!("no pre-write backup ({other}); cannot read the line count before the change"),
                 };
                 return;
             };
             let before = match read(&backup) {
                 Ok(t) => t,
                 Err(why) => {
-                    change.diff_note = format!("写前备份读不到：{why}");
+                    change.diff_note = format!("could not read the pre-write backup: {why}");
                     return;
                 }
             };
             let after = match read(&change.path) {
                 Ok(t) => t,
                 Err(why) => {
-                    change.diff_note = format!("写后的文件读不到：{why}");
+                    change.diff_note = format!("could not read the file after writing: {why}");
                     return;
                 }
             };

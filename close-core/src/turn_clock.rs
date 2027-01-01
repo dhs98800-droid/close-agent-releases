@@ -171,7 +171,7 @@ impl TurnClock {
     /// The readable cause the loop reports as `failed / timeout`.
     ///
     /// Written in the same voice as the pre-3.0.3 message (tests and the UI key
-    /// on "墙钟"), but it names the limit in the unit the settings page uses.
+    /// on "wall clock"), but it names the limit in the unit the settings page uses.
     pub fn timeout_cause(&self, steps: usize) -> String {
         let secs = self.shared.max_secs;
         format!(
@@ -182,7 +182,7 @@ impl TurnClock {
     }
 }
 
-/// `30 分钟` / `90 秒` — the settings page speaks minutes, the log speaks seconds.
+/// `30 minutes` / `90 seconds` - the settings page speaks minutes, the log speaks seconds.
 pub fn human_duration(secs: u64) -> String {
     if secs >= 60 && secs % 60 == 0 {
         format!("{} min", secs / 60)

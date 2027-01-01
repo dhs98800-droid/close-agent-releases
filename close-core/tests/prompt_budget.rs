@@ -56,12 +56,12 @@ fn system_prompt_and_wire_tools_stay_compact() {
     assert_eq!(
         reg.specs().len(),
         close_core::tools::MODEL_EXPOSED_TOOLS.len(),
-        "built-in model surface must match MODEL_EXPOSED_TOOLS (61)"
+        "built-in model surface must match MODEL_EXPOSED_TOOLS (68)"
     );
     assert_eq!(
         close_core::tools::MODEL_VISIBLE_TOOLS_COUNT,
-        79,
-        "shared host surface adds 18 tools to the 61 built-ins"
+        86,
+        "shared host surface adds 18 tools to the 68 built-ins"
     );
 
     // v1.0.117: an EMPTY directory, on purpose. `build_system_prompt` now also
@@ -137,8 +137,18 @@ fn system_prompt_and_wire_tools_stay_compact() {
     // at 19_000 (unchanged, still met); the wire and REAL ceilings are
     // re-recorded from the measured content with the same ~700-1_000 headroom
     // as before — no tool row was deleted or shortened to game the number.
-    assert!(prompt_chars < 12_500, "system prompt grew to {prompt_chars} chars (ceiling tightened from 19_000)");
-    assert!(wire_chars < 35_000, "wire tool docs grew to {wire_chars} chars");
+    // v5.3.1: SEVEN new built-in tools (mcp_invoke, enter_worktree,
+    // exit_worktree, list_agents, send_message, wait_agent, interrupt_agent).
+    // Each pays the same bounded one-line index row every tool pays (the
+    // manual index row plus the compact schema in the wire docs). Measured on
+    // this tree: prompt 12_655 chars (under its 12_800 ceiling), wire docs
+    // 35_995 chars (was 34_366, +1_629 for the seven schemas), REAL fixed
+    // per-turn 18_539 chars. The wire ceiling moves by the measured cost with
+    // ~805 chars of headroom; the REAL per-turn ceiling stays 20_500 and the
+    // 7_000-token static-prefix ceiling is unchanged (18_539 * 10 / 30 =
+    // 6_179). No row was deleted or shortened to game the number.
+    assert!(prompt_chars < 12_800, "system prompt grew to {prompt_chars} chars (ceiling tightened from 19_000)");
+    assert!(wire_chars < 36_800, "wire tool docs grew to {wire_chars} chars");
     assert!(real < 20_500, "fixed per-turn cost grew to {real} chars");
     assert!(real * 10 / 30 < 7_000, "real static prefix c3 must stay under 7_000 tokens, got {real} chars");
 }

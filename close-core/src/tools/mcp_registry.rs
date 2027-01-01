@@ -212,6 +212,105 @@ fn executor_for(server_component: &str) -> Option<McpExecutor> {
     executor_table().read().get(server_component).cloned()
 }
 
+/// The registered MCP tools, keyed by their registered name.
+///
+/// The value is the (server component, server-side tool name) pair, so a
+/// caller can route a call without a registry: `mcp_invoke` uses this table to
+/// turn a name into the server that owns it.
+fn registered_table() -> &'static RwLock<HashMap<String, (String, String)>> {
+    static TABLE: OnceLock<RwLock<HashMap<String, (String, String)>>> = OnceLock::new();
+    TABLE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Look up one registered MCP tool: its server component and its server-side
+/// tool name.
+pub fn registered_tool(name: &str) -> Option<(String, String)> {
+    registered_table().read().get(name).cloned()
+}
+
+/// Every registered MCP tool name, sorted.
+pub fn registered_names() -> Vec<String> {
+    let mut names: Vec<String> = registered_table().read().keys().cloned().collect();
+    names.sort();
+    names
+}
+
+/// Call one registered MCP tool by its registered name.
+///
+/// The name may be the full registered name ("mcp__server__tool") or the
+/// server-qualified form ("server__tool"). A bare tool name is accepted only
+/// when it is UNAMBIGUOUS; otherwise the error lists the candidates, because
+/// guessing a server would send the call to the wrong place.
+pub fn call_tool(name: &str, args: ToolArgs) -> anyhow::Result<ToolOutput> {
+    let raw = name.trim();
+    if raw.is_empty() {
+        return Err(anyhow::anyhow!(
+            "mcp_invoke: no tool name given; call tool_search to find one"
+        ));
+    }
+    let candidates = resolve_tool_name(raw);
+    match candidates.len() {
+        0 => {
+            let known = registered_names();
+            let hint = if known.is_empty() {
+                "no MCP server is connected".to_string()
+            } else {
+                format!("known tools: {}", known.join(", "))
+            };
+            Err(anyhow::anyhow!(
+                "mcp_invoke: unknown MCP tool '{raw}'; {hint}"
+            ))
+        }
+        1 => {
+            let full = &candidates[0];
+            let (server, tool) = registered_tool(full).expect("resolved name is registered");
+            let executor = executor_for(&server).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "mcp_invoke: MCP server '{server}' is registered but not connected; reconnect it before calling '{full}'"
+                )
+            })?;
+            executor(&tool, args)
+        }
+        _ => Err(anyhow::anyhow!(
+            "mcp_invoke: '{raw}' is ambiguous; use one of: {}",
+            candidates.join(", ")
+        )),
+    }
+}
+
+/// Resolve a user-supplied name to the registered names it can mean.
+fn resolve_tool_name(raw: &str) -> Vec<String> {
+    let names = registered_names();
+    let stripped = raw
+        .strip_prefix(MCP_PREFIX)
+        .map(|rest| format!("{MCP_PREFIX}{rest}"))
+        .unwrap_or_else(|| raw.to_string());
+    if names.iter().any(|n| *n == stripped) {
+        return vec![stripped];
+    }
+    // Server-qualified form: "server__tool".
+    let qualified = if stripped.starts_with(MCP_PREFIX) {
+        stripped.clone()
+    } else {
+        format!("{MCP_PREFIX}{stripped}")
+    };
+    if names.iter().any(|n| *n == qualified) {
+        return vec![qualified];
+    }
+    // Bare tool name: only when it is unique.
+    let matches: Vec<String> = names
+        .iter()
+        .filter(|n| {
+            n.rsplit(MCP_SEPARATOR)
+                .next()
+                .map(|tool| tool == raw)
+                .unwrap_or(false)
+        })
+        .cloned()
+        .collect();
+    matches
+}
+
 /// The registered name for `tool` on `server`: `mcp__<server>__<tool>`.
 ///
 /// Both components are sanitised and truncated per this module's namespace
@@ -241,9 +340,13 @@ pub fn unregister_server(registry: &ToolRegistry, server_name: &str) -> usize {
         .filter(|n| n.starts_with(&prefix))
         .collect();
     let mut removed = 0usize;
-    for name in names {
-        if registry.unregister(&name) {
-            removed += 1;
+    {
+        let mut table = registered_table().write();
+        for name in &names {
+            if registry.unregister(name) {
+                removed += 1;
+                table.remove(name);
+            }
         }
     }
     if removed > 0 {
@@ -339,11 +442,14 @@ pub fn register_mcp_tools(
         registry.register(McpTool {
             spec: ToolSpec { name: name.clone(), description, parameters },
             server: server.clone(),
-            tool: raw,
+            tool: raw.clone(),
         });
         // Withhold it from the model's surface: `specs` hides exactly the names
         // marked here, and `mcp__` cannot collide with a real built-in.
         registry.mark_builtin(&name);
+        registered_table()
+            .write()
+            .insert(name.clone(), (server.clone(), raw.clone()));
         registration.names.push(name);
     }
     tracing::debug!(
@@ -646,6 +752,38 @@ mod tests {
         reg.specs_all().into_iter().map(|spec| spec.name).collect()
     }
 
+    /// Run a test against one disclosure policy, serialised with the other
+    /// tests in this module that read the model surface: the policy is
+    /// process-wide, so two tests that install different budgets at once
+    /// would see each other's answer.
+    fn with_policy<T>(
+        policy: crate::tools::mcp_disclosure::McpDisclosurePolicy,
+        f: impl FnOnce() -> T,
+    ) -> T {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = crate::tools::mcp_disclosure::policy();
+        crate::tools::mcp_disclosure::set_policy(policy);
+        let out = f();
+        crate::tools::mcp_disclosure::set_policy(old);
+        out
+    }
+
+    fn with_default_policy<T>(f: impl FnOnce() -> T) -> T {
+        with_policy(
+            crate::tools::mcp_disclosure::McpDisclosurePolicy::default(),
+            f,
+        )
+    }
+
+    fn over_budget_policy() -> crate::tools::mcp_disclosure::McpDisclosurePolicy {
+        crate::tools::mcp_disclosure::McpDisclosurePolicy {
+            mode: crate::tools::mcp_disclosure::DisclosureMode::Auto,
+            budget_tokens: 1,
+            ..crate::tools::mcp_disclosure::McpDisclosurePolicy::default()
+        }
+    }
+
     #[test]
     fn namespace_is_mcp_server_tool() {
         let reg = ToolRegistry::new();
@@ -802,32 +940,93 @@ mod tests {
         }
     }
 
+    // v5.3.1: the exposure rule is a BUDGET, not a fixed hide. A pool that
+    // fits the threshold is inlined into the model surface; one over the
+    // budget is withheld but stays registered, executable and auditable.
     #[test]
-    fn mcp_tools_are_withheld_from_the_model_surface() {
-        let reg = ToolRegistry::new();
-        register_mcp_tools(&reg, "demo", &[entry("echo", empty_object_schema())]).expect("registers");
-        assert!(reg.tool("mcp__demo__echo").is_some(), "still executable");
-        assert!(
-            !exposed_names(&reg).iter().any(|name| name.starts_with("mcp__")),
-            "an mcp tool must not be on the model's surface: {:?}",
+    fn mcp_tools_are_inlined_while_the_pool_fits_and_withheld_over_budget() {
+        let inlined = with_default_policy(|| {
+            let reg = ToolRegistry::new();
+            register_mcp_tools(&reg, "demo", &[entry("echo", empty_object_schema())])
+                .expect("registers");
+            assert!(reg.tool("mcp__demo__echo").is_some(), "still executable");
+            assert!(
+                all_names(&reg).iter().any(|name| name == "mcp__demo__echo"),
+                "kept for audits/help"
+            );
             exposed_names(&reg)
+        });
+        assert!(
+            inlined.iter().any(|name| name == "mcp__demo__echo"),
+            "a pool that fits the budget must be inlined: {inlined:?}"
         );
-        assert!(all_names(&reg).iter().any(|name| name == "mcp__demo__echo"), "kept for audits/help");
+
+        let withheld = with_policy(over_budget_policy(), || {
+            let reg = ToolRegistry::new();
+            register_mcp_tools(&reg, "demo", &[entry("echo", empty_object_schema())])
+                .expect("registers");
+            assert!(reg.tool("mcp__demo__echo").is_some(), "still executable");
+            assert!(
+                all_names(&reg).iter().any(|name| name == "mcp__demo__echo"),
+                "kept for audits/help"
+            );
+            exposed_names(&reg)
+        });
+        assert!(
+            !withheld.iter().any(|name| name.starts_with("mcp__")),
+            "an over-budget mcp tool must not be on the model's surface: {withheld:?}"
+        );
     }
 
     #[test]
-    fn the_exposed_surface_is_unchanged_when_mcp_tools_arrive() {
-        let reg = ToolRegistry::new();
-        crate::tools::register_builtins(&reg);
-        let before = exposed_names(&reg);
-        register_mcp_tools(
-            &reg,
-            "surface",
-            &[entry("echo", empty_object_schema()), entry("lookup", empty_object_schema())],
-        )
-        .expect("registers");
-        assert_eq!(exposed_names(&reg), before, "the 18-entry surface must not grow");
-        assert!(all_names(&reg).iter().filter(|n| n.starts_with("mcp__")).count() == 2);
+    fn the_exposed_surface_is_unchanged_when_mcp_tools_are_withheld() {
+        let before = with_default_policy(|| {
+            let reg = ToolRegistry::new();
+            crate::tools::register_builtins(&reg);
+            exposed_names(&reg)
+        });
+        // A small pool adds its tools to the surface without dropping or
+        // renaming any built-in.
+        let with_small_pool = with_default_policy(|| {
+            let reg = ToolRegistry::new();
+            crate::tools::register_builtins(&reg);
+            register_mcp_tools(
+                &reg,
+                "surface",
+                &[entry("echo", empty_object_schema()), entry("lookup", empty_object_schema())],
+            )
+            .expect("registers");
+            exposed_names(&reg)
+        });
+        for name in &before {
+            assert!(
+                with_small_pool.contains(name),
+                "the built-in surface must not lose {name}"
+            );
+        }
+        assert_eq!(
+            with_small_pool.len(),
+            before.len() + 2,
+            "a fitting pool inlines its two tools"
+        );
+        assert_eq!(
+            with_small_pool.iter().filter(|n| n.starts_with("mcp__")).count(),
+            2
+        );
+        // Over the budget the surface is exactly the built-in surface again.
+        let over_budget = with_policy(over_budget_policy(), || {
+            let reg = ToolRegistry::new();
+            crate::tools::register_builtins(&reg);
+            register_mcp_tools(
+                &reg,
+                "surface",
+                &[entry("echo", empty_object_schema()), entry("lookup", empty_object_schema())],
+            )
+            .expect("registers");
+            assert!(all_names(&reg).iter().filter(|n| n.starts_with("mcp__")).count() == 2);
+            exposed_names(&reg)
+        });
+        assert_eq!(over_budget, before, "an over-budget pool must not grow the surface");
     }
 
     #[test]
@@ -862,38 +1061,45 @@ mod tests {
 
     #[test]
     fn tool_help_data_source_carries_the_withheld_tool() {
-        let reg = ToolRegistry::new();
-        register_mcp_tools(&reg, "docs", &[entry("lookup", empty_object_schema())]).expect("registers");
-        let docs = crate::tool_docs::render(&reg);
-        assert!(
-            docs.hidden.iter().any(|spec| spec.name == "mcp__docs__lookup"),
-            "tool_help resolves names against docs.hidden"
-        );
-        assert!(!docs.specs.iter().any(|spec| spec.name.starts_with("mcp__")));
-        assert!(!docs.index.contains("mcp__docs__lookup"), "not advertised in the index");
+        with_policy(over_budget_policy(), || {
+            let reg = ToolRegistry::new();
+            register_mcp_tools(&reg, "docs", &[entry("lookup", empty_object_schema())])
+                .expect("registers");
+            let docs = crate::tool_docs::render(&reg);
+            assert!(
+                docs.hidden.iter().any(|spec| spec.name == "mcp__docs__lookup"),
+                "tool_help resolves names against docs.hidden"
+            );
+            assert!(!docs.specs.iter().any(|spec| spec.name.starts_with("mcp__")));
+            assert!(!docs.index.contains("mcp__docs__lookup"), "not advertised in the index");
+        });
     }
 
     #[test]
     fn one_server_failing_does_not_disturb_another() {
-        let reg = ToolRegistry::new();
-        register_mcp_tools(
-            &reg,
-            "healthy",
-            &[entry("echo", empty_object_schema()), entry("ping", empty_object_schema())],
-        )
-        .expect("server A registers");
-        let err = register_mcp_tools(
-            &reg,
-            "broken",
-            &[entry("a.b", empty_object_schema()), entry("a-b", empty_object_schema())],
-        )
-        .expect_err("server B is rejected");
-        assert!(matches!(err, McpRegisterError::DuplicateName { .. }), "got {err:?}");
-        // A is intact and runnable, B contributed nothing.
-        assert!(reg.has("mcp__healthy__echo"));
-        assert!(reg.has("mcp__healthy__ping"));
-        assert_eq!(reg.len(), 2, "the failed server registered no tool");
-        assert!(exposed_names(&reg).is_empty());
+        with_default_policy(|| {
+            let reg = ToolRegistry::new();
+            register_mcp_tools(
+                &reg,
+                "healthy",
+                &[entry("echo", empty_object_schema()), entry("ping", empty_object_schema())],
+            )
+            .expect("server A registers");
+            let err = register_mcp_tools(
+                &reg,
+                "broken",
+                &[entry("a.b", empty_object_schema()), entry("a-b", empty_object_schema())],
+            )
+            .expect_err("server B is rejected");
+            assert!(matches!(err, McpRegisterError::DuplicateName { .. }), "got {err:?}");
+            // A is intact and runnable, B contributed nothing.
+            assert!(reg.has("mcp__healthy__echo"));
+            assert!(reg.has("mcp__healthy__ping"));
+            assert_eq!(reg.len(), 2, "the failed server registered no tool");
+            let exposed = exposed_names(&reg);
+            assert_eq!(exposed.len(), 2, "the healthy pool fits and is inlined: {exposed:?}");
+            assert!(exposed.iter().all(|n| n.starts_with("mcp__healthy__")), "{exposed:?}");
+        });
     }
 
     #[test]
@@ -908,7 +1114,7 @@ mod tests {
     #[test]
     fn unicode_names_are_sanitised_to_ascii() {
         let reg = ToolRegistry::new();
-        register_mcp_tools(&reg, "weather", &[entry("気象 weather 查询", empty_object_schema())])
+        register_mcp_tools(&reg, "weather", &[entry("\u{6c17}\u{8c61} weather \u{67e5}\u{8be2}", empty_object_schema())])
             .expect("registers");
         let name = all_names(&reg).into_iter().next().expect("one tool");
         assert_eq!(name, "mcp__weather__weather");
@@ -921,7 +1127,7 @@ mod tests {
     #[test]
     fn a_name_without_ascii_alphanumerics_is_reported() {
         let reg = ToolRegistry::new();
-        let err = register_mcp_tools(&reg, "emoji", &[entry("查询天气", empty_object_schema())])
+        let err = register_mcp_tools(&reg, "emoji", &[entry("\u{67e5}\u{8be2}\u{5929}\u{6c14}", empty_object_schema())])
             .expect_err("no ASCII character means no stable name");
         assert!(matches!(err, McpRegisterError::EmptyToolName { .. }), "got {err:?}");
         assert_eq!(reg.len(), 0);

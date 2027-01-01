@@ -354,9 +354,10 @@ function makeHarness() {
   function load(file) {
     vm.runInContext(fs.readFileSync(path.join(WEB, file), "utf8"), sandbox, { filename: file });
   }
-  load("i18n-core.js");
+  sandbox.UI_STRINGS = { en: JSON.parse(fs.readFileSync(path.join(WEB, "lang", "en.json"), "utf8")).strings };
   load("marked.min.js");
   load("app-core.js");
+  load("approval_float.js");
   load("app-chat.js");
   load("app-tools.js");
   load("activity.js");

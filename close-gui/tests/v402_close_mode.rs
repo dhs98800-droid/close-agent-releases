@@ -80,10 +80,10 @@ fn close_entry_and_rail_carry_no_beta_badge_while_stop_controls_survive() {
             "index.html still carries the retired Beta marker {marker}"
         );
     }
-    let core = web("i18n-core.js");
+    let dict = web("lang/en.json");
     assert!(
-        !core.contains("\"close.beta\":"),
-        "the close.beta key must be removed from both shipped dictionaries"
+        !dict.contains("\"close.beta\":"),
+        "the close.beta key must be removed from the English dictionary"
     );
     assert!(
         html.contains("id=\"close-rail-stop-all\""),
@@ -146,7 +146,7 @@ fn close_state_changes_reach_the_rail_without_a_transcript_reload() {
         "the needs-you question copied into the brief/model surface must be English"
     );
     assert!(
-        !runtime.contains("审批工具调用"),
+        !runtime.contains("\u{5ba1}\u{6279}\u{5de5}\u{5177}\u{8c03}\u{7528}"),
         "no Chinese runtime text may leak into the model-visible brief"
     );
     let items = src("items.rs");
@@ -157,25 +157,33 @@ fn close_state_changes_reach_the_rail_without_a_transcript_reload() {
 }
 
 #[test]
-fn close_stop_all_is_translated_in_every_shipped_locale() {
-    let en_zh = web("i18n-core.js");
+fn close_stop_all_is_translated_and_only_english_ships() {
+    let raw = web("lang/en.json");
+    let dict: serde_json::Value = serde_json::from_str(&raw).expect("en.json parses");
+    assert_eq!(dict["locale"], "en", "the only built-in dictionary is English");
+    assert_eq!(dict["fallback"], "en", "missing keys fall back to English");
     assert!(
-        en_zh.matches("\"close.rail.stopAll\":").count() >= 2,
-        "close.rail.stopAll must exist in both complete dictionaries (en + zh)"
+        dict["strings"]
+            .get("close.rail.stopAll")
+            .and_then(|v| v.as_str())
+            .is_some(),
+        "close.rail.stopAll must exist in the English dictionary"
     );
-    for file in [
-        "i18n-de.js",
-        "i18n-es.js",
-        "i18n-fr.js",
-        "i18n-ja.js",
-        "i18n-ko.js",
-        "i18n-pt.js",
-        "i18n-ru.js",
-    ] {
-        let dict = web(file);
+    assert!(
+        !raw.chars().any(|c| {
+            matches!(c,
+                '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'
+                | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}'
+                | '\u{0400}'..='\u{04ff}')
+        }),
+        "the English dictionary must not contain CJK or Cyrillic text"
+    );
+    let web_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+    for entry in std::fs::read_dir(&web_dir).expect("web dir").flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
         assert!(
-            dict.contains("\"close.rail.stopAll\":"),
-            "{file} is missing the close.rail.stopAll overlay entry"
+            !(name.starts_with("i18n-") && name.ends_with(".js")),
+            "no per-locale overlay script ships any more: {name}"
         );
     }
     assert!(

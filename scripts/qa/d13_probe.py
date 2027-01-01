@@ -71,7 +71,7 @@ def seed(path, count):
             sid = "d13-%06d" % i
             # One row in every 1,000 carries the search token, so a query has a
             # known, small hit set instead of matching everything.
-            title = ("needle 会话 %06d" % i) if i % 1000 == 0 else ("会话 %06d 的标题" % i)
+            title = ("needle session %06d" % i) if i % 1000 == 0 else ("title of session %06d" % i)
             ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(base - i))
             rows.append((sid, title, ts, ts, "other", 0, 0, "chat", "default"))
             msgs.append((sid, "user", "hello from %s" % sid, ts, 1))

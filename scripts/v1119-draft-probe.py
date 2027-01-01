@@ -48,10 +48,10 @@ class H(BaseHTTPRequestHandler):
         if not has_tool:
             # stream a little first, then stall, so the user has a real window
             # to be mid-draft when the question card arrives
-            for piece in ("我先看一眼备份。", "找到了两份。"):
+            for piece in ("Let me look at the backup first.", "Found two copies."):
                 emit({"choices": [{"delta": {"content": piece}, "finish_reason": None}]})
             time.sleep(3.0)
-            args = json.dumps({"question": "要删除哪一份备份？", "options": ["旧的那份", "全部"]}, ensure_ascii=False)
+            args = json.dumps({"question": "Which backup should be deleted?", "options": ["the older one", "both"]}, ensure_ascii=False)
             chunks = [
                 {"choices": [{"delta": {"role": "assistant", "tool_calls": [
                     {"index": 0, "id": "c1", "type": "function",
@@ -61,7 +61,7 @@ class H(BaseHTTPRequestHandler):
                 {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
             ]
         else:
-            chunks = [{"choices": [{"delta": {"content": "按你说的处理好了。[DONE]"},
+            chunks = [{"choices": [{"delta": {"content": "Done as you asked.[DONE]"},
                                     "finish_reason": "stop"}]}]
         for c in chunks:
             emit(c)

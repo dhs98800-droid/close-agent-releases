@@ -249,7 +249,7 @@ pub fn first_sentence(desc: &str) -> String {
                 }
                 break;
             }
-            '.' | '。' => {}
+            '.' | '\u{3002}' => {}
             _ => continue,
         }
         // A dot inside brackets belongs to the parenthetical, not the sentence
@@ -1022,25 +1022,25 @@ mod tests {
     #[test]
     fn unicode_tool_name_resolves_in_help() {
         let reg = registry();
-        reg.register(StubTool { name: "搜索_工具".to_string() });
+        reg.register(StubTool { name: "\u{641c}\u{7d22}_\u{5de5}\u{5177}".to_string() });
         let docs = render(&reg);
-        let out = render_help(&docs.specs, &docs.hidden, &["搜索_工具".to_string()]);
-        assert!(out.contains("## `搜索_工具`"), "{out}");
+        let out = render_help(&docs.specs, &docs.hidden, &["\u{641c}\u{7d22}_\u{5de5}\u{5177}".to_string()]);
+        assert!(out.contains("## `\u{641c}\u{7d22}_\u{5de5}\u{5177}`"), "{out}");
         assert!(out.contains("A stub tool used by the ordering test."), "{out}");
         assert!(!out.contains("No such tool"), "{out}");
     }
 
     /// Regression: `first_sentence` sliced at `byte_index + 1`, which lands
     /// inside a multi-byte terminator. A CJK full stop is 3 bytes, so any
-    /// description ending its first sentence with '。' panicked the runtime
+    /// description ending its first sentence with a CJK full stop panicked the runtime
     /// worker during `build_tools`, and every chat then failed with
     /// "runtime worker unavailable".
     #[test]
     fn first_sentence_handles_multibyte_terminator() {
-        // '。' spans bytes 32..35 here, exactly the crash in the field.
-        let desc = "bilibili \u{89c6}\u{9891}\u{4fe1}\u{606f}\u{4e0e}\u{5b57}\u{5e55}\u{6293}\u{53d6}\u{5de5}\u{5177}。\u{652f}\u{6301}\u{591a}\u{5206}P、\u{5f39}\u{5e55}\u{4e0e}\u{5408}\u{96c6}\u{89e3}\u{6790}。";
+        // the CJK full stop spans bytes 32..35 here, exactly the crash in the field.
+        let desc = "bilibili \u{89c6}\u{9891}\u{4fe1}\u{606f}\u{4e0e}\u{5b57}\u{5e55}\u{6293}\u{53d6}\u{5de5}\u{5177}\u{3002}\u{652f}\u{6301}\u{591a}\u{5206}P\u{3001}\u{5f39}\u{5e55}\u{4e0e}\u{5408}\u{96c6}\u{89e3}\u{6790}\u{3002}";
         let got = first_sentence(desc);
-        assert_eq!(got, "bilibili \u{89c6}\u{9891}\u{4fe1}\u{606f}\u{4e0e}\u{5b57}\u{5e55}\u{6293}\u{53d6}\u{5de5}\u{5177}。");
+        assert_eq!(got, "bilibili \u{89c6}\u{9891}\u{4fe1}\u{606f}\u{4e0e}\u{5b57}\u{5e55}\u{6293}\u{53d6}\u{5de5}\u{5177}\u{3002}");
         // Must not panic and must stay valid UTF-8.
         assert!(std::str::from_utf8(got.as_bytes()).is_ok());
 
@@ -1126,7 +1126,7 @@ mod tests {
                 .trim_end()
                 .chars()
                 .next_back()
-                .map(|c| matches!(c, '.' | '。' | '!' | '?' | ')' | '`'))
+                .map(|c| matches!(c, '.' | '\u{3002}' | '!' | '?' | ')' | '`'))
                 .unwrap_or(false);
             assert!(
                 ends_ok,

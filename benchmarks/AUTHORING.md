@@ -12,9 +12,8 @@ it stays within its reviewed wall-clock budget (performance).
   conversation fold, long-session browser, tool-history browser, user text,
   terminal I/O, agent continuation, active-stream reconnect, web startup,
   historical image, rightbar drag).
-- Each directory owns `bench.py`, `README.md`, `README.zh.md` and
-  `README.i18n.yaml`. `bench.py` exposes `run(ctx)` and returns capability,
-  samples and metrics.
+- Each directory owns `bench.py` and `README.md`. `bench.py` exposes `run(ctx)`
+  and returns capability, samples and metrics.
 - `support/harness.py` launches the real `close` CLI and `close-gui` server
   against a private temporary `CLOSE_CODE_HOME` / `CLOSE_CODE_DATA_DIR` and
   synthesizes fixed session corpora (no recorded user data, no network).

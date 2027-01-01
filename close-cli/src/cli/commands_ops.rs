@@ -25,6 +25,7 @@ pub(super) fn ask(task: &str, args: &AskArgs<'_>) -> anyhow::Result<()> {
         || args.session.is_some()
         || args.permission_mode.is_some()
         || args.approval_policy.is_some()
+        || args.worktree.is_some()
         || !args.add_dirs.is_empty();
 
     // v2.2: when a kernel process launched this CLI as a front end
@@ -147,6 +148,7 @@ pub(super) fn ask(task: &str, args: &AskArgs<'_>) -> anyhow::Result<()> {
         intercept: intercept_override,
         add_dirs,
         output_schema: output_schema.clone(),
+        worktree: args.worktree.map(str::trim).filter(|s| !s.is_empty()).map(String::from),
         ..Default::default()
     };
 
@@ -223,6 +225,19 @@ pub(super) fn ask(task: &str, args: &AskArgs<'_>) -> anyhow::Result<()> {
     println!("--------------------------------------");
     let display = format_tool_result(&outcome.answer);
     println!("Answer: {}", display);
+    // v5.3.1: the turn ran inside a session worktree. The report tells the
+    // user where the work is and what it changed; the worktree stays on disk
+    // and nothing was merged.
+    if let Some(report) = &result.worktree {
+        let st = style::Style::detect();
+        println!(
+            "{}",
+            st.note(&format!(
+                "worktree: {} on branch '{}' ({} files changed, +{}-{}) - the worktree stays on disk, nothing was merged",
+                report.path, report.branch, report.files, report.insertions, report.deletions
+            ))
+        );
+    }
     let st = style::Style::detect();
     print!("{}", st.note(&turn_metrics_line(outcome)));
     if args.trace {
@@ -1651,7 +1666,7 @@ pub(super) fn providers() -> anyhow::Result<()> {
             mark,
             p.id.clone(),
             format!("{:?}", p.kind),
-            st.dim(&p.base_url),
+            st.dim(&close_core::secret_mask::mask(&p.base_url)),
         ]);
     }
     for p in &cfg.profiles {
@@ -1666,7 +1681,7 @@ pub(super) fn providers() -> anyhow::Result<()> {
             close_core::providers::ApiWire::from_profile(p)
                 .as_str()
                 .to_string(),
-            st.dim(&p.base_url),
+            st.dim(&close_core::secret_mask::mask(&p.base_url)),
         ]);
     }
     print!(
@@ -1740,7 +1755,7 @@ pub(super) fn models_list() -> anyhow::Result<()> {
             yes_no(p.vision),
             yes_no(p.video),
             yes_no(p.audio),
-            st.dim(&p.base_url),
+            st.dim(&close_core::secret_mask::mask(&p.base_url)),
         ]);
     }
     print!(
@@ -2353,6 +2368,210 @@ pub(super) fn running_app() -> anyhow::Result<AppHandle> {
         token,
         client,
     })
+}
+
+// ---- v5.3.1: user-visible git worktrees -----------------------------------
+
+/// One worktree entry, as `close worktree list --json` prints it.
+fn worktree_entry_json(
+    repo: &std::path::Path,
+    info: &close_core::worktree::WorktreeInfo,
+    in_pool: bool,
+) -> serde_json::Value {
+    serde_json::json!({
+        "path": info.path.to_string_lossy(),
+        "head": info.head,
+        "branch": info.branch,
+        "detached": info.detached,
+        "bare": info.bare,
+        "locked": info.locked,
+        "prunable": info.prunable,
+        "pool": in_pool,
+        "repo": repo.to_string_lossy(),
+    })
+}
+
+/// Whether a worktree path belongs to the repository's Close pool
+/// (`.agents/worktrees/`).
+fn worktree_in_pool(repo: &std::path::Path, path: &std::path::Path) -> bool {
+    let root = close_core::session_worktree::pool_root(repo);
+    // git reports the RESOLVED path, and on macOS /var is a symlink to
+    // /private/var - canonicalize the pool root (and the candidate) or every
+    // pool entry would look foreign.
+    let root = root.canonicalize().unwrap_or(root);
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let norm = canonical.to_string_lossy().replace('\\', "/");
+    let root_norm = root.to_string_lossy().replace('\\', "/");
+    norm == root_norm || norm.starts_with(&format!("{root_norm}/"))
+}
+
+/// Resolve the repository for a `--dir` argument.
+fn worktree_repo(dir: &str) -> anyhow::Result<std::path::PathBuf> {
+    close_core::worktree::repo_root(std::path::Path::new(dir)).ok_or_else(|| {
+        anyhow::anyhow!("--dir {dir}: no git repository found")
+    })
+}
+
+/// The pool path of a named worktree.
+fn worktree_pool_path(
+    repo: &std::path::Path,
+    name: &str,
+) -> anyhow::Result<std::path::PathBuf> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') || trimmed == "." || trimmed == ".." {
+        anyhow::bail!("--worktree-name '{trimmed}': a plain name is required (it becomes a directory in the pool)");
+    }
+    Ok(close_core::session_worktree::pool_root(repo).join(trimmed))
+}
+
+/// v5.3.1: `close worktree` - list, create, inspect and remove the
+/// user-visible git worktrees. Creating one never touches the main checkout;
+/// removing one is refused while git still sees unmerged work, unless
+/// --force says otherwise. Nothing here ever merges.
+pub(super) fn cmd_worktree(action: WorktreeAction) -> anyhow::Result<()> {
+    match action {
+        WorktreeAction::List { dir, json } => {
+            let repo = worktree_repo(&dir)?;
+            let list = close_core::worktree::list(&repo)?;
+            if json {
+                let entries: Vec<serde_json::Value> = list
+                    .iter()
+                    .map(|info| worktree_entry_json(&repo, info, worktree_in_pool(&repo, &info.path)))
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&entries)?);
+                return Ok(());
+            }
+            let s = style::Style::detect();
+            if list.is_empty() {
+                println!("(no worktrees; the repository has only its main checkout)");
+                return Ok(());
+            }
+            for info in &list {
+                let tag = if worktree_in_pool(&repo, &info.path) { " [close pool]" } else { "" };
+                let branch = info.branch.clone().unwrap_or_else(|| "(detached)".to_string());
+                println!("{}  {}{}", info.path.display(), branch, tag);
+            }
+            Ok(())
+        }
+        WorktreeAction::New {
+            name,
+            branch,
+            base_ref,
+            dir,
+            json,
+        } => {
+            let repo = worktree_repo(&dir)?;
+            let name = name.trim().to_string();
+            if name.is_empty() {
+                anyhow::bail!("--name is required (it becomes the directory name and the branch suffix)");
+            }
+            let path = worktree_pool_path(&repo, &name)?;
+            let branch = branch
+                .map(|b| b.trim().to_string())
+                .filter(|b| !b.is_empty())
+                .unwrap_or_else(|| close_core::worktree::branch_name(&name));
+            let base_ref = base_ref
+                .map(|b| b.trim().to_string())
+                .filter(|b| !b.is_empty())
+                .unwrap_or_else(|| "HEAD".to_string());
+            let reused = path.exists();
+            // One implementation for every front end: the core enter path
+            // enforces the pool containment, reuses an existing worktree of
+            // THIS repository, refuses a foreign directory and keeps the pool
+            // out of `git status` via .git/info/exclude.
+            let entered = close_core::session_worktree::enter(
+                &format!("cli-worktree-{}", std::process::id()),
+                &repo,
+                &name,
+                &branch,
+                &base_ref,
+            )
+            .map_err(|e| anyhow::anyhow!("could not create the worktree: {e}"))?;
+            let path = entered.path;
+            let branch = entered.branch;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "name": name,
+                        "path": path.to_string_lossy(),
+                        "branch": branch,
+                        "base_ref": base_ref,
+                        "reused": reused,
+                        "repo": repo.to_string_lossy(),
+                    }))?
+                );
+                return Ok(());
+            }
+            let s = style::Style::detect();
+            let verb = if reused { "reused worktree" } else { "created worktree" };
+            println!("{}", s.status(style::SYM_OK, style::Color::Ok, &verb));
+            println!("{}", s.note(&format!("path: {}", path.display())));
+            println!("{}", s.note(&format!("branch: {branch}")));
+            println!("{}", s.note("hint: close ask --worktree <name> \"...\" runs a turn inside it"));
+            Ok(())
+        }
+        WorktreeAction::Status { name, dir, json } => {
+            let repo = worktree_repo(&dir)?;
+            let path = worktree_pool_path(&repo, &name)?;
+            if !path.exists() {
+                anyhow::bail!("no worktree named '{}' in the pool; create one with `close worktree new --name {}`", name.trim(), name.trim());
+            }
+            let diff = close_core::worktree::diff_summary(&repo, &path)
+                .map_err(|e| anyhow::anyhow!("could not compare the worktree: {e}"))?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "name": name.trim(),
+                        "path": path.to_string_lossy(),
+                        "files": diff.files,
+                        "insertions": diff.insertions,
+                        "deletions": diff.deletions,
+                        "binary_files": diff.binary_files,
+                    }))?
+                );
+                return Ok(());
+            }
+            let s = style::Style::detect();
+            println!("{}", s.note(&format!("path: {}", path.display())));
+            println!(
+                "{}",
+                s.note(&format!(
+                    "changed: {} files, +{}-{} ({} binary)",
+                    diff.files, diff.insertions, diff.deletions, diff.binary_files
+                ))
+            );
+            Ok(())
+        }
+        WorktreeAction::Remove {
+            name,
+            force,
+            dir,
+            json,
+        } => {
+            let repo = worktree_repo(&dir)?;
+            let path = worktree_pool_path(&repo, &name)?;
+            if !path.exists() {
+                anyhow::bail!("no worktree named '{}' in the pool", name.trim());
+            }
+            close_core::worktree::remove(&repo, &path, force)
+                .map_err(|e| anyhow::anyhow!("could not remove the worktree: {e}"))?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "removed": path.to_string_lossy(),
+                        "forced": force,
+                    }))?
+                );
+                return Ok(());
+            }
+            let s = style::Style::detect();
+            println!("{}", s.status(style::SYM_OK, style::Color::Ok, &format!("removed worktree {}", path.display())));
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]

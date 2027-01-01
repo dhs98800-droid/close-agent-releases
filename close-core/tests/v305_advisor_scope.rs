@@ -6,7 +6,7 @@
 //!      `sessions.profile` column) while the advisor was GLOBAL
 //!      (`[advisor].profile`). Switching conversations moved the worker and
 //!      left the advisor where it was - in the worst case the advisor was the
-//!      worker. The user's words were「设一次，所有对话都一样」.
+//!      worker. The user's words were: set it once, every conversation is the same.
 //!
 //!   2. THE GUARD. `advisor::from_config` compared a profile NAME with a
 //!      provider id ("profile:big"), so the equality never fired in the GUI:

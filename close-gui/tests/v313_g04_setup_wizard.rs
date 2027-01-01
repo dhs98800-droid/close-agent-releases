@@ -433,26 +433,16 @@ fn web(name: &str) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("cannot read {}: {e}", p.display()))
 }
 
-fn dict_keys(app: &str, lang: &str) -> std::collections::BTreeSet<String> {
-    let header = format!("  {lang}: {{");
-    let mut lines = app.lines();
-    assert!(lines.any(|l| l == header), "app-core.js lost its {lang} dictionary");
-    let mut keys = std::collections::BTreeSet::new();
-    for line in lines {
-        let t = line.trim();
-        if t == "}," || t == "}" {
-            break;
-        }
-        if !t.starts_with('"') {
-            continue;
-        }
-        let Some(close) = t[1..].find('"').map(|i| i + 1) else { continue };
-        if !t[close + 1..].trim_start().starts_with(':') {
-            continue;
-        }
-        keys.insert(t[1..close].to_string());
-    }
-    keys
+fn dict_keys(_app: &str, _lang: &str) -> std::collections::BTreeSet<String> {
+    // v5.3.1: one built-in dictionary, web/lang/en.json (schema v1).
+    let raw = web("lang/en.json");
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("lang/en.json parses");
+    parsed["strings"]
+        .as_object()
+        .expect("strings object")
+        .keys()
+        .cloned()
+        .collect()
 }
 
 fn literal_t_keys(src: &str) -> Vec<String> {
@@ -551,7 +541,6 @@ async fn the_shipped_wizard_is_three_steps_bilingual_and_not_full_by_default() {
     let app = close_gui::server::app_js_source();
     let wizard = web("wizard.js");
     let en = dict_keys(&app, "en");
-    let zh = dict_keys(&app, "zh");
 
     for marker in [
         "id=\"wizard-step-1\"",
@@ -597,8 +586,7 @@ async fn the_shipped_wizard_is_three_steps_bilingual_and_not_full_by_default() {
 
     let mut checked = 0usize;
     for key in literal_t_keys(&wizard) {
-        assert!(en.contains(&key), "wizard.js t(\"{key}\") missing from EN");
-        assert!(zh.contains(&key), "wizard.js t(\"{key}\") missing from ZH");
+        assert!(en.contains(&key), "wizard.js t(\"{key}\") missing from the English dictionary");
         checked += 1;
     }
     assert!(checked > 40, "the wizard key sweep must see its real calls, saw {checked}");

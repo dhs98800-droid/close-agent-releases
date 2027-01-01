@@ -226,17 +226,17 @@ var STR = {
   },
   zh: {
     "close.rail.progress": "{done}/{total}",
-    "close.task.planned": "已计划", "close.task.queued": "排队",
-    "close.task.running": "执行中", "close.task.reviewing": "复核中",
-    "close.task.needs_you": "待你决定", "close.task.done": "已完成",
-    "close.task.stopped": "已停止",
-    "close.goal": "目标", "close.no.goal": "尚未填写目标",
-    "close.tasks": "任务", "close.no.tasks": "还没有任务",
-    "close.rail.needs": "需要你（{n}）", "close.rail.brief": "事项简报",
-    "close.rail.empty": "空", "close.rail.stopAll": "停止所有运行中的任务",
-    "close.stop.task": "停止", "close.task.result": "结果",
-    "close.open.session": "打开会话", "close.failed": "操作失败",
-    "close.composer": "说出目标", "input.placeholder": "输入消息"
+    "close.task.planned": "\u5df2\u8ba1\u5212", "close.task.queued": "\u6392\u961f",
+    "close.task.running": "\u6267\u884c\u4e2d", "close.task.reviewing": "\u590d\u6838\u4e2d",
+    "close.task.needs_you": "\u5f85\u4f60\u51b3\u5b9a", "close.task.done": "\u5df2\u5b8c\u6210",
+    "close.task.stopped": "\u5df2\u505c\u6b62",
+    "close.goal": "\u76ee\u6807", "close.no.goal": "\u5c1a\u672a\u586b\u5199\u76ee\u6807",
+    "close.tasks": "\u4efb\u52a1", "close.no.tasks": "\u8fd8\u6ca1\u6709\u4efb\u52a1",
+    "close.rail.needs": "\u9700\u8981\u4f60\uff08{n}\uff09", "close.rail.brief": "\u4e8b\u9879\u7b80\u62a5",
+    "close.rail.empty": "\u7a7a", "close.rail.stopAll": "\u505c\u6b62\u6240\u6709\u8fd0\u884c\u4e2d\u7684\u4efb\u52a1",
+    "close.stop.task": "\u505c\u6b62", "close.task.result": "\u7ed3\u679c",
+    "close.open.session": "\u6253\u5f00\u4f1a\u8bdd", "close.failed": "\u64cd\u4f5c\u5931\u8d25",
+    "close.composer": "\u8bf4\u51fa\u76ee\u6807", "input.placeholder": "\u8f93\u5165\u6d88\u606f"
   }
 };
 function t(key, vars) {
@@ -410,11 +410,11 @@ flushTimers(1000);
 // Language switch repaints the body labels and control titles immediately.
 LANG = "zh";
 window.CloseRail.relang();
-check(doc.getElementById("close-rail-stop-all").title === "停止所有运行中的任务",
+check(doc.getElementById("close-rail-stop-all").title === "\u505c\u6b62\u6240\u6709\u8fd0\u884c\u4e2d\u7684\u4efb\u52a1",
   "stop-all title follows the UI language");
 var zhPill = rows()[0].querySelector(".close-pill");
-check(zhPill && zhPill.textContent === "已完成", "task pills follow the UI language");
-check(bodyEl.querySelector(".close-rail-label").textContent === "目标",
+check(zhPill && zhPill.textContent === "\u5df2\u5b8c\u6210", "task pills follow the UI language");
+check(bodyEl.querySelector(".close-rail-label").textContent === "\u76ee\u6807",
   "block labels follow the UI language");
 
 print(fails.length === 0 ? "PASS" : ("FAIL:" + fails.join(" | ")));

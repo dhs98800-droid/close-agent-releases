@@ -3,10 +3,10 @@
 //!
 //! Two halves:
 //!
-//! 1. **可失败** — the real binary, a bad input, a non-zero exit and a readable
+//! 1. **Fallible** — the real binary, a bad input, a non-zero exit and a readable
 //!    error. A verb that prints a friendly line and exits 0 on a missing
 //!    session is worse than a missing verb: scripts believe it.
-//! 2. **对等** — every GUI `/api/*` route is either paired with a CLI verb or
+//! 2. **Parity** — every GUI `/api/*` route is either paired with a CLI verb or
 //!    listed as GUI-only with a reason. A new route that is in neither list
 //!    turns this test red, which is the only way the two surfaces stay in
 //!    step without a human remembering to check.
@@ -133,8 +133,8 @@ fn the_previously_untested_verbs_either_answer_or_explain() {
             assert!(
                 out.to_lowercase().contains("error")
                     || out.to_lowercase().contains("fail")
-                    || out.contains("不再")
-                    || out.contains("没有")
+                    || out.contains("\u{4e0d}\u{518d}")
+                    || out.contains("\u{6ca1}\u{6709}")
                     || out.to_lowercase().contains("cannot")
                     || out.to_lowercase().contains("unknown"),
                 "`close {}` failed with an unreadable message: {out}",
@@ -146,6 +146,14 @@ fn the_previously_untested_verbs_either_answer_or_explain() {
 
 /// GUI route -> the CLI verb that covers the same capability.
 const PAIRS: &[(&str, &str)] = &[
+    // v5.3.1: the GUI dictionary endpoints share the same store and schema as
+    // the `close lang` family (and the TUI /language command).
+    ("/api/i18n/status", "lang"),
+    ("/api/i18n/bootstrap", "lang"),
+    ("/api/i18n/export", "lang"),
+    ("/api/i18n/import", "lang"),
+    ("/api/i18n/activate", "lang"),
+    ("/api/i18n/reset", "lang"),
     ("/api/sessions", "session"),
     ("/api/session", "session"),
     ("/api/history", "session"),
@@ -182,6 +190,9 @@ const PAIRS: &[(&str, &str)] = &[
     ("/api/undo", "undo"),
     ("/api/advisor", "advisor"),
     ("/api/close", "close"),
+    // v5.3.1: the session's user-visible git worktree - `close worktree`,
+    // `close ask --worktree` and `close session new --worktree`.
+    ("/api/worktree", "worktree"),
     // v5.1.0: Atelier mission view — `close mission list/show/read/events/promotions`.
     ("/api/atelier/missions", "mission"),
     ("/api/atelier/mission", "mission"),
@@ -267,6 +278,18 @@ const GUI_ONLY: &[(&str, &str)] = &[
          (backup_path, with backup_status and undoable) and `close undo <task>` \
          restores from it, so a second verb would only re-read the same bytes",
     ),
+    // v5.3.1: sub-agent handles live in the RUNNING process's memory. A GUI
+    // route can reach this process's children; a separate `close` CLI process
+    // has its own empty registry, so a CLI verb would only ever answer "no
+    // child". The terminal's equivalent entry is the SAME four model tools
+    // (list_agents / send_message / wait_agent / interrupt_agent), which run
+    // inside whichever process the agent (CLI, TUI or GUI) is in.
+    (
+        "/api/agents",
+        "process-local sub-agent handles: the same four tools (list_agents, \
+         send_message, wait_agent, interrupt_agent) are on the CLI and TUI \
+         model surface in the process that owns the children",
+    ),
 ];
 
 fn routes_in_server() -> Vec<String> {
@@ -345,8 +368,9 @@ fn every_pair_exists_on_both_sides() {
 
 /// v3.0.3 F1: `close settings set max_turn_secs 0` then `show` must read 0, and
 /// the bad values must be REFUSED with a sentence — never clamped.
+/// v5.3.1: the old 24-hour cap is gone; values above it are accepted as written.
 #[test]
-fn max_turn_secs_round_trips_and_refuses_value_that_would_be_truncated() {
+fn max_turn_secs_round_trips_and_refuses_bad_values() {
     let dir = std::env::temp_dir().join(format!("close-cli-turn-cap-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).ok();
@@ -377,11 +401,22 @@ fn max_turn_secs_round_trips_and_refuses_value_that_would_be_truncated() {
     assert!(set.status.success(), "set 3600 failed: {}", stderr(&set));
     assert_eq!(show()["max-turn-secs"].as_str(), Some("3600s"));
 
+    // v5.3.1: no upper bound - values above the old 24-hour cap are accepted
+    // and round-trip exactly as written.
+    for secs in ["86401", "604800", "31536000"] {
+        let set = run_in(&["settings", "set", "max_turn_secs", secs]);
+        assert!(set.status.success(), "set {secs} failed: {}", stderr(&set));
+        assert_eq!(show()["max-turn-secs"].as_str(), Some(format!("{secs}s").as_str()));
+    }
+
+    // Back to a finite ceiling for the refusal cases.
+    let set = run_in(&["settings", "set", "max_turn_secs", "3600"]);
+    assert!(set.status.success(), "set 3600 failed: {}", stderr(&set));
+
     // Each refusal names the rule and leaves the stored value alone.
     for (bad, needle) in [
         ("-5", "negative"),
         ("abc", "whole number"),
-        ("86401", "24 hours"),
     ] {
         // A leading "-5" is read as a flag by clap, which refuses it too; the
         // "--" form is what reaches the value parser, so that is the case that

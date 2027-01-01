@@ -84,8 +84,8 @@ fn the_marker_may_be_padded_or_full_width() {
         "[ DONE ]",
         "[D O N E]",
         "[DONE].",
-        "［DONE］",
-        "【DONE】",
+        "\u{ff3b}DONE\u{ff3d}",
+        "\u{3010}DONE\u{3011}",
         "summary line\n\n[DONE]\n\n",
     ] {
         assert_eq!(

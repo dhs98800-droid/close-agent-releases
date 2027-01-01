@@ -11,17 +11,21 @@ Every file write goes through a journal you can revert, every tool call is recor
 ## Install and first launch
 
 ### macOS
-1. Open `Close-Agent-<ver>-macOS-arm64.dmg` and drag **Close Agent** into `/Applications`.
+1. Open `Close-Agent-<ver>-macos-aarch64.dmg` and drag **Close Agent** into `/Applications`.
 2. The build is ad-hoc signed and not notarized, so Gatekeeper may block the first open. Use **System Settings → Privacy & Security → Open Anyway**, or run:
    ```bash
    xattr -dr com.apple.quarantine "/Applications/Close Agent.app"
    ```
 3. On first access to the OS keychain, allow the access prompt. Reinstalling changes the signature, so macOS asks again — that is expected with ad-hoc signing; it is not a failure.
 
+### Linux
+1. Use `Close-Agent-<ver>-linux-x86_64.tar.gz` or `Close-Agent-<ver>-linux-aarch64.tar.gz` (each also ships as a `.deb`) and run the bundled `install.sh`; the `.deb` installs with `dpkg -i`.
+2. These packages are the CLI/TUI (`close` and `close-mcp`); there is no Linux desktop app bundle.
+3. `linux-x86_64` and `linux-aarch64` are `verified = false` in `build/targets.toml` — built and published, not declared verified. Building them from source needs `--allow-unverified` (see [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md)).
+
 ### Windows
-1. Run `Close-Agent-<ver>-Setup.exe`.
-2. Public builds are Authenticode-signed with a self-signed certificate, so SmartScreen may warn on other machines; choose **More info → Run anyway**.
-3. Launch **Close Agent** from the Start Menu.
+1. Unzip `Close-Agent-<ver>-windows-x86_64.zip` and run `install.ps1` in PowerShell: it copies `close.exe` and `close-mcp.exe` to a per-user folder and adds it to PATH.
+2. This package is the CLI/TUI; the desktop GUI is an optional front end and is not bundled.
 
 ### From source
 Read [BUILD.md](./BUILD.md) first: it lists the runtime payloads you must provide in `build/runtime-manifest.toml`.
@@ -64,7 +68,7 @@ Requires Rust stable and Tauri CLI 2 (`cargo install tauri-cli --version "^2"`).
 - Cancel/steer and Stop are available in GUI, TUI and CLI; `close undo` reverts file changes.
 
 ### Tools
-`close tools` lists the shared registry the agent can call: **79 model-visible tools** in the GUI = **61 model-facing built-in tools** + **18 host-surface tools** (`HOST_SURFACE_TOOLS`: `recall`, `memory_write`/`memory_search`/`memory_list`/`memory_delete`, `fork_agent`/`delegate_external_agent`, Close orchestration `close_plan`/`close_dispatch`/`close_status`/`close_stop`, `bg_start`/`bg_read`/`bg_append`/`bg_stop`/`bg_list`, `lsp_bridge`, `mcp_bridge`). In CLI runs the GUI-only visualization/drawing/panel tools (`present`, `generate_image`, `workspace_open`/`workspace_act`/`workspace_read`, `show_image`, `screenshot`) are hidden from the model (override with `[tools] cli_gui_tools = "show"`). **84 built-in names are registered**: 61 exposed, 23 hidden — 4 legacy aliases are re-routed to their exposed replacement and 19 retired implementations stay callable for old transcripts (read_media is capability-gated and injected only when the model declares video/audio input). Configured MCP/plugin tools join the shared registry dynamically. Run `close tools --all` or call `tool_help` for full schemas. Built-in families:
+`close tools` lists the shared registry the agent can call: **86 model-visible tools** in the GUI = **68 model-facing built-in tools** + **18 host-surface tools** (`HOST_SURFACE_TOOLS`: `recall`, `memory_write`/`memory_search`/`memory_list`/`memory_delete`, `fork_agent`/`delegate_external_agent`, Close orchestration `close_plan`/`close_dispatch`/`close_status`/`close_stop`, `bg_start`/`bg_read`/`bg_append`/`bg_stop`/`bg_list`, `lsp_bridge`, `mcp_bridge`). In CLI runs the GUI-only visualization/drawing/panel tools (`present`, `generate_image`, `workspace_open`/`workspace_act`/`workspace_read`, `show_image`, `screenshot`) are hidden from the model (override with `[tools] cli_gui_tools = "show"`). **91 built-in names are registered**: 68 exposed, 23 hidden — 4 legacy aliases are re-routed to their exposed replacement and 19 retired implementations stay callable for old transcripts (read_media is capability-gated and injected only when the model declares video/audio input). Configured MCP/plugin tools join the shared registry dynamically. Run `close tools --all` or call `tool_help` for full schemas. Built-in families:
 
 | Family | Tools |
 |---|---|
@@ -109,7 +113,7 @@ Six tabs: **Browser**, **Files**, **Canvas**, **Side chat**, **Terminal · Revie
 - Permission allow/deny prefix rules, a permanent safety allowlist (`close allowlist list|add|remove`), outbound network modes `off` / `log` (default) / `strict` with an allowlist, and absolute protection for Close Agent's own data directories.
 
 ### Self-Evolving Tools
-`self_evolve` can author and persist new tools at runtime under `~/.close-code/tools/`; they survive GUI/CLI restarts and load into the same registry as built-ins. It is one of the 84 registered built-ins outside the 61-tool built-in model-facing surface.
+`self_evolve` can author and persist new tools at runtime under `~/.close-code/tools/`; they survive GUI/CLI restarts and load into the same registry as built-ins. It is one of the 91 registered built-ins outside the 68-tool built-in model-facing surface.
 
 ### MCP, skills, plugins and LSP
 - **MCP client**: declare servers in `~/.close-code/mcp.json` (conventional `mcpServers`; stdio `command`/`args` or SSE/streamable `url`). Tools appear as `mcp__<server>__<tool>`; `close mcp list` reports status and a failing server is skipped, never fatal. Servers are configured locally in that file; `close mcp serve|list` are the available commands.
@@ -120,7 +124,7 @@ Six tabs: **Browser**, **Files**, **Canvas**, **Side chat**, **Terminal · Revie
 
 ### Shared tool surface
 `close tools` prints the complete shared registry the agent can call:
-**79 model-visible tools** (GUI) — the 61 built-in model-facing tools plus 18
+**86 model-visible tools** (GUI) — the 68 built-in model-facing tools plus 18
 host-surface tools (`recall`, `memory_*`, `fork_agent`/`delegate_external_agent`,
 Close orchestration, `bg_*`, bridge tools) — together with any configured
 MCP/WASM plugin tools. It is the same registration path the desktop app,
@@ -128,8 +132,8 @@ MCP/WASM plugin tools. It is the same registration path the desktop app,
 each.
 
 The live embedded manual (also returned by `tool_help`) documents every tool's
-parameters, behavior and pitfalls, including the complete table of the 84
-registered built-in names (61 built-in model-facing; 18 host-surface tools; 79
+parameters, behavior and pitfalls, including the complete table of the 91
+registered built-in names (68 built-in model-facing; 18 host-surface tools; 86
 total model-visible in the shared registry; 4 legacy aliases + 19 retired
 implementations remain callable).
 
@@ -140,7 +144,7 @@ implementations remain callable).
 - **Permission presets and project trust**: `close permission show|catalog|use`, `close trust list|show|set|clear`, and the Safety settings panel.
 - **Apps and protocols**: `close serve` (local TCP daemon, close-app-server protocol 1.2 with `serve.db` queue), `close sdk` (stdio JSON-RPC + TS/Python SDK), `close acp`, `close web` (loopback/trusted-host web UI), `close auth status|set` (local credential references), `close office convert|render|recalculate`, and hidden maintenance entries `close hooks|im|subagents`.
 - **Session event log**: append-only `session_events` with checkpoints, telemetry, replay, recovery and fork; CLI `close session log|telemetry|replay|recover|deliverables`; GUI session-log drawer.
-- **Deliverables and documents**: `present`, `document_*` tools, deliverables SSE + `close session deliverables`, and the office CLI; see [docs/CHANGELOG-4.0.0.md](./docs/CHANGELOG-4.0.0.md).
+- **Deliverables and documents**: `present`, `document_*` tools, deliverables SSE + `close session deliverables`, and the office CLI.
 
 ### Updates
 `close update check|install|sign` with an Ed25519-signed `latest.json` manifest (manifest signature plus sha256/size checked; the installers themselves are ad-hoc/self-signed), whole-directory swap and automatic rollback. The authoritative release repository is `dhs98800-droid/close-agent-releases` (`close settings set update-source dhs98800-droid/close-agent-releases`, or configure an https `latest.json` URL) and the trusted signing public key lives in **Settings → General**. Unsigned or invalid manifests are refused. The macOS build produces the updater's `app-bundle-zip` next to the `.dmg`; Linux and Windows ship standalone `close` CLI executables as `executable` update units (`scripts/build-cross-cli.sh`), per `docs/release-format.toml` `[update_assets]`. The manual installers (DMG, NSIS `.exe`) are never update units; which update units a given release actually produced is listed in that release's notes and in its `latest.json`.
@@ -151,7 +155,7 @@ Every mutating tool goes through ONE policy layer (`close-core/src/sandbox/` + `
 
 ## Known limitations and roadmap
 
-Known gaps in 5.1.x stay listed here — they are not hidden, and they are not the
+Known gaps in 5.3.x stay listed here — they are not hidden, and they are not the
 front-page pitch. Items labelled **roadmap** are tracked for upcoming releases;
 those also labelled **good first issue** are scoped for new contributors:
 
@@ -165,12 +169,12 @@ those also labelled **good first issue** are scoped for new contributors:
 - **Documents**: LibreOffice/poppler external renderers were not installed on the build machine, so only the typed `OFFICE_UNAVAILABLE` path was verified; the built-in preview is HTML/text (ASCII preview font; CJK is placeholder glyphs).
 - **`run_code`** runs each call in a fresh JS context; variables/functions do not persist between calls.
 - **One-shot `close ask`** exits after its turn, so `bg_*` jobs do not survive across processes (GUI/TUI are long-lived). All automation flags are available: `--json`, `--output-schema`, `-C/--cd`, `--sandbox`, `--profile`, `--permission-mode`, `--approval-policy`, `--add-dir`, `--session-id`.
-- **TUI command surface** has 33 slash commands with Tab completion and `/help <command>`; it remains compact and is not remappable.
+- **TUI command surface** has 44 slash commands with Tab completion and `/help <command>`; it remains compact and is not remappable.
 - **Kernel sandbox boundaries**: Windows ACL enforcement is reported as `partial` (hard-link, unconfined-read and AppContainer-ACL limits) and Landlock ABI 1–2 is `partial`; Linux without bwrap/Landlock, macOS without `sandbox-exec` or Windows without the runner fail closed. PTY support in `unified_exec` is limited to the opt-in `platform-native` feature + Unix builds. — **roadmap** · **good first issue**: Landlock ABI 3+ and Windows ACL `full` enforcement.
 - **No native desktop notifications / tray badges**; sounds and in-app chips exist.
 - **Legacy Close mode**: the old Close conversation mode is disabled in the GUI; its CLI shims (`close close`, `close item`) remain for compatibility and are superseded by Atelier. Atelier parallelism covers concurrent Artisan turns only; verification, Inspector, repair and landing run deterministically after join, and two driver processes driving one mission concurrently are unsupported. — **roadmap**: isolated worktrees per writable contract.
-- **Update signing and installers**: macOS builds are ad-hoc signed (not notarized), Windows builds use a self-signed certificate; distribution trust still relies on the configured manifest signing key. The macOS `app-bundle-zip` update asset is produced beside the DMG; the Linux and Windows update units are standalone CLI executables, and the manual installers stay manual. — **roadmap** · **good first issue**: notarized macOS builds and a real Windows code-signing certificate.
-- **Linux / Windows-ARM targets remain `verified = false`**: `linux-x86_64`, `linux-aarch64` and `windows-aarch64` are `verified = false` in `build/targets.toml`; a Linux x86_64 archive was built for 5.3.0 but not end-to-end verified, and building these targets from source needs `--allow-unverified` (see [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md)) — **roadmap** · **good first issue**: complete real end-to-end builds and smoke tests, then mark the targets verified.
+- **Update signing and installers**: macOS builds are ad-hoc signed (not notarized); the Windows CLI package is unsigned; distribution trust still relies on the configured manifest signing key. The macOS `app-bundle-zip` update asset is produced beside the DMG; the Linux and Windows update units are standalone CLI executables per `docs/release-format.toml` `[update_assets]`, and the manual packages stay manual. — **roadmap** · **good first issue**: notarized macOS builds and a real Windows code-signing certificate.
+- **Linux / Windows-ARM targets remain `verified = false`**: `linux-x86_64`, `linux-aarch64` and `windows-aarch64` are `verified = false` in `build/targets.toml`; Linux x86_64 and aarch64 packages were built for 5.3.1 (aarch64 also smoke-tested on an Ubuntu aarch64 machine) but the targets are not declared verified, and building these targets from source needs `--allow-unverified` (see [docs/PLATFORM-PORTS.md](./docs/PLATFORM-PORTS.md)) — **roadmap** · **good first issue**: complete real end-to-end builds and smoke tests, then mark the targets verified.
 
 See [docs/CAPABILITY-MATRIX.md](./docs/CAPABILITY-MATRIX.md) for the capability-by-capability status table and the review roadmap.
 
@@ -261,6 +265,7 @@ Run `close <command> --help` for exact flags. Common commands:
 - [docs/v3/INSTALL.md](./docs/v3/INSTALL.md) — install, keychain prompts, uninstall/rollback, known limits
 - [BUILD.md](./BUILD.md) — build prerequisites and runtime manifest
 - [docs/CLI-GUI-PARITY-5.1.1.md](./docs/CLI-GUI-PARITY-5.1.1.md) — Atelier CLI/GUI parity matrix (mission create/DAG/evidence/budget/deliverables/approve/settings)
+- [CHANGELOG-5.3.1.md](./docs/CHANGELOG-5.3.1.md) — 5.3.1: Linux terminal and sandbox fixes, legacy review defects, no 24-hour turn ceiling, Cruise Mode with pause/resume and configurable guardrails, English-only tree with a replaceable dictionary interface, eight local-first features (MCP disclosure budget, tool-output archive, approval memory, credential masking, cross-session references, git worktrees, sub-agent control, TUI drafts), cross-platform build scripts and an app-chat split
 - [CHANGELOG-5.3.0.md](./docs/CHANGELOG-5.3.0.md) — 5.3.0: prompt charters simplified to principles with paper basis and pure ASCII model-visible text, conversation history kept across model switches with a fully synced terminal status bar, persisted sandbox tier, two-form task list with fold-follow and one-key Atelier stop, formula-driven Atelier GUI redesign with mission stop/pause/resume, polished terminal front end and CLI/TUI-GUI parity
 - [CHANGELOG-5.2.2.md](./docs/CHANGELOG-5.2.2.md) — 5.2.2: model edit sheet no longer flashes the Model name field (removed the legacy form-flash highlight and its removal timer)
 - [CHANGELOG-5.2.1.md](./docs/CHANGELOG-5.2.1.md) — 5.2.1: model settings fixes (saved rename, stable selection highlight), per-profile context window isolation in CLI, folded plans in the terminal transcript, two brief charter principles on interface contracts and keeping checks honest
@@ -269,21 +274,6 @@ Run `close <command> --help` for exact flags. Common commands:
 - [CHANGELOG-5.1.0.md](./docs/CHANGELOG-5.1.0.md) — 5.1.0: TUI transcript keeps prose, thinking and tool blocks in true arrival order; Ctrl+C commits the interrupted turn once; Atelier P1-P5 (contract bundles and bounded mission reads, parallel leases with write-set locks, deeper Prove gates and transactional land, Archivist/risk tiers/offline profiles, legacy bridge, GUI mission view)
 - [CHANGELOG-5.0.0.md](./docs/CHANGELOG-5.0.0.md) — 5.0.0: CLI runs Close mode without any GUI process, Close leaves Beta, Atelier local Super Agent P0 (`close super`), live folded activity summaries with persistent expand, undefined-event model narration, restored thinking-stream fade, English-only CLI and all-platform auto-update
 - [docs/ATELIER.md](./docs/ATELIER.md) — Atelier paradigm: contracts, append-only ledger, deterministic acceptance checks, witness-driven repair, recovery and roadmap
-- [CHANGELOG-4.5.0.md](./docs/CHANGELOG-4.5.0.md) — 4.5.0 prompt slimming (≥40% shorter model-visible system prompts and wire contracts), unified release/update configuration (dhs98800-droid/close-agent-releases), macOS app-bundle update asset, latest thinking-effort dialects, personal-path cleanup
-- [CHANGELOG-4.4.0.md](./docs/CHANGELOG-4.4.0.md) — 4.4.0 model-visible prompt relaxation (≥40% shorter), unified release/update configuration (dhs98800-droid/close-agent-releases), latest thinking-effort dialects for major vendors, workspace-wide version bump and personal-path cleanup
-- [CHANGELOG-4.3.1.md](./docs/CHANGELOG-4.3.1.md) — 4.3.1 CLI TUI fixes: thinking blocks follow each tool call in arrival order (live, close ask text output and session replay), tool row/payload ellipsis adapts to the live terminal width and resize on every platform
-- [CHANGELOG-4.3.0.md](./docs/CHANGELOG-4.3.0.md) — 4.3.0 GUI approval binds the real tool call, Close unified pause and openable task table, CLI/GUI thinking display and Markdown rendering, CLI hides GUI-only visualization tools, documentation cleanup and NullVektor copyright
-- [CHANGELOG-4.2.2.md](./docs/CHANGELOG-4.2.2.md) — 4.2.2 cross-platform file drag-and-drop: native Tauri drop paths on Windows/macOS/Linux, folders/Unicode/Windows paths, HTML5 browser fallback, DMG delivery (no DMG ZIP)
-- [CHANGELOG-4.2.1.md](./docs/CHANGELOG-4.2.1.md) — 4.2.1 credential-slot fix: a newly saved key is no longer overwritten by a stale legacy key slot; GUI/CLI mirroring and cache consistency-recovery & status fixes, DMG+ZIP delivery
-- [CHANGELOG-4.2.0.md](./docs/CHANGELOG-4.2.0.md) — 4.2.0 CLI/GUI settings and command-surface parity, Close (Beta) polish, screenshot-tool residual notes
-- [CHANGELOG-4.1.1.md](./docs/CHANGELOG-4.1.1.md) — 4.1.1 CLI split-import compile fix (non-Unix cfg), neutral third-party naming cleanup across the source tree, docs/gates alignment
-- [CHANGELOG-4.1.0.md](./docs/CHANGELOG-4.1.0.md) — 4.1.0 close-core mega-file split into modules (max source file under 10,000 lines) + smart skill routing (bilingual triggers, hint/auto/off, one skip nudge, CLI/GUI visibility)
-- [CHANGELOG-4.0.4.md](./docs/CHANGELOG-4.0.4.md) — 4.0.4 CLI/GUI map max_tokens, temperature and every Config runtime field through one shared mapper
-- [CHANGELOG-4.0.3.md](./docs/CHANGELOG-4.0.3.md) — 4.0.3 CLI honors [tools] max_turn_secs (0 = no deadline) and reports failed turns as failures
-- [CHANGELOG-4.0.2.md](./docs/CHANGELOG-4.0.2.md) — 4.0.2 video/audio multimodal input + read_media, Close-mode jitter fix, todo-zero CLI/document pass
-- [CHANGELOG-4.0.1.md](./docs/CHANGELOG-4.0.1.md) — 4.0.1 model-surface English + UI polish release
-- [CHANGELOG-4.0.0.md](./docs/CHANGELOG-4.0.0.md) — 4.0.0 integration candidate (10 reference-parity branches merged)
-- Older `CHANGELOG-*.md` files — dated release history kept in the development tree (not shipped in the neutral source package)
 
 ## Contributing and development
 

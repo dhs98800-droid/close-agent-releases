@@ -22,7 +22,7 @@ followed, both measured end to end:
 
 * **D-01** — a patch that changed `src/foo.rs` recorded no file change at all.
   The tool card drew no `+N/-M`, the review view showed nothing, and the turn
-  was downgraded to `NeedsInput` with 没有文件改动 (`write_file` escaped only
+  was downgraded to `NeedsInput` with no file changes (`write_file` escaped only
   because its argument happens to be called `path`).
 * **D-02** — a shell command that changed a file in a subdirectory was invisible
   (undo: no undoable change found), while a file that merely *appeared* at the
@@ -70,7 +70,7 @@ walk must never become a bounded lie.
 
 Anything else (`observed_unattested`, no hash, hash mismatch, file gone,
 truncated or unreadable baseline) is **reported and left on disk**:
-`[未删除：<path>（原因）]`.
+`[not deleted: <path> (reason)]`.
 
 **Why the observed path is allowed to delete.** Undo is asked to put the
 workspace back the way it was before the call. Inside the directory the command
@@ -91,7 +91,7 @@ alternatives were parsing the command line — rejected, see below — or a
 filesystem watcher). The behaviour is therefore pinned by a test
 (`a_foreign_file_created_in_the_command_directory_is_reported`) and made
 visible: the undo summary names every file it removed on observed provenance
-(`[按指纹删除：…]`), so the user is told which deletion was inferred rather than
+(`[deleted by fingerprint: ...]`), so the user is told which deletion was inferred rather than
 declared.
 
 ### D3 — An observed MODIFICATION gets its bytes from the existing pre-image

@@ -74,11 +74,14 @@ pub fn validate_escalation_args(
             "invalid escalation: sandbox_permissions requires a justification".into(),
         ));
     }
-    if justification.is_some() && sandbox_permissions.is_none() {
-        return Err(EscalationError::InvalidArgument(
-            "invalid escalation: justification is only valid together with sandbox_permissions"
-                .into(),
-        ));
+    // A justification WITHOUT an escalation request is harmless metadata: the
+    // model often explains why it runs a command while staying inside the
+    // current sandbox. Rejecting it burned four attempts in a row on Linux
+    // (observed in the sandbox: "invalid escalation: justification is only
+    // valid together with sandbox_permissions"). Only an escalation without a
+    // reason is an error, because the approval card needs one.
+    if sandbox_permissions.is_none() {
+        return Ok(());
     }
     if let Some(j) = justification {
         if j.trim().is_empty() {
@@ -249,8 +252,10 @@ mod tests {
         let e = validate_escalation_args(Some("workspace-write"), None).unwrap_err();
         assert_eq!(e.code(), "SANDBOX_ESCALATION_INVALID_ARGUMENT");
         assert!(e.to_string().contains("requires a justification"));
-        let e = validate_escalation_args(None, Some("reason")).unwrap_err();
-        assert!(e.to_string().contains("only valid together"));
+        // v5.3.1: a justification alone is accepted (and simply ignored when no
+        // sandbox_permissions is present); the model used to lose four retries
+        // on this validation.
+        assert!(validate_escalation_args(None, Some("reason")).is_ok());
         let e = validate_escalation_args(Some("danger-full-access"), Some("   ")).unwrap_err();
         assert!(e.to_string().contains("non-empty sentence"));
     }

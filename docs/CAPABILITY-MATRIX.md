@@ -32,7 +32,7 @@ are relative to the repository root.
 | 18 | Skills | Implemented (extra) | `SKILL.md` packs under user/project roots, `close skill list/show/validate`, `use_skill` loads on demand (`docs/SKILLS.md`) | Local packs only |
 | 19 | Plugins / WASM | Implemented (extra) | `close-plugins/` signed WASM host + manifest plugin directories (skills+MCP+hooks) + local market index with hash checks (`close-plugins/src/market.rs`); `close plugin add|install|list|remove|info|keygen|sign|search|detail|update|enable|disable|source|status`; Settings → Services / extensions panel | Local install and local `index.json` market only; no remote registry fetch |
 | 20 | LSP symbols/references | Implemented (extra) | `close-lsp/`; `find_symbol`/`find_references` LSP-first with text fallback (`CLOSE_LSP=0` forces fallback) | Client-side lookup only, not an IDE extension |
-| 21 | Background jobs + shared CLI/TUI/GUI tool surface | Implemented (extra) | `bg_jobs` table + `close-gui/src/jobs.rs`; shared registration in `close-gui/src/tool_surface.rs` — GUI, `close tools`, `close ask` and the TUI all see 79 model-visible tools in the GUI shared registry (the CLI surface hides the GUI-only visualization/drawing/panel tools unless `[tools] cli_gui_tools = "show"`) = 84 registered built-ins (61 built-in model-facing + capability-gated read_media) + 18 host-surface tools (`HOST_SURFACE_TOOLS`: `recall`, `memory_*`, `fork_agent`, `delegate_external_agent`, `bg_*`, Close orchestration, `lsp_bridge`/`mcp_bridge`); TUI `/jobs` lists/stops them; `job_list/job_output/job_kill` tools and the `close serve` turn queue | A one-shot `close ask` process exits after its turn, so background jobs do not survive across processes; GUI/TUI are long-lived |
+| 21 | Background jobs + shared CLI/TUI/GUI tool surface | Implemented (extra) | `bg_jobs` table + `close-gui/src/jobs.rs`; shared registration in `close-gui/src/tool_surface.rs` — GUI, `close tools`, `close ask` and the TUI all see 86 model-visible tools in the GUI shared registry (the CLI surface hides the GUI-only visualization/drawing/panel tools unless `[tools] cli_gui_tools = "show"`) = 91 registered built-ins (68 built-in model-facing + capability-gated read_media) + 18 host-surface tools (`HOST_SURFACE_TOOLS`: `recall`, `memory_*`, `fork_agent`, `delegate_external_agent`, `bg_*`, Close orchestration, `lsp_bridge`/`mcp_bridge`); TUI `/jobs` lists/stops them; `job_list/job_output/job_kill` tools and the `close serve` turn queue | A one-shot `close ask` process exits after its turn, so background jobs do not survive across processes; GUI/TUI are long-lived |
 | 22 | Self-update | Implemented (extra) | `update.rs` whole-directory swap + rollback, signed `latest.json`, `close update check/install/sign` | Distribution trust remains ad-hoc/self-signed; see INSTALL |
 | 23 | Command palette + help/shortcuts overlay (extra) | Implemented (extra) | `close-gui/web/command-palette.js`: `Ctrl+K` palette (filter in English or Chinese, run actions), `?` help overlay rendering shortcuts from the live binding table with version/path metadata and diagnostic entries; session-log entry uses the i18n dictionary | GUI only; the TUI keeps `?` help and 33 slash commands |
 | 24 | Scheduled automation, goals, team tasks, workflows, webhooks | Implemented (extra) | 13 automation tools (`schedule_*`, `get_goal`/`create_goal`/`update_goal`, `team_task_*`, `workflow`, `ralph`); CLI `close schedule|goal|team|workflow|webhook`; TUI `/automation`; GUI Automation panel (`automation.js`) | Time zones are fixed offsets + common IANA offset table (no full tzdata/DST); RRULE is a bounded subset (SECONDLY/BYSECOND/BYYEARDAY/BYWEEKNO rejected); `workflow` is a declarative JSON DAG (agent/tool/shell/script/map); script steps run bounded in-process JS over JSON data (no fs/net/process bindings), without an external Node process runtime; webhook rule secrets are plaintext in local JSON and delivery is at-least-once |
@@ -57,13 +57,13 @@ These are **not** implemented in 5.3.x and must not be described as available.
 They stay visible as tracked roadmap items; where marked **good first issue**
 they are scoped for new contributors.
 
-> **2026-12-17 4.0.2 todo-zero 复核**：下列条目已逐条归类，没有遗留的源码级 TODO/FIXME 或未完成占位：
-> - 本地优先的明确不做：云账号/登录/OAuth、云市场、远端 MCP OAuth。
-> - 平台/外部依赖：IDE 扩展、notarization（需开发者证书）、系统通知/tray（需原生集成）。
-> - 留待后续版本的功能增量：独立 `close review`/用户 worktree CLI、语音输入、init AGENTS.md、
->   support bundle（需脱敏/归档设计）、computer use、Close Phase 2。
-> - 4.0.2 已补齐 `close doctor` 与 `close completions`；详见 `docs/CLI-LAUNCH-PLAN.md` §12 与
->   `docs/CLI-STYLE.md` §13。
+> **2026-12-17 4.0.2 todo-zero review**: the items below are classified one by one; there is no leftover source-level TODO/FIXME or unfinished placeholder:
+> - Explicitly not done for local-first reasons: cloud account/login/OAuth, cloud marketplace, remote MCP OAuth.
+> - Platform/external dependencies: IDE extension, notarization (needs a developer certificate), system notifications/tray (needs native integration).
+> - Feature increments left for later versions: a standalone `close review`/user worktree CLI, voice input, init AGENTS.md,
+>   support bundle (needs redaction/archiving design), computer use, Close Phase 2.
+> - 4.0.2 has completed `close doctor` and `close completions`; see `docs/CLI-LAUNCH-PLAN.md` §12 and
+>   `docs/CLI-STYLE.md` §13.
 
 - **No IDE extension** (G02): VS Code / JetBrains IDE integrations are absent; only LSP symbol lookup exists. — **roadmap** · **good first issue**: a thin LSP-backed editor client.
 - **No remote extension marketplace / store** (G03): skills/plugins/MCP are configured locally;
@@ -94,14 +94,14 @@ they are scoped for new contributors.
   Shell completion scripts are also available via `close completions bash|zsh|fish`.
 - **Close mode is Beta**: dispatch requires the running GUI; no automatic decomposition. — **roadmap**: Close mode Phase 2.
 - **Residual limits of implemented rows** are listed in the Notes column and repeated in
-  [CHANGELOG-4.0.0.md](./CHANGELOG-4.0.0.md#已知限制): automation timezone/RRULE subset,
+  the dated release records: automation timezone/RRULE subset,
   declarative workflow DAG, plaintext webhook rule secrets, external sub-agent CLI availability
   and mock-only protocol verification, ACP per-session MCP/image/audio gaps, untested TS SDK,
   TCP-only serve with non-persistent approval waits, web PWA/TLS gaps, uninstalled external
   document renderers, and fresh-context `run_code`. — **roadmap** · **good first issue**: OS keychain storage for webhook rule secrets; Landlock ABI 3+ and Windows ACL `full` enforcement.
 - **One-shot `close ask`** cannot keep `bg_*` jobs alive after the turn ends; use the GUI/TUI
   or `close serve`.
-- **Linux / Windows-ARM targets remain `verified = false`**: `linux-x86_64`, `linux-aarch64` and `windows-aarch64` are `verified = false` in `build/targets.toml`; a Linux x86_64 archive was built for 5.3.0 but not end-to-end verified, and building these targets from source needs `--allow-unverified` — **roadmap** · **good first issue**: complete real end-to-end builds and smoke tests, then mark the targets verified.
+- **Linux / Windows-ARM targets remain `verified = false`**: `linux-x86_64`, `linux-aarch64` and `windows-aarch64` are `verified = false` in `build/targets.toml`; Linux x86_64 and aarch64 packages were built for 5.3.1 but the targets are not declared verified, and building these targets from source needs `--allow-unverified` — **roadmap** · **good first issue**: complete real end-to-end builds and smoke tests, then mark the targets verified.
 
 ## What this does NOT claim
 
@@ -115,7 +115,7 @@ they are scoped for new contributors.
   settings-json / hooks-json hook parsers and the external `app-server` / `stream-json` sub-agent
   protocol adapters are independent implementations kept only for generic interoperation.
 
-## Portability status (5.2.x)
+## Portability status (5.3.x)
 
 - `winreg` removed; GPU detection uses cross-platform `sysinfo`.
 - `libc` is a normal cross-platform dependency of `close-core` (workspace dependency, no
@@ -130,7 +130,7 @@ they are scoped for new contributors.
 ## How to verify a row
 
 ```bash
-close tools                 # GUI registry: 79 model-visible = 61 built-in + 18 host-surface; CLI hides GUI-only tools (override cli_gui_tools); 84 built-ins registered; + MCP/plugins
+close tools                 # GUI registry: 86 model-visible = 68 built-in + 18 host-surface; CLI hides GUI-only tools (override cli_gui_tools); 91 built-ins registered; + MCP/plugins
 close --help                # every CLI subcommand
 close session search --help # full-text search over titles and message content
 close models list           # profiles / active model

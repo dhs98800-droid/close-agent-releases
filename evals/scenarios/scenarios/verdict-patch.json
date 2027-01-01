@@ -1,6 +1,6 @@
 {
   "id": "verdict-patch",
-  "title": "apply_patch 成功后回合判定的证据（是否被降级为“没有文件改动”）",
+  "title": "Evidence for the turn verdict after a successful apply_patch (whether it was downgraded to "no file changes")",
   "fixture": "fix-test",
   "mode": "single",
   "task": "Fix the failing test in src/lib.rs with apply_patch, run `cargo test -q --offline`, end with [DONE] alone on the last line.",

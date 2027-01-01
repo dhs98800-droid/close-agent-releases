@@ -178,12 +178,12 @@ fn task_table_toggle_exists_in_dom_js_and_every_locale() {
         sessions.contains("function stopAllItemTasks(") && sessions.contains("/stop-all"),
         "unified stop-all transport missing"
     );
-    let core = web("i18n-core.js");
-    assert!(core.matches("\"close.rail.toggle\":").count() >= 2, "en + zh key required");
-    assert!(core.matches("\"close.rail.toggleTitle\":").count() >= 2);
-    for loc in ["de", "es", "fr", "ja", "ko", "pt", "ru"] {
-        let text = web(&format!("i18n-{loc}.js"));
-        assert!(text.contains("\"close.rail.toggle\":"), "i18n-{loc}.js missing toggle key");
-        assert!(text.contains("\"close.rail.toggleTitle\":"), "i18n-{loc}.js missing toggle title");
+    // v5.3.1: one built-in English dictionary; no other locale overlays ship.
+    let core = web("lang/en.json");
+    assert!(core.matches("\"close.rail.toggle\":").count() >= 1, "English toggle key required");
+    assert!(core.matches("\"close.rail.toggleTitle\":").count() >= 1);
+    for loc in ["de", "es", "fr", "ja", "ko", "pt", "ru", "zh"] {
+        let overlay = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web").join(format!("i18n-{loc}.js"));
+        assert!(!overlay.exists(), "built-in locale overlay i18n-{loc}.js must not ship");
     }
 }

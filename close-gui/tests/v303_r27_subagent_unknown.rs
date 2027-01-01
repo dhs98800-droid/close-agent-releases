@@ -178,7 +178,7 @@ async fn the_unknown_endpoint_lists_the_record() {
     assert_eq!(global["unknown_session_count"], 2, "{global}");
 }
 
-/// Criterion 3: 清除 zeroes the count, removes only the no-session records,
+/// Criterion 3: Clear zeroes the count, removes only the no-session records,
 /// and leaves every record that names a conversation in place.
 #[tokio::test]
 async fn clearing_zeroes_the_count_and_keeps_named_records() {
@@ -199,7 +199,7 @@ async fn clearing_zeroes_the_count_and_keeps_named_records() {
     assert_eq!(ids(&a), vec!["a-1"], "the named record survives: {a}");
     assert_eq!(a["unknown_session_count"], 0, "{a}");
 
-    // Idempotent: pressing 清除 again removes nothing.
+    // Idempotent: pressing Clear again removes nothing.
     let again = send_json(&app, "POST", "/api/subagents/unknown/clear", &token).await;
     assert_eq!(again["removed"], 0, "{again}");
 }

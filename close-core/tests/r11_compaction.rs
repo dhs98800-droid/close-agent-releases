@@ -116,7 +116,7 @@ fn drive(steps: usize, window: usize, content_chars: usize, tag: &str) -> Run {
         }
     });
 
-    let outcome = agent.run("把每一步的进度写进 out 目录，最后汇报").expect("the turn must run");
+    let outcome = agent.run("\u{628a}\u{6bcf}\u{4e00}\u{6b65}\u{7684}\u{8fdb}\u{5ea6}\u{5199}\u{8fdb} out \u{76ee}\u{5f55}\u{ff0c}\u{6700}\u{540e}\u{6c47}\u{62a5}").expect("the turn must run");
     let run = Run {
         steps: outcome.steps,
         seen: seen.lock().unwrap().drain(..).collect(),

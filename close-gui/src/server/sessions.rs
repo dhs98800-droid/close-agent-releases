@@ -835,6 +835,10 @@ pub(super) async fn api_session_cancel(
     State(state): State<Arc<ServerState>>,
     Path(id): Path<String>,
 ) -> Response {
+    // v5.3.1: Stop pauses a live Cruise chain (Cruise stays on, resumable).
+    // Done here as well as in the runtime arm, so the paused state is
+    // recorded even when no worker is attached and every window syncs.
+    state.cruise_pause_on_stop(&id);
     // v3.0.6 (I-32): a failed send used to be swallowed, so "stopped" was
     // reported for a worker that never heard it. The chat route already answers
     // 503 worker_down in exactly this situation.
@@ -856,6 +860,249 @@ pub(super) async fn api_session_cancel(
         task_id: None,
     })
     .into_response()
+}
+
+/// v5.3.1: GET /api/sessions/{id}/cruise - the conversation's Cruise Mode
+/// state plus the guardrail numbers the UI explains.
+pub(super) async fn api_session_cruise_get(
+    State(state): State<Arc<ServerState>>,
+    Path(id): Path<String>,
+) -> Response {
+    match state.db.session_exists(&id) {
+        Ok(true) => {}
+        Ok(false) => {
+            return error_response(
+                StatusCode::NOT_FOUND,
+                "session_not_found",
+                "that conversation does not exist",
+            )
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "cruise get: lookup failed");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "db_error",
+                "lookup failed",
+            );
+        }
+    }
+    if let Err(e) = state.db.session_cruise(&id) {
+        tracing::error!(error = %e, session = %id, "cruise get: read failed");
+        return error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "db_error",
+            "could not read Cruise state",
+        );
+    }
+    // v5.3.1: the full UI view - persisted flag, live chain phase, current
+    // round, guard usage and the last outcome (so a refreshed window still
+    // shows why the chain paused or finished).
+    let st = state.cruise_status(&id);
+    Json(cruise_state_json(&id, &st)).into_response()
+}
+
+/// v5.3.1: one conversation's Cruise state as the REST API returns it.
+fn cruise_state_json(id: &str, st: &crate::state::CruiseStatus) -> serde_json::Value {
+    let last = st.last.as_ref().map(|l| {
+        serde_json::json!({
+            "code": l.code,
+            "message": l.message,
+            "round": l.round,
+        })
+    });
+    let limits = crate::state::cruise_limits_now();
+    // A resumed "Continue" round starts the guard at zero; it is shown as
+    // round 1 for the UI while the first automatic continuation is also
+    // round 1 in the guard (the resumed round does not consume a round slot).
+    let display_round = if st.phase == "cruising" && st.round == 0 {
+        1
+    } else {
+        st.round
+    };
+    serde_json::json!({
+        "ok": true,
+        "session_id": id,
+        "enabled": st.enabled,
+        "state": st.phase,
+        "round": display_round,
+        "last_round": st.last_round,
+        "stalls": st.stalls,
+        "tokens_used": st.tokens_used,
+        "elapsed_secs": st.elapsed_secs,
+        "last_outcome": last,
+        "limits": {
+            "max_rounds": limits.max_rounds,
+            "max_stalls": limits.max_stalls,
+            "token_budget": limits.token_budget,
+            "continue_prompt": close_core::cruise::CRUISE_CONTINUE_PROMPT,
+            // Alias kept for one release so older pages keep reading a ceiling.
+            "max_continuations": limits.max_rounds,
+        },
+    })
+}
+
+/// v5.3.1: POST /api/sessions/{id}/cruise.
+///
+/// Body is either the legacy `{"enabled": bool}` or an explicit
+/// `{"action": "on" | "off" | "pause" | "resume"}`:
+///   * on     - switch Cruise on (armed, fresh chain);
+///   * off    - switch it off for good (cancels a live round, drops the chain);
+///   * pause  - pause a live chain and keep Cruise on so it can be resumed;
+///   * resume - start a fresh automatic round (round 1) on a paused/armed
+///              conversation.
+pub(super) async fn api_session_cruise_post(
+    State(state): State<Arc<ServerState>>,
+    Path(id): Path<String>,
+    Json(req): Json<serde_json::Value>,
+) -> Response {
+    match state.db.session_exists(&id) {
+        Ok(true) => {}
+        Ok(false) => {
+            return error_response(
+                StatusCode::NOT_FOUND,
+                "session_not_found",
+                "that conversation does not exist",
+            )
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "cruise post: lookup failed");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "db_error",
+                "lookup failed",
+            );
+        }
+    }
+    let action = match req.get("action").and_then(|v| v.as_str()) {
+        Some(a) => a.to_string(),
+        None => match req.get("enabled") {
+            Some(serde_json::Value::Bool(true)) => "on".to_string(),
+            Some(serde_json::Value::Bool(false)) => "off".to_string(),
+            _ => {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    "body needs action (on|off|pause|resume) or enabled (bool)",
+                )
+            }
+        },
+    };
+    match action.as_str() {
+        "on" => {
+            state.cruise_enable(&id);
+        }
+        "off" => {
+            let running = state.turn_running(&id);
+            state.cruise_turn_off(&id);
+            if running {
+                let _ = state.command_tx.send(AgentCommand::CancelSession {
+                    session: id.clone(),
+                });
+            }
+        }
+        "pause" => {
+            let running = state.turn_running(&id);
+            state.cruise_pause(
+                &id,
+                close_core::cruise::CruiseStopReason::Cancelled.as_wire(),
+                Some("Cruise paused: you stopped the turn. Send a message or /cruise resume to continue."),
+            );
+            if running {
+                let _ = state.command_tx.send(AgentCommand::CancelSession {
+                    session: id.clone(),
+                });
+            }
+        }
+        "resume" => {
+            if !state.db.session_cruise(&id).unwrap_or(false) {
+                return error_response(
+                    StatusCode::CONFLICT,
+                    "cruise_off",
+                    "Cruise Mode is off; switch it on first",
+                );
+            }
+            let mode = match req.get("mode").and_then(|v| v.as_str()) {
+                Some("plan") => crate::dto::AgentMode::Plan,
+                Some("do") => crate::dto::AgentMode::Do,
+                _ => match state.db.session_mode(&id).unwrap_or_default().as_str() {
+                    "plan" => crate::dto::AgentMode::Plan,
+                    _ => crate::dto::AgentMode::Do,
+                },
+            };
+            match state.cruise_resume(&id) {
+                Ok(()) => {}
+                Err(e) => {
+                    tracing::error!(error = %e, session = %id, "cruise resume: persist failed");
+                    return error_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "db_error",
+                        "could not persist the Cruise chain",
+                    );
+                }
+            }
+            // A round the user just stopped can still be winding down for a
+            // moment (a blocking provider call returns, then the turn ends).
+            // Wait briefly for the scope to free so the resumed round is not
+            // skipped as "session busy".
+            let mut waited_ms = 0u64;
+            while state.turn_running(&id) && waited_ms < 20_000 {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                waited_ms += 100;
+            }
+            if state.turn_running(&id) {
+                state.cruise_pause(
+                    &id,
+                    "busy",
+                    Some("Cruise paused: the conversation was still busy. Resume again when it stops."),
+                );
+                let st = state.cruise_status(&id);
+                return Json(cruise_state_json(&id, &st)).into_response();
+            }
+            let new_task = uuid::Uuid::new_v4().to_string();
+            state.mark_cruise_pending(&new_task);
+            let sent = state.command_tx.send(AgentCommand::Chat {
+                task_id: new_task.clone(),
+                session_id: id.clone(),
+                input: close_core::cruise::CRUISE_CONTINUE_PROMPT.to_string(),
+                mode,
+                attachments: Vec::new(),
+                already_persisted: false,
+            });
+            if sent.is_err() {
+                state.clear_cruise_pending(&new_task);
+                state.cruise_pause(
+                    &id,
+                    "worker_unavailable",
+                    Some("Cruise paused: the runtime worker is unavailable."),
+                );
+                return error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "worker_down",
+                    "runtime worker unavailable",
+                );
+            }
+            let limits = crate::state::cruise_limits_now();
+            state.broadcast(AgentEvent::CruiseContinued {
+                session_id: id.clone(),
+                task_id: new_task,
+                // The resumed round is shown as round 1 but stays out of the
+                // automatic-round quota (the guard starts at zero).
+                round: 1,
+                max_rounds: limits.max_rounds,
+                tokens_used: 0,
+                elapsed_secs: 0,
+            });
+        }
+        other => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                &format!("unknown Cruise action: {other}"),
+            )
+        }
+    }
+    let st = state.cruise_status(&id);
+    Json(cruise_state_json(&id, &st)).into_response()
 }
 
 /// v1.3.0: fork a conversation at a message boundary.
@@ -1535,6 +1782,33 @@ pub(super) async fn api_sessions_create(
     let detached = params.get("detached").map(|v| v == "1").unwrap_or(false);
     let id = uuid::Uuid::new_v4().to_string();
     let ts = crate::now_iso();
+    // v5.3.1: ?worktree=<name> starts the new conversation inside a
+    // user-visible git worktree (created in the Close pool, or reused when it
+    // exists). The worktree is entered BEFORE the session row is created so a
+    // failure leaves no session behind, and the worktree path is recorded as
+    // the session's cwd - the conversation's durable workspace. Nothing is
+    // ever merged automatically.
+    let worktree_session = match params
+        .get("worktree")
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+    {
+        Some(name) => {
+            let base = crate::automation::session_workspace(&state, None);
+            match close_core::session_worktree::enter(&id, std::path::Path::new(&base), &name, "", "")
+            {
+                Ok(wt) => Some(wt),
+                Err(e) => {
+                    return error_response(
+                        StatusCode::BAD_REQUEST,
+                        "worktree_error",
+                        &format!("could not enter worktree '{name}': {e}"),
+                    );
+                }
+            }
+        }
+        None => None,
+    };
     if let Err(e) = state.db.create_session(&id, "New chat", &ts) {
         tracing::error!(error = %e, "create session failed");
         return error_response(
@@ -1542,6 +1816,14 @@ pub(super) async fn api_sessions_create(
             "db_error",
             "failed to create session",
         );
+    }
+    if let Some(wt) = &worktree_session {
+        if let Err(e) = state.db.set_session_cwd(&id, &wt.path.to_string_lossy()) {
+            // The session stays usable: the process-wide worktree pointer
+            // still routes this conversation's tools into the worktree. The
+            // recorded cwd only makes the binding survive a restart.
+            tracing::warn!(error = %e, session_id = %id, "recording the worktree cwd failed");
+        }
     }
     if !detached {
         state.set_active_session(id.clone());

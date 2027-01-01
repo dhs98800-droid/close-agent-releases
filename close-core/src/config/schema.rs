@@ -507,10 +507,36 @@ impl ToolConfig {
             ceiling_secs: self.max_tool_timeout_secs,
         };
         let _ = crate::tool_timeout::configure_global(timeouts);
+        // v5.3.1: the MCP disclosure budget follows the config too. The
+        // context window is NOT taken from here: it belongs to the running
+        // model and is installed by the agent, so a profile switch moves the
+        // threshold with the window.
+        crate::tools::mcp_disclosure::install_from_config(self);
+        // v5.3.1: the local archive of oversized tool outputs. The master
+        // switch and the size threshold always follow the config; the
+        // sensitive-tool list is installed ONLY while the switch is on -
+        // with the archive off nothing is written, so the list would be a
+        // promise nobody keeps.
+        crate::tool_output_archive::set_archive_enabled(self.tool_output_archive);
+        crate::tool_output_archive::set_min_bytes(self.tool_output_archive_min_bytes);
+        if self.tool_output_archive {
+            crate::tool_output_archive::set_sensitive_tools(&self.tool_output_sensitive_tools);
+        } else {
+            crate::tool_output_archive::set_sensitive_tools(&[]);
+        }
     }
 }
 
 impl ToolConfig {
+    /// v5.3.1: the Cruise Mode guardrails this config asks for.
+    pub fn cruise_limits(&self) -> crate::cruise::CruiseLimits {
+        crate::cruise::CruiseLimits {
+            max_rounds: self.cruise_max_rounds,
+            max_stalls: self.cruise_max_stalls,
+            token_budget: self.cruise_token_budget,
+        }
+    }
+
     /// v3.0.6: the context ladder this config asks for, or the default when the
     /// three values do not form a valid set. Never clamped — a bad set is
     /// ignored, which is the same answer `Thresholds::or_default` gives.
@@ -550,6 +576,9 @@ impl Default for ToolConfig {
             tool_queue_limit: default_tool_queue_limit(),
             tool_queue_wait_secs: default_tool_queue_wait(),
             max_turn_secs: default_max_turn_secs(),
+            cruise_max_rounds: default_cruise_max_rounds(),
+            cruise_max_stalls: default_cruise_max_stalls(),
+            cruise_token_budget: default_cruise_token_budget(),
             default_tool_timeout_secs: default_tool_timeout_secs(),
             max_tool_timeout_secs: default_max_tool_timeout_secs(),
             grep_max_results: default_grep_max_results(),
@@ -564,6 +593,13 @@ impl Default for ToolConfig {
             default_preset: None,
             sandbox_writable_roots: Vec::new(),
             cli_gui_tools: "auto".to_string(),
+            mcp_disclosure: String::new(),
+            mcp_disclosure_budget_tokens: None,
+            mcp_disclosure_threshold_pct: None,
+            mcp_disclosure_inline: Vec::new(),
+            tool_output_archive: true,
+            tool_output_archive_min_bytes: default_tool_output_archive_min_bytes(),
+            tool_output_sensitive_tools: Vec::new(),
         }
     }
 }

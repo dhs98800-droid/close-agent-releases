@@ -1208,7 +1208,7 @@ mod tests {
         assert!(out.iter().any(|c| c.finish_reason.as_deref() == Some("tool_use")));
     }
 
-    /// v3.0 R10-C1 (wire matrix, Anthropic / 空响应与截断): a response cut off
+    /// v3.0 R10-C1 (wire matrix, Anthropic / empty response and truncation): a response cut off
     /// by `max_tokens` still carries its stop_reason on the STREAM. The raw
     /// value must reach the agent, which is what turns "truncated" into a
     /// recognisable stop instead of a silent short answer.
@@ -1232,7 +1232,7 @@ mod tests {
         );
     }
 
-    /// v3.0 R10-C1 (wire matrix, Anthropic / 空响应): an empty content array is a
+    /// v3.0 R10-C1 (wire matrix, Anthropic / empty response): an empty content array is a
     /// legal answer (e.g. a refusal with no blocks). It must parse as an empty
     /// answer, not as a crash or a fabricated one.
     #[test]

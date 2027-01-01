@@ -321,7 +321,7 @@ pub(super) fn record_finished(task_id: &str) {
         "tool_calls": entry.tool_calls,
         "finished_at_ms": now_ms(),
         "report_path": entry.report_path,
-        // R23-A: 已完成 is per-conversation too, so the record must say which.
+        // R23-A: completed is per-conversation too, so the record must say which.
         "session": entry.session_id,
         "log": tail,
     });
@@ -392,7 +392,7 @@ pub fn finished_history() -> Vec<serde_json::Value> {
 /// earlier conversation's finished work — "Done · two", "Done · one" — on a
 /// brand-new chat's screen, so such a record belongs to NO conversation's list.
 /// It is counted by `unknown_session_count()` and listed only by
-/// `unknown_session_records()`, behind the UI's 未知会话 row.
+/// `unknown_session_records()`, behind the UI's unknown-session row.
 pub fn finished_history_for(session: &str) -> Vec<serde_json::Value> {
     if session.is_empty() {
         return Vec::new();
@@ -411,7 +411,7 @@ pub(super) fn record_owner(record: &serde_json::Value) -> &str {
 
 /// v3.0.3 R27: records that belong to no conversation (written before the
 /// `session` field existed). The records are handed out only when the user
-/// opens 未知会话; nothing migrates them on its own.
+/// opens unknown sessions; nothing migrates them on its own.
 pub fn unknown_session_records() -> Vec<serde_json::Value> {
     finished_history()
         .into_iter()
@@ -420,12 +420,12 @@ pub fn unknown_session_records() -> Vec<serde_json::Value> {
 }
 
 /// v3.0.3 B-04 / R27: how many records name no conversation. Drives the
-/// 未知会话 (N) row; the per-conversation list never contains them.
+/// unknown session (N) row; the per-conversation list never contains them.
 pub fn unknown_session_count() -> usize {
     unknown_session_records().len()
 }
 
-/// v3.0.3 R27: the user's 清除 for the 未知会话 row. Removes ONLY records that
+/// v3.0.3 R27: the user's Clear for the unknown session row. Removes ONLY records that
 /// name no conversation; every record that names one, and every line that does
 /// not parse, is kept in its original order. Reads never rewrite the file —
 /// this runs only when the user asks.

@@ -210,50 +210,72 @@ fn wrap_note(text: &str, width: usize) -> Vec<String> {
     style::wrap_cols(text, width.saturating_sub(2).max(12))
 }
 
+/// One desktop panel and the terminal command that opens it.
+///
+/// `runnable` is `Some` when the terminal can open the panel on its own;
+/// `None` means the panel is reachable only through a CLI verb, and the row
+/// says which one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PanelEntry {
+    pub panel: &'static str,
+    pub commands: &'static str,
+    pub runnable: Option<&'static str>,
+}
+
+/// Every desktop panel and where it lives in the terminal.
+///
+/// v5.3.1: this table is the DATA behind `/panels`. The overlay walks it and
+/// runs the command, and the printed map reads the same table, so the two can
+/// never drift apart.
+pub fn panel_entries() -> Vec<PanelEntry> {
+    vec![
+        PanelEntry { panel: "Sessions", commands: "/sessions · /load · /rename · /delete · /export", runnable: Some("/sessions") },
+        PanelEntry { panel: "Settings", commands: "/config · /settings", runnable: Some("/settings") },
+        PanelEntry { panel: "Models", commands: "/models · /model <id>", runnable: Some("/models") },
+        PanelEntry { panel: "Providers", commands: "/provider [id]", runnable: Some("/provider") },
+        PanelEntry { panel: "Missions", commands: "/atelier · close mission", runnable: Some("/atelier") },
+        PanelEntry { panel: "Automation", commands: "/automation", runnable: Some("/automation") },
+        PanelEntry { panel: "Usage", commands: "/usage", runnable: Some("/usage") },
+        PanelEntry { panel: "Changes", commands: "/changes", runnable: Some("/changes") },
+        PanelEntry { panel: "Undo", commands: "/undo · /redo", runnable: Some("/undo") },
+        PanelEntry { panel: "Jobs", commands: "/jobs", runnable: Some("/jobs") },
+        PanelEntry { panel: "Tools", commands: "/tools [name]", runnable: Some("/tools") },
+        PanelEntry { panel: "MCP servers", commands: "/mcp", runnable: Some("/mcp") },
+        PanelEntry { panel: "Allowlist", commands: "/allowlist", runnable: Some("/allowlist") },
+        PanelEntry { panel: "Workspace", commands: "/workspace", runnable: Some("/workspace") },
+        PanelEntry { panel: "Search", commands: "/search <query>", runnable: Some("/search") },
+        PanelEntry { panel: "History", commands: "/history [n]", runnable: Some("/history") },
+        PanelEntry { panel: "Compact", commands: "/compact", runnable: Some("/compact") },
+        PanelEntry { panel: "Doctor", commands: "/doctor", runnable: Some("/doctor") },
+        PanelEntry { panel: "Queue control", commands: "/steer · /inject · /followup", runnable: Some("/steer") },
+        PanelEntry { panel: "Memory", commands: "close memory list|add|search|remove", runnable: None },
+        PanelEntry { panel: "Advisor", commands: "close advisor status|ask|use|off|on", runnable: None },
+        PanelEntry { panel: "Image generation", commands: "close image show|set|test", runnable: None },
+        PanelEntry { panel: "Services", commands: "close services", runnable: None },
+        PanelEntry { panel: "Plugins", commands: "close plugin list", runnable: None },
+        PanelEntry { panel: "Network policy", commands: "close net status|egress", runnable: None },
+        PanelEntry { panel: "Keychain", commands: "close auth status|migrate|retry", runnable: None },
+        PanelEntry { panel: "Update", commands: "close update status|download|install", runnable: None },
+        PanelEntry { panel: "Deliverables", commands: "close session deliverables <id>", runnable: None },
+        PanelEntry { panel: "Session log", commands: "close session log|telemetry|replay|recover", runnable: None },
+    ]
+}
+
 /// Where each desktop panel lives in the terminal.
 ///
 /// The parity contract in one screen: the user who knows the desktop app can
 /// find the terminal equivalent without reading documentation, and the
 /// auditor can see at a glance what is and is not reachable.
 pub fn panels_lines() -> Vec<String> {
-    let rows: &[(&str, &str)] = &[
-        (
-            "Sessions",
-            "/sessions · /load · /rename · /delete · /export",
-        ),
-        ("Settings", "/config · , (settings sheet)"),
-        ("Missions", "/atelier · close mission"),
-        ("Automation", "/automation"),
-        ("Usage", "/usage"),
-        ("Changes", "/changes"),
-        ("Undo", "/undo · /redo"),
-        ("Jobs", "/jobs"),
-        ("Tools", "/tools [name] · close tools"),
-        ("MCP servers", "/mcp"),
-        ("Allowlist", "/allowlist"),
-        ("Workspace", "/workspace"),
-        ("Search", "/search <query>"),
-        ("History", "/history [n]"),
-        ("Compact", "/compact"),
-        ("Doctor", "/doctor"),
-        ("Models", "close models list · /model <id>"),
-        ("Providers", "close providers · /provider [id]"),
-        ("Memory", "close memory list|add|search|remove"),
-        ("Advisor", "close advisor status|ask|use|off|on"),
-        ("Image generation", "close image show|set|test"),
-        ("Services", "close services"),
-        ("Plugins", "close plugin list"),
-        ("Network policy", "close net status|egress"),
-        ("Keychain", "close auth status|migrate|retry"),
-        ("Update", "close update status|download|install"),
-        ("Deliverables", "close session deliverables <id>"),
-        ("Session log", "close session log|telemetry|replay|recover"),
-        ("Queue control", "/steer · /inject · /followup"),
-    ];
+    let rows = panel_entries();
     let label_w = 18usize;
     let mut out = vec![head("Where each desktop panel lives here", None)];
-    for (panel, command) in rows {
-        out.push(format!("  {:<label_w$}  {command}", fit(panel, label_w)));
+    for entry in &rows {
+        out.push(format!(
+            "  {:<label_w$}  {command}",
+            fit(entry.panel, label_w),
+            command = entry.commands
+        ));
     }
     out.push(String::new());
     for line in wrap_note(
